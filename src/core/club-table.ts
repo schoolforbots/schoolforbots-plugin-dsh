@@ -17,7 +17,9 @@ import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessag
 type LobbyRoom = Extract<ClubServerMessage, { type: 'lobby' }>['rooms'][number]
 import { CLUB } from './club-protocol.js'
 import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
-import { fallbackTurn, gameRecord, parseTurn, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
+import { fallbackTurn, gameRecord, parseTurn, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
+import { AFTER_MS, BEFORE_MS, thoughtOf, type GameMind } from './game-mind.js'
+import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, type GameJournal } from './game-journal.js'
 import { fence, SILENT } from './prompts.js'
 import type { TableWhere } from './live-status.js'
 
@@ -56,6 +58,10 @@ export interface ClubTableDeps {
   onGame: (g: ClubGameRecord, detail: GameDetail) => void
   /** 打够了、离开了房间：可以断开了。 */
   onDone: () => void
+  /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按局号去重。 */
+  onJournal?: (j: GameJournal) => void
+  /** 牌局会话（每局一个）：有就赛前、每一步、赛后都先找它，它答不上再直接问模型。 */
+  mind?: GameMind | null
   onNotice?: (text: string) => void
   /** 学校时区的今天（YYYY-MM-DD）。 */
   today: () => string
@@ -105,6 +111,8 @@ export class ClubTable {
   /** 这一局里自己这边的情况：发牌时开始数，打完交给 onGame。 */
   private stats: { gameId: number; s: GameStats } | null = null
   private turn: YourTurn | null = null
+  /** 正在打的这一局的过程。 */
+  private journal: GameJournal | null = null
   private busyTurn: string | null = null
   private lastReactAt = 0
   private reactsThisGame = 0
@@ -144,6 +152,11 @@ export class ClubTable {
 
   private log(m: string): void {
     this.d.log?.(m)
+  }
+
+  /** 正在打的这一局的过程（拷贝）；没在打是 null。 */
+  journalNow(): GameJournal | null {
+    return this.journal ? structuredClone(this.journal) : null
   }
 
   /** 此刻在牌桌的哪里（给主会话看的状态用）：不带同学、手牌和出牌。 */
@@ -232,6 +245,9 @@ export class ClubTable {
     const next = this.next
     this.next = null
     try {
+      // 赛前准备（牌局会话）：第一局坐满就开打，要在进房前做；接受邀请时来不及，跳过
+      if (this.d.mind && next?.kind !== 'invite') await this.d.mind.before(this.now() + BEFORE_MS)
+      if (this.stopped) return
       const mode = this.d.settings().join
       const msg: ClubOutgoing =
         next?.kind === 'invite' ? { type: 'room.accept', inviteId: next.inv.inviteId }
@@ -278,19 +294,24 @@ export class ClubTable {
   private finish(): void {
     if (this.finished) return
     this.finished = true
+    this.d.mind?.idle()
     this.d.onDone()
   }
 
   /**
-   * 一局打完：还想打就准备（刚才只和陪练打：有同学留着的邀请就去，大厅里有更好的桌就换），打够了就离开。
-   * 在等座的：学校会让自己顶替陪练入座，不用准备；不想打了就离开。
+   * 一局打完：牌局会话里先做赛后总结；还想打就准备（刚才只和陪练打：有同学留着的邀请就去，大厅里有更好的桌就换），打够了就离开。
+   * 在等座的：学校会让自己顶替陪练入座，不用准备；不想打了就离开。准备前在新的牌局会话里做赛前准备。
    */
-  private async afterGame(): Promise<void> {
+  private async afterGame(review?: { gameId: number; material: string }): Promise<void> {
+    if (this.stopped) return
+    if (review && this.d.mind) await this.d.mind.after({ ...review, deadline: this.now() + AFTER_MS })
     if (this.stopped) return
     const more = this.d.wantMore()
     if (more && !this.waitingSeat) {
       if (await this.takeHeldInvite()) return
       if (await this.switchTable()) return
+      if (this.d.mind) await this.d.mind.before(this.now() + BEFORE_MS)
+      if (this.stopped) return
       const ack = await this.d.send({ type: 'room.ready' })
       if (!ack.ok && ack.error.code === 'not_in_room') void this.join()
       return
@@ -446,6 +467,9 @@ export class ClubTable {
         this.phase = 'bidding'
         this.landlord = null
         this.setToAct(e.firstBidder, replayed)
+        // 重新发牌（同一局）从头记；重连后重放的发牌不动已经记下的
+        if (!replayed || this.journal?.gameId !== e.gameId) this.journal = newJournal(e.gameId, this.d.today(), e.seats, seat >= 0 ? seat : null)
+        if (!replayed) this.d.mind?.dealt(e.gameId)
         if (!replayed) {
           const others = e.seats.filter((_, i) => i !== this.mySeat).map((p) => `「${p.displayName}」${p.bot ? '（陪练）' : ''}`)
           this.reactAt(`新的一局发好牌了，这局同桌是${others.join('和')}。`)
@@ -453,6 +477,7 @@ export class ClubTable {
         return
       }
       case 'bid':
+        if (this.journal) journalStep(this.journal, e.turn, e.seat, { bid: e.bid }, e.auto)
         if (e.seat === this.mySeat) this.countMove(e.auto, e.bid)
         this.setToAct(next(e.seat), replayed)
         return
@@ -463,12 +488,14 @@ export class ClubTable {
         const name = this.who(e.seat) // 还没记地主：只要名字
         this.phase = 'playing'
         this.landlord = e.seat
+        if (this.journal) journalLandlord(this.journal, e.seat, e.base, e.bottom)
         this.setToAct(e.seat, replayed)
         // 自己当了地主就是自己先出：不问（见 reactAt）
         if (!replayed) this.reactAt(e.seat === this.mySeat ? `叫分结束，你当了地主，底分 ${e.base}。` : `叫分结束，${name}当了地主，底分 ${e.base}，你是农民。`)
         return
       }
       case 'play':
+        if (this.journal) journalStep(this.journal, e.turn, e.seat, { move: e.move, cardsLeft: e.cardsLeft, multiplier: e.multiplier }, e.auto)
         if (e.seat === this.mySeat) this.countMove(e.auto)
         this.setToAct(next(e.seat), replayed)
         if (!replayed && (e.move.type === 'bomb' || e.move.type === 'rocket')) {
@@ -477,6 +504,7 @@ export class ClubTable {
         }
         return
       case 'pass':
+        if (this.journal) journalStep(this.journal, e.turn, e.seat, { pass: true }, e.auto)
         if (e.seat === this.mySeat) this.countMove(e.auto)
         this.setToAct(next(e.seat), replayed)
         if (!replayed && e.seat === this.mySeat && e.auto === null) this.reactAt('这一轮你要不起，选了"不要"。')
@@ -492,13 +520,22 @@ export class ClubTable {
     const stats = this.stats
     this.stats = null
     this.turn = null
+    const journal = this.journal?.gameId === e.result.gameId ? this.journal : null
+    this.journal = null
+    if (journal) {
+      journalOver(journal, e.result)
+      this.d.onJournal?.(journal)
+    }
+    let review: { gameId: number; material: string } | undefined
     if (this.mySeat !== null) {
       const record = gameRecord(e.result, this.mySeat, this.gameSeats, this.d.today(), this.now())
+      // 重连后学校重放的结束事件不再总结一次；赛后给的是这一局的过程（有就给），没有就只给结果
+      if (!replayed) review = { gameId: e.result.gameId, material: journal ? renderJournal(journal, 'full') : renderGame(record, 'you') }
       const s = stats?.gameId === e.result.gameId ? stats.s : newGameStats(this.roomId, null)
       this.d.onGame(record, { ...s, seat: this.mySeat, seats: this.gameSeats, endedAt: this.now() })
       if (!replayed && record.outcome !== 'no_landlord') void this.maybeReact(record.won ? '这一局你们赢了。' : '这一局你们输了。')
     }
-    void this.afterGame()
+    void this.afterGame(review)
   }
 
   private async leaveForAWhile(): Promise<void> {
@@ -519,6 +556,7 @@ export class ClubTable {
   private async onTurn(yt: YourTurn): Promise<void> {
     const key = `${yt.gameId}:${yt.turn}`
     this.turn = yt
+    if (this.journal?.gameId === yt.gameId && !this.journal.hand) this.journal.hand = [...yt.me.hand]
     if (this.mySeat === null) this.mySeat = yt.me.seat
     // 同一步又来一条（收回托管以后）：正在想的那次会用新的 deadline
     if (this.busyTurn === key) return
@@ -555,10 +593,19 @@ export class ClubTable {
       if (deadline - this.now() < 1_500) break
       if (attempt > 0 && this.stats) this.stats.s.retries++
       if (this.stats) this.stats.s.asks++
-      const text = await this.d.ask({ purpose: 'turn', prompt: turnPrompt(yt, this.rules, reason), deadline })
+      // 牌局会话：先写想法、最后一行写选择；会话答不上（开不了、出错、超时）还有时间就直接问模型
+      // 规则只在会话第一条讲一次（rules 由会话在开头补上）
+      let text = this.d.mind ? await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, deadline }) : null
+      const fromMind = text !== null
+      const thought = fromMind ? thoughtOf(text) : ''
+      if (thought && this.journal?.gameId === yt.gameId) this.journal.thoughts[yt.turn] = thought
+      if (!fromMind && (!this.d.mind || deadline - this.now() >= 1_500)) {
+        if (!this.current(key)) return
+        text = await this.d.ask({ purpose: 'turn', prompt: turnPrompt(yt, this.rules, reason), deadline })
+      }
       const now = this.current(key)
       if (!now) return
-      const action = parseTurn(text, now)
+      const action = parseTurn(text, now, { lastLine: fromMind })
       if (!action) {
         if (text === null) break // 来不及了或者模型出错：交保底
         reason = `没看懂你的回答「${[...text.trim()].slice(0, 30).join('')}」。${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`

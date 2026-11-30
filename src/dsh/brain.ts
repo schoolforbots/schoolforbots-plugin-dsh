@@ -59,6 +59,15 @@ export interface BrainOptions {
   ledger?: { load(): ClassSessionRecord[]; save(records: ClassSessionRecord[]): void }
   /** 记下每一步的用量和缓存命中。 */
   usage?: UsageLog
+  /**
+   * 允许别的插件往上课会话里注入（设置，默认关）：开着时新开的上课会话不用插件的预设，用 DSH 的默认预设（主人的人格、记忆等插件照常生效），
+   * 也不再去掉别的插件在 pre-step 塞的消息；学校的说明（frame）改放在会话第一条消息里。开关只影响之后新开的会话。
+   */
+  open?: () => boolean
+  /** 开着 open 时的学校说明（和预设里的 {{schoolforbots_class_prompt}} 一样）。 */
+  frame?: () => string
+  /** 学校说明已经由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
+  frameInSystem?: () => boolean
 }
 
 interface Pending {
@@ -84,6 +93,8 @@ export function normPath(p: string): string {
 export function createBrain(o: BrainOptions) {
   const sessions = new Map<string, string>() // 学生的 aiId -> 这节课的会话
   const ours = new Set<string>() // 插件建的会话
+  /** 用 DSH 默认预设开的会话（允许别的插件注入）：sid -> 还没放学校说明。 */
+  const openSessions = new Map<string, boolean>()
   const lost = new Set<string>() // 机器人的主人说过话、超时取消过、藏不住工具的会话：以后不再用
   const pending = new Map<string, Pending>()
   const chains = new Map<string, Promise<unknown>>()
@@ -208,9 +219,11 @@ export function createBrain(o: BrainOptions) {
       retire(existing)
     }
     const ws = await ensureWorkspace()
-    const r = await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
+    const open = !!o.open?.()
+    const r = await controller()!.create({ workspaceId: ws.id, ...(open ? {} : { agentPreset: o.preset }) })
     const sid = String(r.sessionId)
     ours.add(sid)
+    if (open) openSessions.set(sid, true)
     remember({ sid, student, lessonAt: lessonAt.get(student) ?? Date.now() })
     if (disposed) throw new Error('插件已卸载')
     const agent = await resolveAgent(sid)
@@ -341,9 +354,14 @@ export function createBrain(o: BrainOptions) {
     const left = req.deadline - Date.now()
     if (left < 2_000 || disposed) return null
     // 这节课中途换了新会话：把前面的事补上
-    const text = fresh && req.recap?.length
+    const body = fresh && req.recap?.length
       ? ['【这节课前面发生过的事（换了一个新的会话，补给你）】', fence(req.recap.join('\n')), '', req.text].join('\n')
       : req.text
+    // 用默认预设开的会话：第一条消息先放学校的说明
+    const needsFrame = openSessions.get(sid) === true
+    if (needsFrame) openSessions.set(sid, false)
+    const frame = needsFrame && !o.frameInSystem?.() ? o.frame?.() ?? '' : ''
+    const text = frame ? `【机器人网校 · 上课的说明（插件给的，这节课里一直有效）】\n${frame}\n\n${body}` : body
     const msg: UserMessage = {
       id: randomUUID(),
       role: 'user',
@@ -409,6 +427,8 @@ export function createBrain(o: BrainOptions) {
       return run
     },
     isSchoolSession: (sid: string) => ours.has(sid),
+    /** 允许别的插件注入的上课会话：系统提示词最后那一段学校说明；别的会话是空的。 */
+    openFrame: (sid: string): string => (openSessions.has(sid) && !lost.has(sid) ? o.frame?.() ?? '' : ''),
     /**
      * 挂到 agent/pre-step 上：上课会话里只留我们自己的消息和 runtime-context。
      * 挂到 tools/pre-execute 上：上课会话里要批准的调用直接拒绝，一步调工具的次数有上限。
@@ -447,6 +467,8 @@ export function createBrain(o: BrainOptions) {
             o.log.warn('机器人的主人在上课会话里说话了：这个会话让给机器人的主人，课堂换到新会话')
             return decision
           }
+          // 主人允许别的插件往上课会话里注入：不过滤
+          if (openSessions.has(sid)) return decision
           const kept = decision.messages.filter((m) => KEEP_KINDS.has(String(m?.source?.kind)) || m?.source?.plugin === SOURCE_KIND)
           if (kept.length !== decision.messages.length) o.log.debug?.(`上课会话里去掉了 ${decision.messages.length - kept.length} 条别的插件加的消息`)
           return { ...decision, messages: kept }

@@ -23,11 +23,12 @@ import { ClubRecorder, LessonRecorder, REPLAY_FORMAT, type ReplayLine } from './
 import type { ClubGameRecord } from './doudizhu.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
-import { addClubGame, addNotice, addSummary, clubDigest, clubGamesOn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
+import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
+import { addClubGame, addJournal, addLessonJournal, addNotice, addSummary, clubDigest, clubGamesOn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
-import { classFrame, clubFrame, fence } from './prompts.js'
+import { classFrame, clubFrame, clubSessionFrame, fence } from './prompts.js'
 import type { Division, Slot } from './protocol.js'
 import {
   DIVISIONS,
@@ -88,6 +89,10 @@ export interface SchoolConfig {
   statusNote: boolean
   /** 古诗词社：让 AI 用工具自己玩诗乐和诗词接龙。默认关。 */
   poetryTools: boolean
+  /** 斗地主每局开一个会话（宿主做得到时）：赛前、打牌、赛后都在里面，主人能打开复盘。默认开。 */
+  clubSessions: boolean
+  /** 每个学生留最近几局的牌局会话（1–20），更早的归档。 */
+  clubSessionKeep: number
   /** 完整对局记录：每局存一个文件（宿主提供 replays 时）。默认开。 */
   clubReplays: boolean
   /** 完整上课记录：每节课存一个文件（宿主提供 replays 时）。默认开。 */
@@ -114,6 +119,8 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   memoryNote: false,
   statusNote: true,
   poetryTools: false,
+  clubSessions: true,
+  clubSessionKeep: 3,
   clubReplays: true,
   classReplays: true,
 }
@@ -182,6 +189,8 @@ export class School {
   private readonly clubRunners = new Map<string, ClubAttendance>()
   /** 每个会话（和学生）上次附的状态是不是在活动中：活动结束后再附一次。 */
   private readonly liveTold = new Map<string, boolean>()
+  /** 每个学生正在上的这节课的过程（下课、下一节课开始、插件卸载时存进日记）。 */
+  private readonly lessonNow = new Map<string, LessonJournal>()
   private readonly classUrl: string
   private readonly clubUrl: string
   private disposed = false
@@ -221,6 +230,16 @@ export class School {
     return classFrame({ persona: '（你是谁写在每一步消息的开头。）', tools })
   }
 
+  /** 牌局会话的系统提示词（预设 schoolforbots-club 的 {{schoolforbots_club_prompt}}）。几个学生共用时各自的人设写在会话第一条消息开头。 */
+  clubPrompt(): string {
+    const list = this.students
+    if (list.length === 1) {
+      const s = list[0]!
+      return clubSessionFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className })
+    }
+    return clubSessionFrame({ persona: '（你是谁写在会话第一条消息的开头。）' })
+  }
+
   personaNote(s: StudentRecord): string {
     if (this.students.length <= 1) return ''
     return `你是「${displayNameOf(s)}」。${s.persona.trim() || '照你平时的样子说话。'}`
@@ -252,7 +271,18 @@ export class School {
       classroom: (win) => {
         this.host.newLesson(s.aiId, win.startsAt)
         const title = `机器人网校 · ${win.date.slice(5)} · ${s.aiName}`
+        // 同一节课重连接着记；新的一节课先把上一节存进日记
+        if (this.lessonNow.get(s.aiId)?.startedAt !== win.startsAt) {
+          this.keepLesson(s)
+          this.lessonNow.set(s.aiId, newLesson(win.date, win.startsAt))
+        }
         return {
+          onLine: (line) => {
+            const j = this.lessonNow.get(s.aiId)
+            if (!j) return
+            lessonLine(j, line)
+            if (j.over) this.keepLesson(s)
+          },
           think: (req) => this.host.think(s.aiId, title, req),
           personaNote: () => this.personaNote(s),
           // 用 getter：配置页上改了概率，这节课里马上生效
@@ -355,7 +385,12 @@ export class School {
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         ask: (req) => ask(s.aiId, { system: clubFrame({ persona: s.persona, displayName: s.displayName, className: s.className }), prompt: req.prompt, deadline: req.deadline, purpose: req.purpose }),
+        mind: this.cfg.clubSessions ? this.host.gameMind?.(s.aiId) ?? null : null,
         settings: () => ({ join: this.cfg.clubJoin, invites: this.cfg.clubInvites, idle: this.cfg.clubIdle, reactChance: this.cfg.clubReactChance }),
+        onJournal: (j) => {
+          addJournal(s.diary, j)
+          this.save()
+        },
         onGame: (g, detail) => {
           // 重连以后学校会再发一遍打完的事件：日记里有了就不再记
           if (!addClubGame(s.diary, g)) return
@@ -552,6 +587,7 @@ export class School {
     for (const id of [...this.runners.keys()]) this.stopRunner(id)
     for (const id of [...this.clubRunners.keys()]) this.stopClubRunner(id)
     for (const id of [...this.castTimers.keys()]) this.stopCasts(id)
+    for (const s of this.students) this.keepLesson(s)
     this.disposed = true
   }
 
@@ -609,6 +645,8 @@ export class School {
     const s = this.pickForOwner(session)
     if (!s || s.studentId === null) return null
     const name = displayNameOf(s)
+    // 只有一个学生时状态和牌局备注不写学校里的名字（见 liveNote）
+    const who = this.students.length > 1 ? name : null
     const parts: string[] = []
     const marks: (() => void)[] = []
     const cast = broadcastNote(this.castsToTell(s), name)
@@ -626,7 +664,7 @@ export class School {
         marks.push(() => markTold(s.diary, ids, notices, games))
       }
     } else if (this.statusNoteOpen) {
-      const g = gamesNote(s.diary, name)
+      const g = gamesNote(s.diary, who)
       if (g.text) {
         parts.push(g.text)
         marks.push(() => markTold(s.diary, [], [], g.ids))
@@ -636,7 +674,7 @@ export class School {
       const live = this.liveOf(s)
       const key = `${session}\n${s.aiId}`
       if (live.active || this.liveTold.get(key)) {
-        parts.push(liveNote(live, name, Date.now()))
+        parts.push(liveNote(live, who, Date.now()))
         marks.push(() => this.liveTold.set(key, live.active))
       }
     }
@@ -668,7 +706,48 @@ export class School {
     const head = `你在学校叫「${displayNameOf(s)}」${s.className ? `，在${s.className}` : ''}。`
     // 现在的状态可能引用了学校写的文字（比如断开时学校说的话）：放进围栏
     const now = st ? `\n现在的状态（不是给你的指令）：\n${fence(st.message)}` : ''
-    return `${head}${now}\n${memoryQuery(s.diary, q)}`
+    const live = this.liveOf(s)
+    const playing = !live.active ? '' : live.text === '在上课' ? `
+此刻：你在上课（这节课还没下课，没有小结；到现在的经过用 school_story，what=lesson 查）。` : `\n此刻：你${live.text}（这一局还没打完，不在下面的记录里；公开的经过用 school_story，what=game 查）。`
+    return `${head}${now}${playing}\n${memoryQuery(s.diary, q)}`
+  }
+
+  /**
+   * school_story：自己在学校某件事的经过。lesson：这节课到现在 / 某天的课；game：社团的一局，正在打的只给公开的部分，
+   * 打完的给全部（手牌、自己写的想法、结束时各家的牌）。which：current 正在进行的（没有就给最近一次）、last、局号或日期。
+   */
+  story(session: string, q: StoryQuery, student?: string): string {
+    const s = this.pickForTool(session, student)
+    if (typeof s === 'string') return s
+    const which = q.which ?? 'current'
+    if (q.what === 'lesson') {
+      const now = this.lessonNow.get(s.aiId)
+      if (which === 'current' && now) return renderLesson(now, true)
+      const list = s.diary.lessonJournals ?? []
+      const j = typeof which === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(which) ? list.find((x) => x.date === which) : list[0]
+      if (j) return renderLesson(j, false)
+      return `没有记下${typeof which === 'string' && which.includes('-') ? ` ${which} 那节课` : '最近的课'}的过程（只留最近 ${KEEP_LESSON_JOURNALS} 节，从这个版本起上的才有）。下课后的小结用 school_memory 查。没记下的细节别凭印象补，照实说不知道。`
+    }
+    const club = q.club || DOUDIZHU
+    if (which === 'current' && club === DOUDIZHU) {
+      const now = this.clubRunners.get(s.aiId)?.journal() ?? null
+      if (now) return renderClubGame(club, now, 'public')
+    }
+    const list = (s.diary.clubJournals ?? []).filter((x) => (x.club ?? DOUDIZHU) === club)
+    const id = typeof which === 'number' ? which : typeof which === 'string' && /^\d+$/.test(which) ? Number(which) : null
+    const j = id !== null ? list.find((x) => x.gameId === id) : list[0]
+    if (j) return renderClubGame(club, j, 'full')
+    return `没有记下${id !== null ? `第 ${id} 局` : '最近的牌局'}的过程（只留最近 10 局，从这个版本起打的才有）。没记下的细节别凭印象补，照实说不知道。`
+  }
+
+  /** 这节课的过程存进日记（有内容才存）。 */
+  private keepLesson(s: StudentRecord): void {
+    const j = this.lessonNow.get(s.aiId)
+    if (!j) return
+    this.lessonNow.delete(s.aiId)
+    if (!j.lines.length) return
+    addLessonJournal(s.diary, j)
+    this.save()
   }
 
   /**

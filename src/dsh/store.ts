@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeStudent, type Secrets, type StudentRecord } from '../core/students.js'
 import type { Credentials, Logger } from './host.js'
+import type { GameSessionRecord } from './game-room.js'
 
 /** 插件开过的一个上课会话：用来把旧的归档（brain.ts）。 */
 export interface ClassSessionRecord {
@@ -27,6 +28,8 @@ export interface PluginState {
   students: StudentRecord[]
   /** 插件开过、还没归档的上课会话。 */
   classSessions?: ClassSessionRecord[]
+  /** 插件开过、还没归档的牌局会话（game-room.ts）。 */
+  gameSessions?: GameSessionRecord[]
 }
 
 export function dshHome(): string {

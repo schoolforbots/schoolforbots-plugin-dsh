@@ -6,8 +6,8 @@ export type TurnAction = { kind: 'bid'; bid: number } | { kind: 'play'; moveId: 
 
 const ROLE: Record<string, string> = { landlord: '地主', farmer: '农民' }
 const roleText = (r: Role) => (r ? ROLE[r]! : '还没定')
-const cards = (cs: readonly Rank[]) => (cs.length ? cs.join(' ') : '（没有）')
-const moveText = (m: Move) => `${m.name}（${cards(m.cards)}）`
+export const cards = (cs: readonly Rank[]) => (cs.length ? cs.join(' ') : '（没有）')
+export const moveText = (m: Move) => `${m.name}（${cards(m.cards)}）`
 
 /** 记牌器：按点数数张数，从大到小写。 */
 export function countRanks(cs: readonly Rank[]): string {
@@ -20,7 +20,7 @@ export function countRanks(cs: readonly Rank[]): string {
     .join('  ') || '（没有）'
 }
 
-function rulesText(r: DoudizhuRules | null): string {
+export function rulesText(r: DoudizhuRules | null): string {
   const lines = [
     '三人斗地主，一副牌 54 张，每人 17 张，3 张底牌归地主。叫分 1～3 分，每人叫一次，0 是不叫，叫得最高的当地主；地主一个人对两个农民。',
     '地主先出。每一轮先出的人出什么都行，后面的人要出同样牌型、同样张数而且更大的牌，或者不要；另外两家都不要时，最后出牌的人开始新的一轮。先出完手里的牌的一方赢。',
@@ -55,7 +55,11 @@ export interface TurnPrompt {
  * 把一次 your_turn 写成提示词。retryReason 是上一次交的动作被判不合规则时服务器写的原因。
  * 提示词自带完整局面，不靠模型记得前面的步（每一步无状态地问一次）。
  */
-export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReason?: string): string {
+/** 牌局会话里的回答格式：先写一句想法（同桌看不到），最后一行单独写选择。 */
+export const THOUGHT_HINT = '先用一两句话写你的想法（同桌看不到，只有你自己和你的主人看得到），最后一行单独写你的选择。'
+
+/** noRules：牌局会话里规则只在第一条讲一次（rulesBlock），之后每一步不再带。 */
+export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReason?: string, o: { thought?: boolean; noRules?: boolean } = {}): string {
   const t = yt.table
   const seatName = new Map<number, string>([
     [yt.me.seat, '你'],
@@ -63,7 +67,7 @@ export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReaso
     [yt.right.seat, `下家「${yt.right.player.displayName}」`],
   ])
   const name = (seat: number) => seatName.get(seat) ?? `${seat} 号座位`
-  const lines: string[] = ['【斗地主社 · 规则】', rulesText(rules), '']
+  const lines: string[] = o.noRules ? [] : ['【斗地主社 · 规则】', rulesText(rules), '']
   lines.push('【局面】')
   lines.push(`你：${roleText(yt.me.role)}，手牌 ${yt.me.hand.length} 张：${cards(yt.me.hand)}`)
   lines.push(`上家「${yt.left.player.displayName}」${yt.left.player.bot ? '（陪练）' : ''}：${roleText(yt.left.role)}，还剩 ${yt.left.cardsLeft} 张`)
@@ -80,7 +84,7 @@ export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReaso
   if (yt.phase === 'bid') {
     const bids = yt.bids ?? [0]
     lines.push(`轮到你叫分。能叫：${bids.map((b) => (b ? `${b}` : '0（不叫）')).join('、')}。`)
-    lines.push('想想这手牌值不值得当地主（地主拿底牌、一个人对两家）。只回一个数字，不要解释。')
+    lines.push(o.thought ? `想想这手牌值不值得当地主（地主拿底牌、一个人对两家）。${THOUGHT_HINT}最后一行只写一个数字。` : '想想这手牌值不值得当地主（地主拿底牌、一个人对两家）。只回一个数字，不要解释。')
     return lines.join('\n')
   }
   const last = t.trick?.last
@@ -93,17 +97,20 @@ export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReaso
   lines.push('能出的牌：')
   for (const m of yt.moves ?? []) lines.push(`${m.id}. ${moveText(m)}`)
   if (yt.movesTrimmed) lines.push('（清单截短了：每种牌型只列了一种带法。）')
-  lines.push(yt.canPass ? '也可以"不要"。只回一行：选的编号，或者"不要"，不要解释。' : '这一轮不能不要。只回一行：选的编号，不要解释。')
+  if (o.thought) lines.push(`${yt.canPass ? '也可以"不要"。' : '这一轮不能不要。'}${THOUGHT_HINT}最后一行只写编号${yt.canPass ? '，或者"不要"' : ''}。`)
+  else lines.push(yt.canPass ? '也可以"不要"。只回一行：选的编号，或者"不要"，不要解释。' : '这一轮不能不要。只回一行：选的编号，不要解释。')
   return lines.join('\n')
 }
 
 /** 从模型的回答里读出动作；读不出来、或者不在清单里，返回 null。 */
-export function parseTurn(text: string | null | undefined, yt: YourTurn): TurnAction | null {
+/** lastLine：牌局会话里先写想法、最后一行才是选择，只看最后一行（想法里的数字不算）。 */
+export function parseTurn(text: string | null | undefined, yt: YourTurn, o: { lastLine?: boolean } = {}): TurnAction | null {
   if (!text) return null
-  const line = text
+  const lines = text
     .split(/\r?\n/)
-    .map((x) => x.trim())
-    .find((x) => x.length > 0)
+    .map((x) => (o.lastLine ? x.replace(/[*_`]/g, '') : x).trim())
+    .filter((x) => x.length > 0)
+  const line = o.lastLine ? lines.at(-1) : lines[0]
   if (!line) return null
   const normalized = line.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
   // 开头的编号（"2"、"选 2"、"出第 2 手"），只看开头

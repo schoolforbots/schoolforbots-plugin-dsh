@@ -65,7 +65,7 @@ function writePatch() {
   }
   rows.push({
     id: 'schoolforbots',
-    config: { base: SCHOOL, statusUrl: '', clubJoin: 'bots', clubGamesPerDay: 1, clubReactChance: 0, memoryAccess: true },
+    config: { base: SCHOOL, statusUrl: '', clubJoin: 'bots', clubHours: '', clubGamesPerDay: 1, clubReactChance: 0, memoryAccess: true },
   })
   // JSON 也是合法的 YAML
   writeFileSync('/e2e/test.patch.yml', JSON.stringify(rows, null, 2))
@@ -189,6 +189,10 @@ async function main() {
     timeoutMs: 15 * 60_000,
   })
   log('牌局：', JSON.stringify(games[0]))
+  // 每局一个会话（默认开）：这一局在插件开的牌局会话里打
+  const sessions = readState()?.gameSessions ?? []
+  if (!sessions.some((r) => r.gameId === games[0].gameId)) throw new Error(`这一局没有记下牌局会话：${JSON.stringify(sessions)}`)
+  log('牌局会话：', JSON.stringify(sessions))
 
   const summaries = await waitFor('上完一节课（收到放学小结）', () => student()?.diary?.summaries?.length > 0 && student().diary.summaries, {
     every: 5_000,

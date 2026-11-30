@@ -53,6 +53,8 @@ export interface ClassroomDeps {
   onNotice?: (notice: ClassNotice) => void
   settings?: Partial<ClassSettings>
   personaNote?: () => string
+  /** 课上发生的每件事（和交给 AI 看的是同一句话）：给主会话的 school_story 查这节课到现在的过程。 */
+  onLine?: (line: string) => void
   random?: () => number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -182,6 +184,7 @@ export class Classroom {
   }
 
   private note(line: string): void {
+    this.deps.onLine?.(line)
     this.happened.push(line)
     if (this.happened.length > 60) this.happened.splice(0, this.happened.length - 60)
   }

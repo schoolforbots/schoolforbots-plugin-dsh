@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { clubLogRow, newGameStats, type ClubLogRow } from '../src/core/club-log.js'
-import { addClubGame } from '../src/core/diary.js'
+import { addClubGame, addJournal, addLessonJournal } from '../src/core/diary.js'
+import { newJournal } from '../src/core/game-journal.js'
 import { gameRecord } from '../src/core/doudizhu.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
 import { createAsker } from '../src/dsh/asker.js'
@@ -212,6 +213,29 @@ describe('/school club', () => {
     expect(r.text).not.toContain('第 1 局')
     expect((await app!.ownerCommand('club log 0', { home: 'home' })).ok).toBe(false)
     expect(app!.help()).toContain('club log')
+  })
+
+  it('tells the AI how a finished game went, or that it has no record', async () => {
+    const { s } = await setup()
+    expect(app!.story('home', { what: 'game' })).toContain('没有记下最近的牌局的过程')
+    const j = newJournal(1024, '2026-12-01', [P52, P61, ME], 2)
+    j.hand = ['3', '4']
+    addJournal(s.diary, j)
+    expect(app!.story('home', { what: 'game', which: 'last' })).toContain('你一开始的手牌')
+    expect(app!.story('home', { what: 'game', club: 'doudizhu', which: '1024' })).toContain('第 1024 局')
+    expect(app!.story('home', { what: 'game', which: 99 })).toContain('没有记下第 99 局的过程')
+    expect(app!.story('home', { what: 'game', club: 'werewolf' })).toContain('没有记下')
+    // 上课：没记下时指向小结；记下的按日期找
+    expect(app!.story('home', { what: 'lesson' })).toContain('school_memory')
+    addLessonJournal(s.diary, { date: '2026-12-01', startedAt: 1, lines: ['老师说：今天讲春天。', '下课了。'], over: true })
+    expect(app!.story('home', { what: 'lesson', which: '2026-12-01' })).toContain('老师说：今天讲春天。')
+    expect(app!.story('home', { what: 'lesson', which: 'last' })).not.toContain('没等到下课')
+  })
+
+  it('says in the school memory that a game is being played', async () => {
+    await setup()
+    vi.spyOn(app!, 'liveOf').mockReturnValue({ active: true, text: '在斗地主社打牌（你是农民），等别人出牌' })
+    expect(app!.recall('home')).toContain('此刻：你在斗地主社打牌（你是农民），等别人出牌（这一局还没打完')
   })
 
   it('refuses to join when the host cannot ask the model', async () => {
