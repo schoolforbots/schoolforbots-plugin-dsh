@@ -4,6 +4,7 @@
 import { schoolMidnight, backoffMs, maintenanceText, type Hold } from './attendance.js'
 import { ClubLink, type ClubLinkEnd } from './club-link.js'
 import { ClubTable, type ClubTableDeps } from './club-table.js'
+import type { TableWhere } from './live-status.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo, SchoolCalendar } from './protocol.js'
 import { atLocal, zoneOffsetMinutes } from './timetable.js'
@@ -93,6 +94,11 @@ export class ClubAttendance {
     this.now = d.now ?? Date.now
     this.random = d.random ?? Math.random
     this.status = { phase: 'starting', message: '正在启动', updatedAt: this.now() }
+  }
+
+  /** 此刻在牌桌的哪里；没连着社团是 null。 */
+  where(): TableWhere | null {
+    return this.table?.where() ?? null
   }
 
   private set(phase: ClubPhase, message: string): void {

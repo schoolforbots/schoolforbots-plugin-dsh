@@ -19,6 +19,7 @@ import { CLUB } from './club-protocol.js'
 import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
 import { fallbackTurn, gameRecord, parseTurn, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
 import { fence, SILENT } from './prompts.js'
+import type { TableWhere } from './live-status.js'
 
 export type JoinMode = 'quick' | 'bots'
 export type InvitePolicy = 'accept' | 'classmates' | 'decline'
@@ -143,6 +144,17 @@ export class ClubTable {
 
   private log(m: string): void {
     this.d.log?.(m)
+  }
+
+  /** 此刻在牌桌的哪里（给主会话看的状态用）：不带同学、手牌和出牌。 */
+  where(): TableWhere | null {
+    if (this.stopped) return null
+    if (!this.inRoom) return { at: 'lobby', myTurn: false }
+    if (this.waitingSeat) return { at: 'seat-wait', myTurn: false }
+    if (!this.phase) return { at: 'room', myTurn: false }
+    const myTurn = this.toAct !== null && this.toAct === this.mySeat
+    const role = this.landlord === null || this.mySeat === null ? undefined : this.landlord === this.mySeat ? 'landlord' : 'farmer'
+    return { at: this.phase, myTurn, ...(role ? { role } : {}) }
   }
 
   handle(msg: ClubServerMessage): void {
