@@ -127,7 +127,11 @@ export interface DshContext {
   sessionController?: SessionController
   workspaceRegistry?: WorkspaceRegistry
   agents?: { get?(id: string): Agent | undefined }
-  systemPrompt?: { variable(name: string, fn: () => string): () => void }
+  systemPrompt?: {
+    variable(name: string, fn: () => string): () => void
+    /** 注册一段系统提示词（docs/subsystems/system-prompt）；text 按每次组装的会话求值，空文本不进提示词。 */
+    section?(def: { name: string; order: number; text: string | ((c: { session?: { id?: string }; agent?: Agent }) => string); interpolate?: boolean }): () => void
+  }
   tools?: { register(def: ToolDef, options?: ToolRegistrationOptions): () => void }
   commands?: { register(def: CommandDef): () => void }
   credentials?: Credentials

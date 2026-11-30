@@ -40,6 +40,22 @@ function setup(opts: { random?: number; reply?: (r: ThinkRequest) => string | nu
 }
 
 describe('Classroom', () => {
+  it('passes every line it notes on, so the main session can look up the lesson', async () => {
+    const lines: string[] = []
+    const room = new Classroom({
+      send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
+      think: async () => null,
+      onLine: (l) => void lines.push(l),
+      random: () => 0.99,
+      sleep: async () => {},
+    })
+    room.handle(welcome())
+    room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'segment', index: 1, text: '床前明月光' } })
+    expect(lines[0]).toContain('上课了')
+    expect(lines[1]).toContain('床前明月光')
+    room.stop()
+  })
+
   it('answers a call-on with what it heard in class', async () => {
     const t = setup()
     t.room.handle(welcome())

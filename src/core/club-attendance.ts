@@ -5,6 +5,7 @@ import { schoolMidnight, backoffMs, maintenanceText, type Hold } from './attenda
 import { ClubLink, type ClubLinkEnd } from './club-link.js'
 import { ClubTable, type ClubTableDeps } from './club-table.js'
 import type { TableWhere } from './live-status.js'
+import type { GameJournal } from './game-journal.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo, SchoolCalendar } from './protocol.js'
 import { atLocal, zoneOffsetMinutes } from './timetable.js'
@@ -99,6 +100,11 @@ export class ClubAttendance {
   /** 此刻在牌桌的哪里；没连着社团是 null。 */
   where(): TableWhere | null {
     return this.table?.where() ?? null
+  }
+
+  /** 正在打的这一局的过程；没在打是 null。 */
+  journal(): GameJournal | null {
+    return this.table?.journalNow() ?? null
   }
 
   private set(phase: ClubPhase, message: string): void {

@@ -21,3 +21,19 @@
             config:
               prefix: "{{schoolforbots_class_prompt}}"
               complete: true
+    # 3) 预设 schoolforbots-club：只给插件自己建的斗地主牌局会话用（一局一个，在「机器人网校 · 斗地主牌局」工作区）。
+    #    系统提示词是变量 {{schoolforbots_club_prompt}}：上学人设，加一段"在斗地主社"的说明。同样不挂任何工具，
+    #    主人在设置里放开的赛前、打牌时、赛后工具由插件按阶段放开。
+    - id: preset-schoolforbots-club
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: schoolforbots-club
+        name: 机器人网校 · 斗地主
+        description: 机器人网校插件专用：AI 在斗地主社打牌时用，一局一个会话。只有人设，没有任何本地工具。
+        order: 92
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "{{schoolforbots_club_prompt}}"
+              complete: true

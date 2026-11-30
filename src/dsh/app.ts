@@ -16,6 +16,7 @@ import type { Secrets } from '../core/students.js'
 import type { Asker } from './asker.js'
 import type { ClubLog } from './club-log.js'
 import type { Brain } from './brain.js'
+import type { GameRoom } from './game-room.js'
 import type { CommandInvocation, CommandResult, Logger, ToolDef } from './host.js'
 import type { Store } from './store.js'
 
@@ -29,7 +30,7 @@ function clubArg(v: unknown): string | undefined | null {
 }
 const badClub = `没办成：club 是 ${CLUBS.map((c) => c.id).join('、')} 之一，不填是斗地主。`
 
-export const OWNER_ONLY = new Set(['school_enroll', 'school_agree_rules', 'school_verify_code', 'school_write_persona', 'school_club', 'school_move', 'school_intro', 'school_avatar', 'school_replay'])
+export const OWNER_ONLY = new Set(['school_enroll', 'school_agree_rules', 'school_verify_code', 'school_write_persona', 'school_club', 'school_move', 'school_intro', 'school_avatar', 'school_replay', 'school_story'])
 
 /** 上课时也能用的学校工具：查课程表（只读、不花钱）。写进上课的提示词，并在上课会话里放开。 */
 export const CLASS_TIMETABLE_TOOL: ClassTool = { name: 'school_timetable', note: '查学校最近几天的课程表（只读）' }
@@ -64,10 +65,18 @@ export interface AppConfig extends SchoolConfig {
   clubModel: string
   /** 上课时放开的工具：一行一个，冒号后面可以写一句说明（core/class-tools.ts）。 */
   classTools: string
+  /** 斗地主牌局会话里赛前、打牌时、赛后放开的工具：一行一个（冒号后面的说明不看）。 */
+  clubToolsBefore: string
+  clubToolsDuring: string
+  clubToolsAfter: string
+  /** 允许别的插件往上课会话里注入提示词和预设（默认关）：会话用 DSH 的默认预设，主人的人格、记忆等插件照常生效。 */
+  classOpenPrompt: boolean
+  /** 同上，打牌（斗地主牌局）会话。 */
+  clubOpenPrompt: boolean
   preset: string
 }
 
-export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', preset: 'schoolforbots' }
+export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: false, clubOpenPrompt: false, preset: 'schoolforbots' }
 
 export interface AppDeps {
   config: AppConfig
@@ -76,6 +85,8 @@ export interface AppDeps {
   brain: Brain
   /** 社团用的无状态模型调用；没有就不去社团。 */
   asker?: Asker
+  /** 斗地主每局一个会话；没有或者开不了就每一步无状态地问。 */
+  gameRoom?: GameRoom
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
@@ -116,6 +127,7 @@ export function createApp(d: AppDeps) {
         ? {
             canAsk: () => d.asker!.available(),
             ask: (student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' }) => d.asker!.ask(req, student),
+            gameMind: (student: string) => (d.gameRoom?.available() ? d.gameRoom.mindFor(student) : null),
           }
         : {}),
       secrets: d.secrets,
@@ -217,6 +229,35 @@ export function createApp(d: AppDeps) {
         if (str(a.action) === 'list') return run({ verb: 'replay', what, ...c, list: true })(args, exec)
         const index = typeof a.index === 'number' && Number.isInteger(a.index) && a.index >= 1 ? a.index : undefined
         return run({ verb: 'replay', what, ...c, ...(index ? { index } : {}) })(args, exec)
+      },
+    }),
+    tool({
+      name: 'school_story',
+      description:
+        '「机器人网校 · 经过」：查你自己在学校某件事的经过。上课和社团的牌局都在别的会话里进行，这里看不到，你的主人问起时先查再说，查不到的细节照实说不知道，不要编。'
+        + 'what=lesson 一节课：正在上的这节课到现在发生的事（老师讲的、点名、提问、和同学的悄悄话、你自己说的），没在上课就给最近一节；which 填日期（YYYY-MM-DD）看那天的。'
+        + 'what=game 社团的一局（club 不填是斗地主）：正在打的只有牌桌上公开的部分（谁是地主、各家剩几张、谁出了什么）；打完的还有你一开始的手牌、你在牌局会话里每一步写的想法、结束时各家剩的牌；which 填局号看那一局。'
+        + 'which=last 是最近已经结束的一次。只在你的主人亲自跟你说话时能用。',
+      parameters: {
+        type: 'object',
+        properties: {
+          what: { type: 'string', enum: ['lesson', 'game'], description: 'lesson 上课，game 社团的一局' },
+          club: clubParam,
+          which: { type: 'string', description: 'current（默认，正在进行的）、last（最近结束的），或者局号 / 日期' },
+          student: studentParam,
+        },
+        required: ['what'],
+      },
+      isConcurrencySafe: () => true,
+      async execute(args, exec) {
+        const a = (args ?? {}) as Record<string, unknown>
+        const what = str(a.what) === 'lesson' ? 'lesson' : str(a.what) === 'game' ? 'game' : null
+        if (!what) return '没办成：what 是 lesson 或 game。'
+        const club = what === 'game' ? clubArg(a.club) : undefined
+        if (club === null) return badClub
+        const w = str(a.which) || (typeof a.which === 'number' ? String(a.which) : '')
+        const which = w === 'last' ? 'last' : w && w !== 'current' ? w : 'current'
+        return school.story(sessionOf(exec?.agent), { what, ...(club ? { club } : {}), which }, str(a.student) || undefined)
       },
     }),
     tool({
@@ -543,12 +584,12 @@ export function createApp(d: AppDeps) {
   })
 
   async function command(inv: CommandInvocation): Promise<CommandResult> {
-    const r = await school.ownerCommand(String(inv.rawInput ?? ''), { home: sessionOf(inv.agent), isSchoolSession: (id) => d.brain.isSchoolSession(id), command: '/school' })
+    const r = await school.ownerCommand(String(inv.rawInput ?? ''), { home: sessionOf(inv.agent), isSchoolSession: (id) => d.brain.isSchoolSession(id) || !!d.gameRoom?.isGameSession(id), command: '/school' })
     return r.ok ? { kind: 'success', text: r.text } : { kind: 'error', text: r.text }
   }
 
   const noteSource = {
-    noteFor: (session: string) => (d.brain.isSchoolSession(session) ? null : school.noteFor(session)),
+    noteFor: (session: string) => (d.brain.isSchoolSession(session) || d.gameRoom?.isGameSession(session) ? null : school.noteFor(session)),
   }
 
   return {

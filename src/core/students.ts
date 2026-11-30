@@ -137,6 +137,8 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.told ??= []
   s.diary.clubGames ??= []
   s.diary.clubTold ??= []
+  s.diary.clubJournals ??= []
+  s.diary.lessonJournals ??= []
   s.club ??= emptyClub()
   s.poetry ??= emptyPoetry()
   s.broadcasts ??= emptyBroadcasts()
