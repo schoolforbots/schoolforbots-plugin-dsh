@@ -96,3 +96,48 @@ describe('the school instructions as the last system prompt section', () => {
     }
   })
 })
+
+describe('opening the tools too', () => {
+  it('hides only the school tools in class and club sessions when both levels are on', async () => {
+    const dsh = createFakeDsh()
+    dsh.globalTools = ['memory_search', 'school_status']
+    const dir = mkdtempSync(join(tmpdir(), 'sfb-open3-'))
+    try {
+      const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', tools: () => [], open: () => true, openTools: () => true, ownTools: () => ['school_status'], frame: () => 'x', frameInSystem: () => true })
+      dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
+      brain.attach(dsh.ctx)
+      brain.newLesson('ai1')
+      await brain.think('ai1', 't', { purpose: 'answer', text: '第一步', deadline: Date.now() + 5_000 })
+      const [, cls] = [...dsh.sessions][0]!
+      expect(cls.restricted).toEqual([{ deny: ['school_status'] }])
+
+      const room = createGameRoom({
+        ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [],
+        tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't',
+        open: () => true, openTools: () => true, ownTools: () => ['school_status'],
+      })
+      room.attach(dsh.ctx)
+      dsh.ctx.on('session/event', (s: never, e: never) => room.onSessionEvent(s, e))
+      const mind = room.mindFor('ai1')
+      await mind.before(Date.now() + 5_000) // 名单空着也做赛前
+      const [gid, game] = [...dsh.sessions].at(-1)!
+      expect(game.restricted).toEqual([{ deny: ['school_status'] }])
+      expect(game.messages[0]!.content[0]!.text).toContain('你能用你的主人在 DSH 里装的工具')
+      mind.dealt(1)
+      dsh.toolSteps = ['memory_search']
+      const seen: string[] = []
+      const pre = dsh.preExecute
+      dsh.preExecute = async (id, name, base) => {
+        const d = await pre(id, name, base)
+        seen.push(`${name}:${d.kind}`)
+        return d
+      }
+      await mind.turn({ gameId: 1, prompt: '出牌', deadline: Date.now() + 5_000 })
+      expect(seen).toEqual(['memory_search:allow'])
+      expect(gid).toBeTruthy()
+    } finally {
+      await dsh.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

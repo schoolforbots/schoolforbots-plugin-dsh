@@ -71,12 +71,15 @@ export interface AppConfig extends SchoolConfig {
   clubToolsAfter: string
   /** 允许别的插件往上课会话里注入提示词和预设（默认关）：会话用 DSH 的默认预设，主人的人格、记忆等插件照常生效。 */
   classOpenPrompt: boolean
-  /** 同上，打牌（斗地主牌局）会话。 */
+  /** 同上，社团会话（现在是斗地主的牌局会话，以后别的社团的会话也归它管）。 */
   clubOpenPrompt: boolean
+  /** 上一级打开时再放开工具：上课、社团会话里 DSH 和别的插件的工具都能用（机器人网校自己的除外）。默认关。 */
+  classOpenTools: boolean
+  clubOpenTools: boolean
   preset: string
 }
 
-export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: false, clubOpenPrompt: false, preset: 'schoolforbots' }
+export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: false, clubOpenPrompt: false, classOpenTools: false, clubOpenTools: false, preset: 'schoolforbots' }
 
 export interface AppDeps {
   config: AppConfig

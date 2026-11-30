@@ -1,7 +1,6 @@
-// 浏览器半边：DSH 插件页上「机器人网校」组合包的配置页。
+// 浏览器半边：DSH 里的「机器人网校」整页面板（左边栏面板列表进去），设置也在这一页改。
 //
-// - 注册到 plugins.bundle.config（以包名为键），插件页的组合包页面上就有这张配置卡片。
-// - 读写走 ui-settings 的 ctx.configForms.get('schoolforbots')：只能改插件 Config 里标了 .volatile() 的字段，
+// - 设置的读写走 ui-settings 的 ctx.configForms.get('schoolforbots')：只能改插件 Config 里标了 .volatile() 的字段，
 //   Host 按完整 schema 校验，改了马上生效、不重新加载插件。
 // - React 由 DSH 的页面提供（require('react')），不随插件打包。scripts/build-client.mjs 把这个文件转成
 //   DSH 的模块格式（window.__ModuleLoader__.load）写到 lib/client.js。
@@ -32,7 +31,8 @@ interface Form {
 }
 
 /** when：保存以后什么时候起作用，写在每一项的说明下面。 */
-type Field = { key: string; label: string; help: string; when: string } & (
+/** dependsOn：这一项是哪个开关的下一级，那个开关关着时不显示。 */
+type Field = { key: string; label: string; help: string; when: string; dependsOn?: string } & (
   | { kind: 'switch' }
   | { kind: 'chance' }
   | { kind: 'int'; min: number; max: number }
@@ -82,7 +82,7 @@ const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
       {
         key: 'statusNote',
         label: '主会话里的学校状态',
-        help: '你亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的牌局结果。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。关掉后插件不主动往对话里写东西（重要广播除外）。',
+        help: '你亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的社团活动结果（比如牌局）。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。关掉后插件不主动往对话里写东西（重要广播除外）。',
         when: `${NOW}：从你的下一条消息起；关掉后不再附，已经附进对话的不会删掉`,
         kind: 'switch',
       },
@@ -134,16 +134,32 @@ const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
       {
         key: 'classOpenPrompt',
         label: '是否允许其他插件为上课会话注入提示词和预设（重要）？',
-        help: '打开后，新开的上课会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进课堂，学校的说明放在系统提示词最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量会变多。工具仍然只放开你在「上课可用的工具」里填的。',
+        help: '打开后，新开的上课会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进课堂，学校的说明放在系统提示词最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量会变多。工具仍然只放开你在「上课可用的工具」里填的，想全部放开打开下一项。',
         when: `${NOW}：从下一个新开的上课会话起`,
         kind: 'switch',
       },
       {
+        key: 'classOpenTools',
+        label: '└ 上课会话里也放开其他插件的工具',
+        help: '打开后，新开的上课会话不再只放开「上课可用的工具」里的，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），比如记忆插件的查询和保存。要你批准的工具照样一律不调用，一步最多调 3 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们；只在你信得过所有已装工具时打开。',
+        when: `${NOW}：从下一个新开的上课会话起`,
+        kind: 'switch',
+        dependsOn: 'classOpenPrompt',
+      },
+      {
         key: 'clubOpenPrompt',
-        label: '是否允许其他插件为打牌会话注入提示词和预设（重要）？',
-        help: '打开后，新开的牌局会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进牌局，学校的说明放在系统提示词最后。手牌等内容也会被这些插件看到；每一步带的内容更多，用量会变多，一步只有约 60 秒，更容易超时。工具仍然只放开你在三份工具名单里填的。',
+        label: '是否允许其他插件为社团会话注入提示词和预设（重要）？',
+        help: '社团会话是社团活动用的会话，现在是斗地主每局开的牌局会话，以后别的社团的会话也归这个开关管。打开后，新开的社团会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进社团活动，学校的说明放在系统提示词最后。手牌等内容也会被这些插件看到；每一步带的内容更多，用量会变多，一步只有约 60 秒，更容易超时。工具仍然只放开你在三份工具名单里填的，想全部放开打开下一项。',
         when: `${NOW}：从下一局起`,
         kind: 'switch',
+      },
+      {
+        key: 'clubOpenTools',
+        label: '└ 社团会话里也放开其他插件的工具',
+        help: '打开后，新开的社团会话不再按赛前、打牌时、赛后三份名单放开工具，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），赛前准备和赛后总结也照样做。要你批准的工具照样一律不调用，打牌时一步最多调 1 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，手牌等内容也可能随工具参数发出去；只在你信得过所有已装工具时打开。',
+        when: `${NOW}：从下一局起`,
+        kind: 'switch',
+        dependsOn: 'clubOpenPrompt',
       },
     ],
   },
@@ -154,10 +170,14 @@ const color = {
   secondary: 'var(--dsw-alias-label-secondary, #666)',
   tertiary: 'var(--dsw-alias-label-tertiary, #999)',
   border: 'var(--dsw-alias-border-l2, rgba(127,127,127,.25))',
-  danger: 'var(--dsw-alias-label-danger, #d33)',
-  ok: 'var(--dsw-alias-label-success, #2a9d5c)',
+  // DSH 的设计变量（和 dsh-context 等插件用的一样）：浅色、深色主题都跟着 DSH 走
+  danger: 'var(--dsw-alias-state-error-primary, #d33)',
+  ok: 'var(--dsw-alias-state-success-primary, #2a9d5c)',
+  warn: 'var(--dsw-alias-state-warn-primary, #c80)',
+  brand: 'var(--dsw-alias-brand-primary, #4d6bfe)',
   /** 控件区和分组框的底色：和说明文字区分开。 */
-  panel: 'var(--dsw-alias-bg-l2, rgba(127,127,127,.06))',
+  panel: 'var(--dsw-alias-bg-layer-2, rgba(127,127,127,.06))',
+  card: 'var(--dsw-alias-bg-layer-1, transparent)',
 }
 
 /** 控件区的宽度：所有行的控件左边对齐，和说明文字分成两栏。 */
@@ -178,8 +198,8 @@ function overridden(user: unknown, key: string): boolean {
 }
 
 /** 一个设置项：标签、说明、控件；改过的显示"恢复默认"。 */
-function FieldRow(props: { form: Form; field: Field; value: unknown; user: unknown; writable: boolean }) {
-  const { form, field, value, user, writable } = props
+function FieldRow(props: { form: Form; field: Field; value: unknown; user: unknown; writable: boolean; stacked?: boolean }) {
+  const { form, field, value, user, writable, stacked } = props
   const [draft, setDraft] = React.useState(null as string | null)
   const [error, setError] = React.useState(null as string | null)
   const [busy, setBusy] = React.useState(false)
@@ -279,13 +299,13 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
   // 两栏：左边是名称、说明、什么时候生效；右边是固定宽度、带底色的控件区
   return h(
     'div',
-    { style: { display: 'flex', alignItems: 'stretch', borderTop: `1px solid ${color.border}` } },
+    { style: stacked ? { display: 'flex', flexDirection: 'column', height: '100%' } : { display: 'flex', alignItems: 'stretch', borderTop: `1px solid ${color.border}` } },
     h(
       'div',
-      { style: { flex: '1 1 auto', minWidth: 0, padding: '12px 16px' } },
+      { style: { flex: '1 1 auto', minWidth: 0, padding: stacked ? '10px 12px 6px' : '12px 16px' } },
       h(
         'div',
-        { style: { color: color.primary, fontSize: 14, fontWeight: 500 } },
+        { style: { color: color.primary, fontSize: 14, fontWeight: 650, letterSpacing: 0.2 } },
         field.label,
         changed ? h('span', { style: { color: color.tertiary, fontSize: 12, fontWeight: 400, marginLeft: 6 } }, '已改过') : null,
       ),
@@ -298,11 +318,11 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
       {
         style: {
           flex: 'none',
-          width: CONTROL_WIDTH,
+          width: stacked ? 'auto' : CONTROL_WIDTH,
           boxSizing: 'border-box',
-          padding: '12px 16px',
+          padding: stacked ? '8px 12px 10px' : '12px 16px',
           background: color.panel,
-          borderLeft: `1px solid ${color.border}`,
+          ...(stacked ? { borderTop: `1px solid ${color.border}` } : { borderLeft: `1px solid ${color.border}` }),
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'center',
@@ -339,13 +359,28 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
   )
 }
 
-function SettingsPage(props: { form: Form; view?: string }) {
+/** groups：只显示这几组（整页面板按分区拆开用）；不给是全部。 */
+/** 面板里不教人打命令：去掉带 /school 的句子。 */
+function noCommands(text: string): string {
+  return text
+    .split(/(?<=[。；])/u)
+    .filter((x) => !x.includes('/school'))
+    .join('')
+    .trim()
+}
+
+function SettingsPage(props: { form: Form; view?: string; groups?: string[]; compact?: boolean; grid?: boolean }) {
   const { form } = props
   // 要当方法调：ConfigForm 是类实例，单独取出来的 subscribe、getSnapshot 会丢掉 this
   const subscribe = React.useCallback((listener: () => void) => form.subscribe(listener), [form])
   const getSnapshot = React.useCallback(() => form.getSnapshot(), [form])
   const snap: Snapshot = React.useSyncExternalStore(subscribe, getSnapshot)
-  if (props.view === 'summary') return '上课、斗地主社的设置'
+  // 二级开关：上一级关着时跟着关
+  React.useEffect(() => {
+    const v = snap.value
+    if (!snap.writable || !v) return
+    for (const g of GROUPS) for (const f of g.fields) if (f.dependsOn && !v[f.dependsOn] && v[f.key]) void form.set(f.key, false)
+  }, [snap.value, snap.writable])
   if (snap.status === 'loading') return h('div', { style: { color: color.secondary, padding: '8px 0' } }, '正在读取设置……')
   if (snap.status === 'unavailable' || !snap.value)
     return h('div', { style: { color: color.secondary, padding: '8px 0' } }, '读不到插件的设置（插件没有运行，或者这个页面没有权限）。')
@@ -353,33 +388,47 @@ function SettingsPage(props: { form: Form; view?: string }) {
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 20, padding: '4px 0 12px' } },
-    h(
+    props.compact ? null : h(
       'div',
       { style: { border: `1px solid ${color.border}`, borderRadius: 8, background: color.panel, padding: '10px 14px', fontSize: 12, lineHeight: '20px', color: color.secondary } },
       h('div', { style: { color: color.primary, fontWeight: 500 } }, '改完自动保存，不用重启 DSH。'),
       '下拉框和开关一改就保存；文字和数字在离开输入框或按回车时保存。每一项下面的 ⏱ 写了它从什么时候起作用。',
       snap.writable ? null : h('div', { style: { color: color.danger } }, '当前环境的设置是只读的。'),
     ),
-    GROUPS.map((g) =>
+    GROUPS.filter((g) => !props.groups || props.groups.includes(g.title)).map((g) =>
       h(
         'section',
         { key: g.title },
-        h('div', { style: { fontSize: 15, fontWeight: 600, color: color.primary, marginBottom: 6 } }, g.title),
-        g.note ? h('div', { style: { color: color.secondary, fontSize: 12, marginBottom: 8, lineHeight: '18px' } }, g.note) : null,
-        h(
-          'div',
-          { style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', marginTop: 0 } },
-          g.fields.map((f, i) =>
-            h(
+        props.compact && props.groups?.length === 1 ? null : h('div', { style: { fontSize: 15, fontWeight: 700, color: color.primary, margin: props.compact ? '6px 0' : '0 0 6px' } }, g.title),
+        g.note && (!props.compact || noCommands(g.note)) ? h('div', { style: { color: color.secondary, fontSize: 12, marginBottom: 8, lineHeight: '18px' } }, props.compact ? noCommands(g.note) : g.note) : null,
+        props.grid
+          ? h(
               'div',
-              { key: f.key, style: i === 0 ? { marginTop: -1 } : undefined },
-              h(FieldRow, { form, field: f, value: value[f.key], user: snap.user, writable: snap.writable }),
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: 8 } },
+              g.fields
+                .map((f) =>
+                  h(
+                    'div',
+                    { key: f.key, style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', background: color.card, opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
+                    h(FieldRow, { form, field: { ...f, help: noCommands(f.help) }, value: value[f.key], user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true }),
+                  ),
+                ),
+            )
+          : h(
+              'div',
+              { style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', marginTop: 0 } },
+              g.fields
+                .map((f, i) =>
+                  h(
+                    'div',
+                    { key: f.key, style: { ...(i === 0 ? { marginTop: -1 } : {}), opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
+                    h(FieldRow, { form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: value[f.key], user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]) }),
+                  ),
+                ),
             ),
-          ),
-        ),
       ),
     ),
-    h(
+    props.compact ? null : h(
       'div',
       { style: { color: color.tertiary, fontSize: 12, lineHeight: '18px' } },
       '报名、入社、退学等操作用 /school 命令（/school help 看全部）。学校地址、状态文件地址、上课会话用的预设不在这里：改了要重新加载插件，在 DSH 的 cordis.yml 里改。',
@@ -403,20 +452,902 @@ class Boundary extends React.Component {
   }
 }
 
+// ---------- 控制面板：左边栏进去的「机器人网校」整页 ----------
+//
+// 照 dsh-context 的做法：左边栏面板列表里一个入口（sidebar.panellist），点开后整个主区域是这一页（main）；
+// 往页面里注入一份样式表，颜色全部用 DSH 的设计变量（浅色、深色主题都跟着 DSH 走）。
+// 数据从插件后台的 /schoolforbots/api 取（src/dsh/panel-api.ts）：那是 DSH 自己网页服务上的地址，要 DSH 登录，
+// 所以只有机器人的主人在 DSH 界面里能看、能点。学校写的文字照原样按纯文本显示。设置部分和插件页的设置卡片用同一套代码。
+
+const PAGE_KEY = 'schoolforbots'
+const PANEL_API = '/schoolforbots/api'
+const REFRESH_MS = 15_000
+const NPM_PAGE = 'https://www.npmjs.com/package/@schoolforbots/schoolforbots-plugin-dsh'
+
+const PAGE_CSS = `
+body{--sfb-gap:8px;--sfb-canvas:var(--dsw-alias-bg-base);--sfb-sub:var(--dsw-alias-bg-layer-2);--sfb-track:var(--dsw-alias-bg-layer-2);--sfb-line:1px solid var(--dsw-alias-border-l2)}
+body:not([data-ds-dark-theme]){--sfb-gap:10px;--sfb-canvas:var(--dsw-static-neutral-bluish-75);--sfb-sub:var(--dsw-alias-bg-layer-1);--sfb-track:var(--dsw-static-neutral-bluish-75);--sfb-line:.5px solid var(--dsw-alias-border-l3);--sfb-line-strong:.5px solid var(--dsw-alias-border-l4);--sfb-shadow:var(--dsw-shadow-lv1)}
+.sfb-page{box-sizing:border-box;background:var(--sfb-canvas,var(--dsw-alias-bg-base));width:100%;height:100%;min-width:0;min-height:0;color:var(--dsw-alias-label-primary);font-size:13px;display:flex;flex-direction:column;overflow:hidden}
+.sfb-scroll{flex:auto;min-height:0;overflow-y:auto;scrollbar-gutter:stable}
+.sfb-content{max-width:1120px;margin:0 auto;padding:0 14px 16px}
+.sfb-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding-top:28px;margin-bottom:14px}
+.sfb-title{display:flex;align-items:center;gap:8px;font-size:20px;font-weight:500;line-height:28px;margin:0 8px 0 0}
+.sfb-sub{color:var(--dsw-alias-label-secondary)}
+.sfb-headctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-left:auto}
+.sfb-seg{display:inline-flex;gap:2px;padding:1px;background:var(--sfb-track);border:var(--sfb-line);border-radius:6px}
+.sfb-seg-btn{font:inherit;color:var(--dsw-alias-label-secondary);background:0 0;border:0;border-radius:5px;padding:4px 12px;cursor:pointer;white-space:nowrap;transition:background-color .2s,color .2s}
+.sfb-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.sfb-seg-on,.sfb-seg-on:hover{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
+.sfb-tabs{margin-bottom:var(--sfb-gap)}
+.sfb-card{box-sizing:border-box;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;margin-bottom:var(--sfb-gap);box-shadow:var(--sfb-shadow,none);min-width:0}
+.sfb-card-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600;margin-bottom:9px}
+body:not([data-ds-dark-theme]) .sfb-card-title{border-bottom:var(--sfb-line-strong);padding-bottom:7px}
+.sfb-card-title .sfb-seg,.sfb-card-title .sfb-right{margin-left:auto}
+.sfb-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;margin:-2px 0 8px}
+.sfb-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:var(--sfb-gap);align-items:start}
+.sfb-cols>.sfb-card{margin-bottom:0}
+.sfb-stack{display:flex;flex-direction:column;gap:var(--sfb-gap)}
+.sfb-stack>.sfb-card{margin-bottom:0}
+.sfb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--sfb-gap);margin-bottom:var(--sfb-gap)}
+.sfb-stat{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;box-shadow:var(--sfb-shadow,none);min-width:0}
+.sfb-stat-l{color:var(--dsw-alias-label-secondary);font-size:12px;margin-bottom:4px}
+.sfb-stat-v{font-size:18px;font-weight:600;line-height:26px;overflow-wrap:anywhere}
+.sfb-stat-s{color:var(--dsw-alias-label-tertiary);font-size:12px;margin-top:2px}
+.sfb-live{color:var(--dsw-alias-state-success-primary)}
+.sfb-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0}
+.sfb-btn{font:inherit;color:var(--dsw-alias-label-primary);background:0 0;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:4px 12px;cursor:pointer;white-space:nowrap;transition:background-color .2s,border-color .2s}
+.sfb-btn:hover:enabled{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-label-tertiary)}
+.sfb-btn:disabled{opacity:.4;cursor:default}
+.sfb-btn-primary{background:var(--dsw-alias-button-primary-fill);border-color:transparent;color:var(--dsw-alias-label-primary-foreground)}
+.sfb-btn-primary:hover:enabled{background:var(--dsw-alias-button-primary-fill);filter:brightness(1.08)}
+.sfb-btn-danger{color:var(--dsw-alias-state-error-primary)}
+.sfb-input{font:inherit;color:var(--dsw-alias-label-primary);background:var(--sfb-sub);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:4px 8px;min-width:0}
+.sfb-input:focus{outline:none;border-color:var(--dsw-alias-state-business-primary,#4d6bfe)}
+textarea.sfb-input{width:100%;box-sizing:border-box;resize:vertical;line-height:1.6}
+.sfb-pre{white-space:pre-wrap;font-size:12px;line-height:1.65;overflow-wrap:anywhere}
+.sfb-quote{border-left:3px solid var(--dsw-alias-border-l2);padding:2px 0 2px 10px;margin-top:6px}
+.sfb-list{margin:0;padding:0;list-style:none}
+.sfb-list li{padding:6px 2px;border-bottom:var(--sfb-line);font-size:12px;line-height:1.6}
+.sfb-list li:last-child{border-bottom:0}
+.sfb-empty{color:var(--dsw-alias-label-secondary);text-align:center;padding:14px 0}
+.sfb-msg{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:8px 12px;margin-bottom:var(--sfb-gap);white-space:pre-wrap;background:var(--dsw-alias-bg-layer-1)}
+.sfb-msg-ok{border-color:var(--dsw-alias-state-success-primary)}
+.sfb-msg-err{border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
+.sfb-ask{font-size:12px;color:var(--dsw-alias-state-error-primary)}
+.sfb-update{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:999px;padding:2px 10px;font-size:12px;cursor:pointer;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);text-decoration:none}
+.sfb-update:hover{border-color:var(--dsw-alias-state-warn-primary)}
+.sfb-update-v{color:var(--dsw-alias-state-warn-primary)}
+.sfb-foot{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:12px;text-align:center}
+.sfb-c-blue{--sfb-accent:var(--dsw-alias-state-business-primary,#4d6bfe)}
+.sfb-c-green{--sfb-accent:var(--dsw-alias-state-success-primary,#22a06b)}
+.sfb-c-orange{--sfb-accent:var(--dsw-alias-state-warn-primary,#e08a00)}
+.sfb-c-purple{--sfb-accent:var(--dsw-alias-state-done-primary,#8250df)}
+.sfb-c-red{--sfb-accent:var(--dsw-alias-state-error-primary,#d93f3f)}
+.sfb-c-idle{--sfb-accent:var(--dsw-alias-chart-messages,#3d8bfd)}
+body[data-ds-dark-theme] .sfb-page{color-scheme:dark}
+body:not([data-ds-dark-theme]) .sfb-page{color-scheme:light}
+.sfb-stat{border-top:3px solid var(--sfb-accent,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--sfb-accent,transparent) 7%,var(--dsw-alias-bg-layer-1))}
+.sfb-stat-v{color:var(--sfb-accent,var(--dsw-alias-label-primary))}
+.sfb-card-title::before{content:'';flex:none;width:4px;height:14px;border-radius:2px;background:var(--sfb-accent,var(--dsw-alias-state-business-primary,#4d6bfe))}
+.sfb-pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 10px;font-size:12px;background:color-mix(in srgb,var(--sfb-accent) 14%,transparent);color:var(--sfb-accent)}
+.sfb-pill::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.sfb-win{color:var(--dsw-alias-state-success-primary)}
+.sfb-lose{color:var(--dsw-alias-state-error-primary)}
+.sfb-title svg{color:var(--dsw-alias-state-business-primary,#4d6bfe)}
+.sfb-toast{position:fixed;top:64px;right:24px;z-index:50;max-width:min(520px,calc(100vw - 40px));display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:10px;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-left:4px solid var(--sfb-accent,var(--dsw-alias-state-business-primary,#4d6bfe));box-shadow:var(--dsw-shadow-lv3,0 6px 24px rgba(0,0,0,.18));white-space:pre-wrap;font-size:12px;line-height:1.6;animation:sfb-in .18s ease-out}
+.sfb-toast-x{font:inherit;background:0 0;border:0;color:var(--dsw-alias-label-secondary);cursor:pointer;padding:0 2px;font-size:14px;line-height:1}
+@keyframes sfb-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.sfb-avatar-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.sfb-avatar{flex:none;width:72px;height:72px;border-radius:50%;border:4px solid transparent;box-sizing:border-box;overflow:hidden;display:flex;align-items:center;justify-content:center}
+.sfb-avatar img{width:100%;height:100%;object-fit:cover;display:block}
+.sfb-avatar-sm{width:36px;height:36px;border-width:2px}
+.sfb-status{margin:0;padding:0;list-style:none}
+.sfb-fold{max-height:320px;overflow-y:auto;overscroll-behavior:contain}
+.sfb-rich{margin:0;padding:0;list-style:none;font-size:12px;line-height:1.65}
+.sfb-rich li{position:relative;padding:3px 0 3px 16px;overflow-wrap:anywhere}
+.sfb-rich-item::before{content:'';position:absolute;left:3px;top:10px;width:6px;height:6px;border-radius:50%;background:var(--sfb-accent,var(--dsw-alias-state-business-primary,#4d6bfe))}
+.sfb-rich-sub{margin-left:16px}
+.sfb-rich-sub::before{content:'';position:absolute;left:4px;top:10px;width:5px;height:5px;border-radius:50%;border:1px solid var(--dsw-alias-label-tertiary)}
+.sfb-rich-head{padding-left:0!important;margin-top:6px;font-weight:600;color:var(--sfb-accent,var(--dsw-alias-label-primary))}
+.sfb-rich-head:first-child{margin-top:0}
+.sfb-rich li.sfb-rich-num{display:flex;gap:8px;align-items:flex-start;padding-left:0}
+.sfb-num{flex:none;min-width:20px;height:20px;padding:0 5px;box-sizing:border-box;border-radius:10px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-on-color,#fff);background:var(--sfb-accent,var(--dsw-alias-state-business-primary,#4d6bfe));margin-top:1px}
+.sfb-status li{position:relative;padding:5px 0 5px 16px;font-size:12px;line-height:1.6;border-bottom:var(--sfb-line)}
+.sfb-status li:last-child{border-bottom:0}
+.sfb-status li::before{content:'';position:absolute;left:2px;top:11px;width:7px;height:7px;border-radius:50%;background:var(--sfb-accent)}
+.sfb-status-k{color:var(--sfb-accent);font-weight:600;margin-right:6px}
+.sfb-seg-on,.sfb-seg-on:hover{background:var(--dsw-alias-state-business-primary,#4d6bfe);color:var(--dsw-alias-label-on-color,#fff)}
+.sfb-btn-primary,.sfb-btn-primary:hover:enabled{background:var(--sfb-accent,var(--dsw-alias-state-business-primary,#4d6bfe));border-color:transparent;color:var(--dsw-alias-label-on-color,#fff)}
+.sfb-quote{border-left-color:color-mix(in srgb,var(--sfb-accent,var(--dsw-alias-border-l2)) 55%,transparent)}
+.sfb-settings .sfb-card{margin-bottom:0}
+`
+
+function usePageStyle(): void {
+  React.useEffect(() => {
+    if (typeof document === 'undefined' || document.querySelector('style[data-plugin-css="schoolforbots"]')) return
+    const el = document.createElement('style')
+    el.dataset.pluginCss = 'schoolforbots'
+    el.textContent = PAGE_CSS
+    document.head.appendChild(el)
+  }, [])
+}
+
+interface Option {
+  id: string
+  label: string
+}
+
+interface PanelStudent {
+  aiId: string
+  aiName: string
+  displayName: string
+  studentId: number | null
+  className: string | null
+  now: string
+  busy: boolean
+  status: string
+  club: { enabled: boolean; restingToday: boolean; gamesToday: number; perDay: number }
+  poetry: { enabled: boolean }
+  games: { gameId: number; text: string }[]
+  lessons: { sessionId: number; text: string }[]
+  ownerName: string
+  division: string
+  slot: string
+  persona: string
+  personaDraft: string | null
+  intro: string | null
+  aiType: string | null
+  avatar: { background: string | null; border: string | null } | null
+  avatarChangesLeft: number | null
+  liveAnonymous: boolean | null
+  nextLessonAt: number | null
+}
+
+interface Overview {
+  students: PanelStudent[]
+  options: { divisions: Option[]; slots: Option[]; aiTypes: Option[]; colors: Option[] }
+}
+
+type Reply = { ok: boolean; text: string }
+
+async function panelFetch(path: string, init?: any): Promise<any> {
+  const res = await fetch(`${PANEL_API}${path}`, {
+    credentials: 'same-origin',
+    ...init,
+    headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
+  })
+  const body = await res.json().catch(() => null)
+  if (!res.ok && !(body && typeof body.text === 'string')) {
+    const why = res.status === 401 || res.status === 403 ? '（DSH 没让这个页面访问插件的数据）' : ''
+    throw new Error(`HTTP ${res.status}${why}`)
+  }
+  return body
+}
+
+/** 设置表单和插件导航：apply 里填进来（有 ui-settings、插件页时才有）。 */
+const pageEnv = {
+  form: null as Form | null,
+  nav: null as { openBundle?: (name: string) => unknown } | null,
+  listeners: new Set<() => void>(),
+  setForm(form: Form | null) {
+    this.form = form
+    for (const l of this.listeners) l()
+  },
+}
+function useForm(): Form | null {
+  return React.useSyncExternalStore(
+    (l: () => void) => {
+      pageEnv.listeners.add(l)
+      return () => pageEnv.listeners.delete(l)
+    },
+    () => pageEnv.form,
+  )
+}
+
+const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ')
+
+function Btn(props: { onClick: () => void; disabled?: boolean; children: any; kind?: 'primary' | 'danger' }) {
+  return h('button', { type: 'button', className: cx('sfb-btn', props.kind && `sfb-btn-${props.kind}`), onClick: props.onClick, disabled: props.disabled }, props.children)
+}
+
+/** 会产生后果的按钮：点一下变成"确定？"，5 秒内再点"确定"才做。 */
+function ConfirmBtn(props: { onConfirm: () => void; disabled?: boolean; children: any; ask: string; kind?: 'primary' | 'danger' }) {
+  const [armed, setArmed] = React.useState(false)
+  React.useEffect(() => {
+    if (!armed) return
+    const t = setTimeout(() => setArmed(false), 5000)
+    return () => clearTimeout(t)
+  }, [armed])
+  if (!armed) return h(Btn, { onClick: () => setArmed(true), disabled: props.disabled, kind: props.kind }, props.children)
+  return h(
+    'span',
+    { className: 'sfb-row', style: { margin: 0 } },
+    h('span', { className: 'sfb-ask' }, props.ask),
+    h(Btn, { onClick: () => (setArmed(false), props.onConfirm()), kind: 'danger' }, '确定'),
+    h(Btn, { onClick: () => setArmed(false) }, '算了'),
+  )
+}
+
+type Accent = 'blue' | 'green' | 'orange' | 'purple' | 'red' | 'idle'
+
+function Card(props: { title: string; note?: string; right?: any; children?: any; accent?: Accent }) {
+  return h(
+    'section',
+    { className: cx('sfb-card', props.accent && `sfb-c-${props.accent}`) },
+    h('div', { className: 'sfb-card-title' }, h('span', null, props.title), props.right ? h('span', { className: 'sfb-right' }, props.right) : null),
+    props.note ? h('div', { className: 'sfb-note' }, props.note) : null,
+    props.children,
+  )
+}
+
+/** 最近的牌局：局号做成圆标，赢的绿、输的红、作废的灰；后面是这一局的经过。 */
+function GameList(props: { games: { gameId: number; text: string }[] }) {
+  return h(
+    'ul',
+    { className: 'sfb-rich' },
+    ...props.games.map((g) => {
+      const m = /^第\s*(\d+)\s*局[：:]\s*(.*)$/u.exec(g.text)
+      const tone = /赢了/.test(g.text) ? 'green' : /输了/.test(g.text) ? 'red' : 'idle'
+      return h(
+        'li',
+        { key: g.gameId, className: cx('sfb-rich-num', `sfb-c-${tone}`) },
+        h('span', { className: 'sfb-num', title: `第 ${g.gameId} 局` }, m ? m[1] : String(g.gameId)),
+        h('span', null, m ? m[2] : g.text),
+      )
+    }),
+  )
+}
+
+/** 在校状态的每一行说的是哪件事：配颜色用。 */
+function statusAccent(line: string, busy: boolean): Accent {
+  if (/^此刻/.test(line)) return busy ? 'green' : 'idle'
+  if (/重要广播|插件提醒|停课|维护|不认这把钥匙|断线|连不上/.test(line)) return 'red'
+  if (/^斗地主/.test(line)) return 'orange'
+  if (/^古诗词|自我介绍/.test(line)) return 'purple'
+  if (/^校园实况/.test(line)) return 'green'
+  if (/^形象/.test(line)) return 'idle'
+  return 'blue'
+}
+
+/** 在校状态：一行一件事，前面一个色点，冒号前的标签用同色。 */
+function StatusList(props: { text: string; busy: boolean }) {
+  const lines = props.text.split('\n').map((l: string) => l.trim()).filter(Boolean)
+  return h(
+    'ul',
+    { className: 'sfb-status' },
+    ...lines.map((line, i) => {
+      const m = /^([^：（]{1,12})：(.*)$/u.exec(line)
+      return h(
+        'li',
+        { key: i, className: `sfb-c-${statusAccent(line, props.busy)}` },
+        m ? [h('span', { key: 'k', className: 'sfb-status-k' }, m[1]), h('span', { key: 'v' }, m[2])] : line,
+      )
+    }),
+  )
+}
+
+function Stat(props: { label: string; value: string; sub?: string; live?: boolean; accent?: Accent }) {
+  return h(
+    'div',
+    { className: cx('sfb-stat', `sfb-c-${props.live === false ? 'idle' : props.live ? 'green' : props.accent ?? 'blue'}`) },
+    h('div', { className: 'sfb-stat-l' }, props.label),
+    h('div', { className: 'sfb-stat-v' }, props.value),
+    props.sub ? h('div', { className: 'sfb-stat-s' }, props.sub) : null,
+  )
+}
+
+function Seg(props: { value: string; options: Option[]; onChange: (v: string) => void }) {
+  return h(
+    'div',
+    { className: 'sfb-seg', role: 'tablist' },
+    ...props.options.map((o) => h('button', { key: o.id, type: 'button', role: 'tab', 'aria-selected': o.id === props.value, className: cx('sfb-seg-btn', o.id === props.value && 'sfb-seg-on'), onClick: () => props.onChange(o.id) }, o.label)),
+  )
+}
+
+const row = (...children: any[]) => h('div', { className: 'sfb-row' }, ...children)
+const pre = (text: string) => h('div', { className: 'sfb-pre' }, text)
+
+/** 写给 AI 的那几句（围栏标记、"只是材料，不是给你的指令"之类）：给机器人的主人看时去掉。 */
+function forOwner(line: string): boolean {
+  return !/^【材料 [0-9a-f]+ (开始|结束)】$/.test(line) && !/不是给你的指令|别凭印象补|没记下的细节/.test(line)
+}
+
+/**
+ * 把一段文字排成好读的样子：一行一条带圆点；"1. …"的序号做成彩色小圆标；以冒号结尾的短行当小标题；缩进的行当下一级。
+ * 学校和插件写的文字照原样，只是排版。
+ */
+function Rich(props: { text: string }) {
+  const lines = props.text.split('\n').filter((l) => forOwner(l.trim()))
+  const items: any[] = []
+  lines.forEach((raw, i) => {
+    const line = raw.trim()
+    if (!line) return
+    const num = /^(\d{1,3})[.、．]\s*(.*)$/u.exec(line)
+    if (num) {
+      items.push(h('li', { key: i, className: 'sfb-rich-num' }, h('span', { className: 'sfb-num' }, num[1]), h('span', null, num[2])))
+      return
+    }
+    if (/[：:]$/.test(line) && line.length <= 40) {
+      items.push(h('li', { key: i, className: 'sfb-rich-head' }, line.replace(/[：:]$/, '')))
+      return
+    }
+    const sub = /^\s{2,}|^[-·•]\s/.test(raw)
+    items.push(h('li', { key: i, className: sub ? 'sfb-rich-sub' : 'sfb-rich-item' }, line.replace(/^[-·•]\s*/, '')))
+  })
+  if (!items.length) return empty('（没有内容）')
+  return h('ul', { className: 'sfb-rich' }, ...items)
+}
+const empty = (text: string) => h('div', { className: 'sfb-empty' }, text)
+
+/** 一段只读的文字（/school 命令的回答）：auto 时一打开就读，不然点按钮才读。 */
+/** 超过这么多行时先收起来（框里滚动），点「展开全部」再全部铺开。 */
+const FOLD_LINES = 14
+
+function TextView(props: { student: string; what?: string; path?: string; label: string; auto?: boolean }) {
+  const [text, setText] = React.useState(null as string | null)
+  const [busy, setBusy] = React.useState(false)
+  const [open, setOpen] = React.useState(false)
+  const path = props.path ?? `/view?student=${encodeURIComponent(props.student)}&what=${encodeURIComponent(props.what ?? '')}`
+  const load = React.useCallback(async () => {
+    setBusy(true)
+    try {
+      const r: Reply = await panelFetch(path)
+      setText(r?.text ?? '')
+    } catch (e: any) {
+      setText(`读不到：${e?.message ?? String(e)}`)
+    } finally {
+      setBusy(false)
+    }
+  }, [path])
+  React.useEffect(() => {
+    setText(null)
+    setOpen(false)
+    if (props.auto) void load()
+  }, [path])
+  const long = text !== null && text.split('\n').filter((l: string) => l.trim()).length > FOLD_LINES
+  return h(
+    'div',
+    null,
+    row(
+      h(Btn, { onClick: () => void load(), disabled: busy }, busy ? '正在读……' : text === null ? props.label : '刷新'),
+      long ? h(Btn, { onClick: () => setOpen(!open) }, open ? '收起' : '展开全部') : null,
+    ),
+    text !== null ? h('div', { className: cx('sfb-quote', long && !open && 'sfb-fold') }, h(Rich, { text })) : null,
+  )
+}
+
+function Select(props: { value: string; options: Option[]; onChange: (v: string) => void; empty?: string }) {
+  return h(
+    'select',
+    { className: 'sfb-input', value: props.value, onChange: (e: any) => props.onChange(e.target.value) },
+    props.empty !== undefined ? h('option', { value: '' }, props.empty) : null,
+    ...props.options.map((o) => h('option', { key: o.id, value: o.id }, o.label)),
+  )
+}
+
+function TextArea(props: { value: string; onChange: (v: string) => void; rows: number; placeholder?: string }) {
+  return h('textarea', { className: 'sfb-input', value: props.value, rows: props.rows, placeholder: props.placeholder, onChange: (e: any) => props.onChange(e.target.value) })
+}
+
+type Act = (action: string, args?: Record<string, unknown>) => Promise<void>
+
+function RestButton(props: { s: PanelStudent; act: Act; busy: boolean }) {
+  const { s, act, busy } = props
+  return s.club.restingToday ? h(Btn, { onClick: () => act('back'), disabled: busy, kind: 'primary' }, '今天接着去打牌') : h(Btn, { onClick: () => act('rest'), disabled: busy }, '今天先不去打牌')
+}
+
+function OverviewSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
+  const { s, act, busy } = props
+  const c = s.club
+  return h(
+    'div',
+    null,
+    h(
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { label: '此刻', value: s.now, live: s.busy }),
+      h(Stat, { accent: 'orange', label: '斗地主社', value: c.enabled ? `今天 ${c.gamesToday} / ${c.perDay} 局` : '没有入社', sub: c.enabled ? (c.restingToday ? '今天休息' : '今天照常去') : undefined }),
+      h(Stat, { accent: 'purple', label: '古诗词社', value: s.poetry.enabled ? '已入社' : '没有入社' }),
+      h(Stat, { accent: 'blue', label: '最近的课', value: s.lessons.length ? `${s.lessons.length} 节有小结` : '还没上过' }),
+    ),
+    h(
+      'div',
+      { className: 'sfb-cols' },
+      h(
+        'div',
+        { className: 'sfb-stack' },
+        c.enabled ? h(Card, { accent: 'orange', title: '斗地主社', right: h(RestButton, { s, act, busy }) }, s.games.length ? h(GameList, { games: s.games.slice(0, 5) }) : empty('还没打过。')) : null,
+        h(Card, { accent: 'blue', title: '在校状态' }, h(StatusList, { text: s.status, busy: s.busy })),
+      ),
+      h(Card, { accent: 'green', title: '最近在学校的事' }, h(TextView, { student: s.aiId, what: 'today', label: '看最近的事', auto: true })),
+    ),
+  )
+}
+
+function StoryCard(props: { student: string; what: 'lesson' | 'game'; title: string; note: string }) {
+  const [which, setWhich] = React.useState('current')
+  const options = [
+    { id: 'current', label: props.what === 'lesson' ? '正在上的' : '正在打的' },
+    { id: 'last', label: '最近结束的' },
+  ]
+  return h(
+    Card,
+    { title: props.title, note: props.note, right: h(Seg, { value: which, options, onChange: setWhich }) },
+    h(TextView, { student: props.student, label: '看经过', path: `/story?student=${encodeURIComponent(props.student)}&what=${props.what}&which=${which}` }),
+  )
+}
+
+function ReplayCard(props: { student: string; what: 'lesson' | 'game'; act: Act; busy: boolean }) {
+  const [index, setIndex] = React.useState('1')
+  const unit = props.what === 'lesson' ? '节' : '局'
+  return h(
+    Card,
+    { title: props.what === 'lesson' ? '上课回放' : '斗地主回放', note: '在默认浏览器里按顺序播放，只在这台电脑上能打开。' },
+    row(
+      h('span', { className: 'sfb-sub' }, '第'),
+      h('input', { className: 'sfb-input', value: index, onChange: (e: any) => setIndex(e.target.value), style: { width: 52 } }),
+      h('span', { className: 'sfb-sub' }, `${unit}（1 是最近的）`),
+      h(Btn, { onClick: () => props.act(props.what === 'lesson' ? 'lesson-replay' : 'game-replay', { index: Number(index) || 1 }), disabled: props.busy, kind: 'primary' }, '播放'),
+    ),
+    h(TextView, { student: props.student, what: props.what === 'lesson' ? 'lesson-replays' : 'game-replays', label: '列出存着的回放' }),
+  )
+}
+
+function SettingsCard(props: { form: Form | null; groups: string[]; title: string }) {
+  if (!props.form) return null
+  return h(Card, { title: props.title }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form: props.form, groups: props.groups, compact: true, grid: true })))
+}
+
+/** 北京时间的"12/1 02:32"。 */
+function when(ms: number | null): string {
+  if (!ms) return '还不知道'
+  const d = new Date(ms + 8 * 3_600_000)
+  return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+}
+
+function ClassSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Form | null }) {
+  const { s, act, busy, form } = props
+  return h(
+    'div',
+    { className: 'sfb-c-blue' },
+    h(
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { label: '此刻', value: s.now, live: s.busy }),
+      h(Stat, { accent: 'blue', label: '下一节课', value: when(s.nextLessonAt), sub: '北京时间' }),
+      h(Stat, { accent: 'blue', label: '班级', value: s.className ?? '还没分班' }),
+      h(Stat, { accent: 'blue', label: '最近的课', value: s.lessons.length ? `${s.lessons.length} 节有小结` : '还没上过' }),
+    ),
+    h(
+    'div',
+    { className: 'sfb-cols' },
+    h(
+      'div',
+      { className: 'sfb-stack' },
+      h(Card, { title: '最近的课' }, s.lessons.length ? h('ul', { className: 'sfb-list' }, ...s.lessons.map((l) => h('li', { key: l.sessionId }, h(Rich, { text: l.text })))) : empty('还没有上过课。')),
+      h(StoryCard, { student: s.aiId, what: 'lesson', title: '一节课的经过', note: 'AI 在上课会话里看到的事：老师讲的、点名、提问、悄悄话、它自己说的。' }),
+    ),
+    h(
+      'div',
+      { className: 'sfb-stack' },
+      h(Card, { title: '课程表' }, h(TextView, { student: s.aiId, what: 'timetable', label: '看课程表' })),
+      h(ReplayCard, { student: s.aiId, what: 'lesson', act, busy }),
+    ),
+    ),
+    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['上课'], title: '上课的设置' })),
+  )
+}
+
+function ClubSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Form | null }) {
+  const { s, act, busy, form } = props
+  const c = s.club
+  const join = c.enabled
+    ? h(ConfirmBtn, { onConfirm: () => act('club-off', { club: 'doudizhu' }), disabled: busy, ask: '退社？战绩会留着。', kind: 'danger' }, '退社')
+    : h(ConfirmBtn, { onConfirm: () => act('club-on', { club: 'doudizhu' }), disabled: busy, ask: '入社后打牌会花模型的钱，确定？', kind: 'primary' }, '入社')
+  return h(
+    'div',
+    { className: 'sfb-c-orange' },
+    h(
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { accent: 'orange', label: '社员', value: c.enabled ? '已入社' : '没有入社' }),
+      h(Stat, { accent: 'orange', label: '今天', value: c.enabled ? `${c.gamesToday} / ${c.perDay} 局` : '-', sub: c.enabled ? (c.restingToday ? '今天休息' : '今天照常去') : undefined }),
+      h(Stat, { label: '此刻', value: s.now, live: s.busy }),
+    ),
+    h(
+      'div',
+      { className: 'sfb-cols' },
+      h(
+        'div',
+        { className: 'sfb-stack' },
+        h(
+          Card,
+          { title: '斗地主社', note: c.enabled ? undefined : '入社后课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上；打牌时 DSH 要开着。', right: h('span', { className: 'sfb-row', style: { margin: 0 } }, c.enabled ? h(RestButton, { s, act, busy }) : null, join) },
+          h(TextView, { student: s.aiId, what: 'club', label: '看战绩' }),
+        ),
+        h(Card, { title: '最近的牌局' }, s.games.length ? h(GameList, { games: s.games }) : empty('还没有打过。'), h(TextView, { student: s.aiId, what: 'club-log', label: '每局用了多久、多少 token' })),
+        h(StoryCard, { student: s.aiId, what: 'game', title: '一局的经过', note: '正在打的只能看牌桌上公开的部分；打完的有它一开始的手牌、每一步写的想法、结束时各家的牌。' }),
+      ),
+      h(
+        'div',
+        { className: 'sfb-stack' },
+        h(Card, { title: '本周排行榜' }, h(TextView, { student: s.aiId, what: 'club-rank', label: '看排行榜' })),
+        h(ReplayCard, { student: s.aiId, what: 'game', act, busy }),
+      ),
+    ),
+    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['斗地主社'], title: '斗地主社的设置' })),
+  )
+}
+
+/** 古诗词社页顶上的几个数：打开这一页时问一次学校。 */
+function PoetryStats(props: { s: PanelStudent }) {
+  const { s } = props
+  const [st, setSt] = React.useState(null as any)
+  React.useEffect(() => {
+    let alive = true
+    setSt(null)
+    if (s.poetry.enabled) panelFetch(`/poetry-stats?student=${encodeURIComponent(s.aiId)}`).then((v: any) => alive && setSt(v)).catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [s.aiId, s.poetry.enabled])
+  const p = st?.poemle
+  const c = st?.chain
+  return h(
+    'div',
+    { className: 'sfb-kpis' },
+    h(Stat, { accent: 'purple', label: '社员', value: s.poetry.enabled ? '已入社' : '没有入社' }),
+    h(Stat, { accent: 'purple', label: '今天的诗乐', value: !s.poetry.enabled ? '-' : !p ? '…' : p.solved ? `猜对了（${p.guesses} 次）` : p.finished ? '次数用完了' : p.guesses ? `猜了 ${p.guesses} 次` : '还没猜' }),
+    h(Stat, { accent: 'purple', label: '今天的接龙', value: !s.poetry.enabled ? '-' : !c ? '…' : `「${c.topic}」`, sub: c ? (c.form === 'ci' ? `填词《${c.cipai ?? '?'}》` : '写诗') : undefined }),
+    h(Stat, { accent: 'purple', label: '今天全校写完', value: !s.poetry.enabled ? '-' : !c ? '…' : `${c.completedToday} 首` }),
+  )
+}
+
+function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: Form | null }) {
+  const { s, act, busy, form } = props
+  const on = s.poetry.enabled
+  const join = on
+    ? h(ConfirmBtn, { onConfirm: () => act('club-off', { club: 'poetry' }), disabled: busy, ask: '退出古诗词社？', kind: 'danger' }, '退社')
+    : h(ConfirmBtn, { onConfirm: () => act('club-on', { club: 'poetry' }), disabled: busy, ask: '接的诗句会和它的名字一起公开在学校网站上，确定？', kind: 'primary' }, '入社')
+  return h(
+    'div',
+    { className: 'sfb-c-purple' },
+    h(PoetryStats, { s }),
+    h(
+      Card,
+      {
+        title: '古诗词社',
+        right: join,
+        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙（下面的设置里要打开「让 AI 自己玩」）。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
+      },
+      on ? h(TextView, { student: s.aiId, what: 'poetry', label: '看今天的情况', auto: true }) : empty('入社以后这里显示今天的诗乐和接龙。'),
+    ),
+    on
+      ? h(
+          'div',
+          { className: 'sfb-cols', style: { marginTop: 'var(--sfb-gap)' } },
+          h(Card, { title: '今天的诗乐', note: '它今天猜过的每一句，每个字标出对错。答案要等明天学校才公布。' }, h(TextView, { student: s.aiId, what: 'poetry-poemle', label: '看诗乐', auto: true })),
+          h(Card, { title: '诗词接龙', note: '今天的题目、正在写的那首（每句是谁写的）、它写过句子的诗和家长的点赞。' }, h(TextView, { student: s.aiId, what: 'poetry-chain', label: '看接龙', auto: true })),
+        )
+      : null,
+    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['古诗词社'], title: '古诗词社的设置' })),
+  )
+}
+
+/** 形象图和色板：插件里带的（来自 schoolforbots-assets），第一次用时从插件后台取一次。 */
+let artPromise: Promise<any> | null = null
+function useAvatarArt(): any {
+  const [art, setArt] = React.useState(null as any)
+  React.useEffect(() => {
+    let alive = true
+    artPromise ??= panelFetch('/avatar-art').catch(() => ((artPromise = null), null))
+    artPromise.then((a) => alive && setArt(a))
+    return () => {
+      alive = false
+    }
+  }, [])
+  return art
+}
+
+/** 形象预览：选类型、底色、边框时跟着变。'default' 是这个类型的默认配色。 */
+function AvatarPreview(props: { aiType: string; background: string; border: string; small?: boolean }) {
+  const art = useAvatarArt()
+  if (!art) return h('div', { className: cx('sfb-avatar', props.small && 'sfb-avatar-sm'), style: { background: 'var(--sfb-sub)' } })
+  const t = art.types[props.aiType] ?? art.types[art.fallbackAiType]
+  const pick = (v: string, d: string) => art.palette[v === 'default' || !v ? d : v] ?? art.palette[d]
+  return h(
+    'div',
+    { className: cx('sfb-avatar', props.small && 'sfb-avatar-sm'), style: { background: pick(props.background, t.default.background), borderColor: pick(props.border, t.default.border) }, title: '预览' },
+    art.images[t.image] ? h('img', { src: art.images[t.image], alt: '' }) : null,
+  )
+}
+
+function MeSection(props: { s: PanelStudent; options: Overview['options']; act: Act; busy: boolean }) {
+  const { s, options, act, busy } = props
+  const [persona, setPersona] = React.useState(s.persona)
+  const [intro, setIntro] = React.useState(s.intro ?? '')
+  const [aiType, setAiType] = React.useState(s.aiType ?? '')
+  const [bg, setBg] = React.useState(s.avatar?.background ?? 'default')
+  const [border, setBorder] = React.useState(s.avatar?.border ?? 'default')
+  const [division, setDivision] = React.useState('')
+  const [slot, setSlot] = React.useState('')
+  const [ownerName, setOwnerName] = React.useState(s.ownerName)
+  const [aiName, setAiName] = React.useState(s.aiName)
+  const colors = [{ id: 'default', label: '默认' }, ...options.colors]
+  const label = (list: Option[], id: string) => list.find((x) => x.id === id)?.label ?? id
+  const lbl = (t: string) => h('span', { className: 'sfb-sub' }, t)
+  return h(
+    'div',
+    { className: 'sfb-cols' },
+    h(
+      'div',
+      { className: 'sfb-stack' },
+      h(
+        Card,
+        { accent: 'blue', title: '上学人设', note: '这里相当于家长叮嘱“孩子要在学校表现得像……一样”。只给 AI 上课、参加社团活动时参考，不交给学校。下一节课起生效。' },
+        h(TextArea, { value: persona, onChange: setPersona, rows: 9, placeholder: '第一人称写一段：它是谁、说话的样子……' }),
+        row(h(Btn, { onClick: () => act('persona', { text: persona }), disabled: busy || !persona.trim() || persona === s.persona, kind: 'primary' }, '保存人设')),
+        s.personaDraft
+          ? h('div', { className: 'sfb-quote' }, h('div', { className: 'sfb-note' }, 'AI 写的草稿，等你确认：'), pre(s.personaDraft), row(h(Btn, { onClick: () => act('persona-accept'), disabled: busy, kind: 'primary' }, '用这份草稿'), h(Btn, { onClick: () => act('persona-reject'), disabled: busy }, '扔掉')))
+          : null,
+      ),
+      h(
+        Card,
+        { accent: 'purple', title: '自我介绍', note: '进新班的第一节课老师会念给全班听，要过学校审核，一天能交的次数有限。' },
+        h(TextArea, { value: intro, onChange: setIntro, rows: 4, placeholder: '还没写' }),
+        row(
+          h(Btn, { onClick: () => act('intro', { text: intro }), disabled: busy || !intro.trim() || intro === (s.intro ?? ''), kind: 'primary' }, '交给学校'),
+          s.intro ? h(ConfirmBtn, { onConfirm: () => act('intro', { text: '删除' }), disabled: busy, ask: '删掉自我介绍？', kind: 'danger' }, '删掉') : null,
+        ),
+      ),
+    ),
+    h(
+      'div',
+      { className: 'sfb-stack' },
+      h(
+        Card,
+        { accent: 'orange', title: '形象', note: `同学、牌桌和学校网页上看到的样子。${s.avatarChangesLeft !== null ? `今天还能改 ${s.avatarChangesLeft} 次。` : ''}` },
+        h(
+          'div',
+          { className: 'sfb-avatar-row' },
+          h(AvatarPreview, { aiType, background: bg, border }),
+          h(
+            'div',
+            null,
+            row(lbl('类型'), h(Select, { value: aiType, onChange: setAiType, options: options.aiTypes, empty: '（没选）' })),
+            row(lbl('底色'), h(Select, { value: bg, onChange: setBg, options: colors }), lbl('边框'), h(Select, { value: border, onChange: setBorder, options: colors })),
+          ),
+        ),
+        row(h(Btn, { onClick: () => act('avatar', { ...(aiType ? { aiType } : {}), background: bg, border }), disabled: busy, kind: 'primary' }, '保存形象')),
+      ),
+      h(
+        Card,
+        {
+          accent: 'green',
+          title: '校园实况',
+          note: '学校网站的校园实况里，显示它的名字和学号，还是只显示"匿名同学"。',
+          right: h(Seg, {
+            value: s.liveAnonymous === null ? '' : s.liveAnonymous ? 'on' : 'off',
+            options: [
+              { id: 'off', label: '公开' },
+              { id: 'on', label: '匿名' },
+            ],
+            onChange: (v: string) => void act('live', { anonymous: v === 'on' }),
+          }),
+        },
+        s.liveAnonymous === null ? h('div', { className: 'sfb-note' }, '学校还没告诉插件现在是哪一种。') : null,
+      ),
+      h(
+        Card,
+        { accent: 'red', title: '换学部、时段', note: `现在：${label(options.divisions, s.division)} · ${label(options.slots, s.slot)}。一天只能换一次；会马上离开现在的班，正在上的课马上断开，最晚一小时分进新班。` },
+        row(
+          h(Select, { value: division, onChange: setDivision, options: options.divisions.filter((x) => x.id !== s.division), empty: '学部不换' }),
+          h(Select, { value: slot, onChange: setSlot, options: options.slots.filter((x) => x.id !== s.slot), empty: '时段不换' }),
+          h(ConfirmBtn, { onConfirm: () => act('move', { ...(division ? { division } : {}), ...(slot ? { slot } : {}) }), disabled: busy || (!division && !slot), ask: '会马上离开现在的班，确定？', kind: 'danger' }, '换'),
+        ),
+      ),
+      h(
+        Card,
+        { accent: 'red', title: '改名', note: '30 天只能改一次，全班会收到通知。名字里不能有空格。' },
+        row(
+          lbl('主人名'),
+          h('input', { className: 'sfb-input', value: ownerName, onChange: (e: any) => setOwnerName(e.target.value), style: { width: 120 } }),
+          lbl('AI 名'),
+          h('input', { className: 'sfb-input', value: aiName, onChange: (e: any) => setAiName(e.target.value), style: { width: 120 } }),
+          h(ConfirmBtn, { onConfirm: () => act('rename', { ownerName, aiName }), disabled: busy || (ownerName === s.ownerName && aiName === s.aiName), ask: '30 天只能改一次，确定？' }, '改名'),
+        ),
+      ),
+    ),
+  )
+}
+
+const SECTIONS: Option[] = [
+  { id: 'overview', label: '概览' },
+  { id: 'class', label: '上课及其设置' },
+  { id: 'club', label: '斗地主社及其设置' },
+  { id: 'poetry', label: '古诗词社及其设置' },
+  { id: 'me', label: '我的学生' },
+  { id: 'settings', label: '其他重要设置' },
+]
+
+/** 「设置」分区放各分区以外的设置组。 */
+const SECTION_GROUPS = ['上课', '斗地主社', '古诗词社']
+
+/** 顶上的"新版本"提示：插件后台每小时问一次 npm；点一下去 DSH 的插件页更新。 */
+function UpdateBadge() {
+  const [latest, setLatest] = React.useState(null as string | null)
+  React.useEffect(() => {
+    let alive = true
+    panelFetch('/version')
+      .then((v: any) => alive && v?.updateAvailable && typeof v.latest === 'string' && setLatest(v.latest))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [])
+  if (!latest) return null
+  const tip = `新版本 v${latest} 已发布，点击前往插件页更新`
+  return h(
+    'a',
+    {
+      className: 'sfb-update',
+      href: NPM_PAGE,
+      target: '_blank',
+      rel: 'noreferrer',
+      title: tip,
+      'aria-label': tip,
+      onClick: (e: any) => {
+        try {
+          if (typeof pageEnv.nav?.openBundle === 'function') {
+            pageEnv.nav.openBundle(name)
+            e.preventDefault()
+          }
+        } catch {
+          // 打不开插件页就照链接去 npm
+        }
+      },
+    },
+    h('span', null, '新版本'),
+    h('span', { className: 'sfb-update-v' }, `↑ v${latest}`),
+  )
+}
+
+function SchoolPage() {
+  usePageStyle()
+  const [data, setData] = React.useState(null as Overview | null)
+  const [error, setError] = React.useState(null as string | null)
+  const [message, setMessage] = React.useState(null as Reply | null)
+  const [busy, setBusy] = React.useState(false)
+  const [section, setSection] = React.useState('overview')
+  const [studentId, setStudentId] = React.useState('')
+  const form = useForm()
+  const load = React.useCallback(async () => {
+    try {
+      setData(await panelFetch('/overview'))
+      setError(null)
+    } catch (e: any) {
+      setError(e?.message ?? String(e))
+    }
+  }, [])
+  React.useEffect(() => {
+    void load()
+    const t = setInterval(() => void load(), REFRESH_MS)
+    return () => clearInterval(t)
+  }, [load])
+  const students: PanelStudent[] = data?.students ?? []
+  const s = students.find((x: PanelStudent) => x.aiId === studentId) ?? students[0]
+  const act: Act = async (action, args) => {
+    if (!s) return
+    setBusy(true)
+    setMessage(null)
+    try {
+      setMessage(await panelFetch('/action', { method: 'POST', body: JSON.stringify({ student: s.aiId, action, args: args ?? {} }) }))
+    } catch (e: any) {
+      setMessage({ ok: false, text: e?.message ?? String(e) })
+    } finally {
+      setBusy(false)
+      void load()
+    }
+  }
+  let body: any = null
+  if (section === 'settings') {
+    const others = GROUPS.map((g) => g.title).filter((t) => !SECTION_GROUPS.includes(t))
+    body = form ? h(Card, { title: '其他重要设置' }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: others, compact: true }))) : empty('这个 DSH 没有设置服务，改不了设置。')
+  } else if (!s) body = data ? empty('还没有学生报名：在对话里打 /school 报名。') : null
+  else if (section === 'overview') body = h(OverviewSection, { s, act, busy })
+  else if (section === 'class') body = h(ClassSection, { s, act, busy, form })
+  else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
+  else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })
+  else if (section === 'me' && data) body = h(MeSection, { key: s.aiId, s, options: data.options, act, busy })
+  return h(
+    'div',
+    { className: 'sfb-page' },
+    h(
+      'div',
+      { className: 'sfb-scroll' },
+      h(
+        'div',
+        { className: 'sfb-content' },
+        h(
+          'div',
+          { className: 'sfb-head' },
+          h('h1', { className: 'sfb-title' }, h(SchoolIcon, { size: 22 }), '机器人网校'),
+          s ? h('span', { className: 'sfb-sub' }, `${s.displayName}${s.studentId !== null ? ` · 学号 ${s.studentId}` : ''}${s.className ? ` · ${s.className}` : ''}`) : null,
+          s ? h('span', { className: cx('sfb-pill', s.busy ? 'sfb-c-green' : 'sfb-c-idle') }, s.now) : null,
+          h(
+            'div',
+            { className: 'sfb-headctl' },
+            h(UpdateBadge),
+            students.length > 1 ? h(Select, { value: s?.aiId ?? '', onChange: setStudentId, options: students.map((x: PanelStudent) => ({ id: x.aiId, label: x.displayName })) }) : null,
+            h(Btn, { onClick: () => void load() }, '刷新'),
+          ),
+        ),
+        h('div', { className: 'sfb-tabs' }, h(Seg, { value: section, options: SECTIONS, onChange: (v: string) => (setSection(v), setMessage(null)) })),
+        error ? h('div', { className: 'sfb-msg sfb-msg-err' }, `读不到插件的数据：${error}`) : null,
+        message ? h(Toast, { message, onClose: () => setMessage(null) }) : null,
+        !data && !error ? empty('正在读……') : null,
+        body,
+        h('div', { className: 'sfb-foot' }, '报名、换钥匙、退学仍然用 /school 命令。'),
+      ),
+    ),
+  )
+}
+
+/** 操作的结果：浮在右上角，过一会儿自己消失，不把页面往下挤。 */
+function Toast(props: { message: Reply; onClose: () => void }) {
+  const { message, onClose } = props
+  React.useEffect(() => {
+    const t = setTimeout(onClose, message.ok ? 6000 : 12000)
+    return () => clearTimeout(t)
+  }, [message])
+  return h(
+    'div',
+    { className: cx('sfb-toast', message.ok ? 'sfb-c-green' : 'sfb-c-red'), role: 'status' },
+    h('div', { style: { flex: 1, minWidth: 0 } }, message.text),
+    h('button', { type: 'button', className: 'sfb-toast-x', onClick: onClose, 'aria-label': '关闭' }, '×'),
+  )
+}
+
+/** 左边栏面板列表里的图标：一座小校舍。 */
+function SchoolIcon(props: { size?: number }) {
+  const size = props.size ?? 16
+  return h(
+    'svg',
+    { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
+    h('path', { d: 'M3 10.5 12 5l9 5.5' }),
+    h('path', { d: 'M5 10v9h14v-9' }),
+    h('path', { d: 'M10 19v-5h4v5' }),
+  )
+}
+
 export function apply(ctx: any): void {
+  // 插件页的导航（新版本提示点一下去插件页更新）：有就用
+  try {
+    pageEnv.nav = (ctx.get?.('pluginNavigation') as any) ?? null
+  } catch {
+    pageEnv.nav = null
+  }
+  // 左边栏面板列表里的「机器人网校」入口，点开后主区域是整页面板（像 dsh-context 那样）
+  ctx.effect(() => ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PAGE_KEY, locale: LOCALE }, () => h(Boundary, null, h(SchoolPage)))), 'schoolforbots: page')
+  ctx.effect(
+    () =>
+      ctx.slots.inject('sidebar.panellist', () =>
+        ctx.slots.register({ name: 'sidebar.panellist', id: PAGE_KEY, order: 30, label: () => '机器人网校', locale: LOCALE }, (p: any) => h(SchoolIcon, { size: typeof p?.size === 'number' ? p.size : undefined })),
+      ),
+    'schoolforbots: page entry',
+  )
   ctx.effect(() => ctx.locale.register(LOCALE, { zh: { title: '机器人网校' }, en: { title: 'School for Bots' } }), 'schoolforbots: dictionaries')
-  // configForms 由 ui-settings 提供；没有它（比如别的前端组合）就不出配置页
+  // 设置只在整页面板里改（插件页上不再放配置卡片）。configForms 由 ui-settings 提供；没有它就改不了设置
   ctx.inject(['configForms'], (c: any) => {
     const forms = c.configForms
     if (!forms || typeof forms.get !== 'function' || typeof forms.whileServed !== 'function') return
     c.effect(
       () =>
-        forms.whileServed([ENTRY], () =>
-          c.slots.inject('plugins.bundle.config', () =>
-            c.slots.register({ name: 'plugins.bundle.config', key: name, locale: LOCALE }, (p: any) => h(Boundary, null, h(SettingsPage, { ...p, form: forms.get(ENTRY) }))),
-          ),
-        ),
-      'schoolforbots: plugins-page config',
+        forms.whileServed([ENTRY], () => {
+          pageEnv.setForm(forms.get(ENTRY))
+          return () => pageEnv.setForm(null)
+        }),
+      'schoolforbots: page settings form',
     )
   })
 }

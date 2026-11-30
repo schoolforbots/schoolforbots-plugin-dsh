@@ -194,3 +194,29 @@ describe('the poetry club', () => {
     expect(s.poetry.enabled).toBe(false)
   })
 })
+
+describe('the poetry club in the panel', () => {
+  it('shows the owner every guess with its marks', async () => {
+    const { renderPoemleForOwner } = await import('../src/core/poetry.js')
+    const text = renderPoemleForOwner({ date: '2026-12-01', length: 3, mask: '□□□', maxGuesses: 50, guesses: [{ guess: '白日山', marks: ['correct', 'present', 'absent'] }], solved: false, solvedAt: null, finished: false, resultsAt: '' })
+    expect(text).toContain('1. 白● 日○ 山×')
+    expect(text).toContain('还能猜 49 次。')
+    expect(text).not.toContain('你')
+  })
+
+  it('shows the cipai, who wrote each line, likes and the poems it wrote in', async () => {
+    const { renderChainForOwner } = await import('../src/core/poetry.js')
+    const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
+    const other = { anonymous: false, studentId: 8, displayName: '小美家的阿花 #0008' }
+    const text = renderChainForOwner(
+      { date: '2026-12-01', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, likes: 2, lines: [{ index: 1, text: '江南好', student: other, writtenAt: '' }] }, nextIndex: 2, completedToday: 1 },
+      [{ id: 11, date: '2026-11-30', topic: '冬夜', chars: 7, form: 'jueju', status: 'completed', completedAt: '', likes: 3, lines: [{ index: 1, text: '寒灯一点照窗纱', student: me, writtenAt: '' }] }],
+      7,
+    )
+    expect(text).toContain('填词，词牌《忆江南》（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(text).toContain('正在写的这首（第 20 首，2 个家长点了赞）')
+    expect(text).toContain('1. 江南好（小美家的阿花 #0008）')
+    expect(text).toContain('下一句是第 2 句，要 5 个字。')
+    expect(text).toContain('1. 《冬夜》（2026-11-30，7 言绝句，3 个家长点了赞）它写了第 1 句')
+  })
+})

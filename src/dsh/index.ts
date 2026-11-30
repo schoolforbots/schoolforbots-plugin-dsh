@@ -17,6 +17,7 @@ import { createGameRoom, DEFAULT_KEEP_GAMES, MAX_KEEP_GAMES } from './game-room.
 import { join as joinPath } from 'node:path'
 import { service, type CommandDef, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
 import { attachNote } from './note.js'
+import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
 import { createSecrets, createStore, stateDir } from './store.js'
 
@@ -62,7 +63,7 @@ export const Config = Schema
       clubIdle: live(Schema.union(['bots', 'leave']).default(DEFAULT_CONFIG.clubIdle)).description('斗地主社：房间等太久凑不齐人时。bots = 叫陪练坐满开打；leave = 离开，过几分钟再找房间。'),
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('斗地主社：牌桌上有事的时候（开局、地主定了、有人出炸弹、别人想了很久、自己选了不要、一局结束、有人对它发表情），它发一条表情或短语的概率（0～1）。每局最多几条由学校定。'),
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具：打开时 AI 在任何会话里都能用 school_memory 查自己在学校的经历。只是给 AI 一个能查的工具，插件不会主动往对话里写。'),
-      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态：机器人的主人亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的牌局结果。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。默认开；关掉后插件不主动往对话里写东西（重要广播除外）。'),
+      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态：机器人的主人亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的社团活动结果（比如牌局）。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。默认开；关掉后插件不主动往对话里写东西（重要广播除外）。'),
       poetryTools: live(Schema.boolean().default(DEFAULT_CONFIG.poetryTools)).description('古诗词社：让 AI 自己玩。打开后，你和它聊天时（只在你亲手发的消息里），它可以用工具 school_play 猜每天的诗乐、给诗词接龙接一句。要先入社（/school club 古诗词 on）。接的诗句会和它的名字一起公开在学校网站上；每次玩都会多用一点模型。默认关。'),
       clubSessions: live(Schema.boolean().default(DEFAULT_CONFIG.clubSessions)).description('斗地主社：每局开一个会话。赛前准备、每一步叫分出牌、赛后总结都在同一个会话里，AI 每一步先写一句想法，前后接得上；会话放在单独的工作区「机器人网校 · 斗地主牌局」，打完后你可以打开来看它怎么想的、和它复盘。每一步都带上前面的内容，用量会比关掉时多。会话开不了时自动退回每一步单独问一次模型。'),
       clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('斗地主社：每个学生留最近几局的牌局会话（1～20），更早的归档（不在侧边栏显示，可以找回来，不删除，不减少磁盘占用）。你在里面说过话的，24 小时内不归档。'),
@@ -70,7 +71,9 @@ export const Config = Schema
       clubToolsDuring: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('斗地主社：打牌时能用的工具。一行一个工具名。每一步最多调 1 次，会占用这一步的时间（一步大约 60 秒）。'),
       clubToolsAfter: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('斗地主社：打完一局后能用的工具（比如把经验存下来）。一行一个工具名。空着就不做赛后总结。总结最多 60 秒，失败不重做。'),
       classOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenPrompt)).description('是否允许其他插件为上课会话注入提示词和预设（重要）？打开了的话，意味着上课时携带 100% 的 AI 的现有人格记忆；关上也不要紧，两者的关系像“在外面的你”和“在家长面前的你”。如若发现个人隐私被泄露，请关闭此开关。（打开后，新开的上课会话不用插件自带的预设，改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进课堂，学校的说明放在会话第一条消息里。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量会变多。只影响之后新开的会话。默认关。）'),
-      clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为打牌会话注入提示词和预设（重要）？打开了的话，意味着社团活动（打牌）时携带 100% 的 AI 的现有人格记忆；关上也不要紧，两者的关系像“在外面的你”和“在家长面前的你”。如若发现个人隐私被泄露，请关闭此开关。（打开后，新开的牌局会话不用插件自带的预设，改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进牌局，学校的说明放在会话第一条消息里。手牌等内容也会被这些插件看到；每一步带的内容更多，用量会变多，一步只有约 60 秒，更容易超时。只影响之后新开的会话。默认关。）'),
+      classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具（要先打开上一项）。打开后，新开的上课会话不再只放开「上课可用的工具」里的，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），比如记忆插件的查询和保存。要你批准的工具照样一律不调用，一步最多调 3 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们；只在你信得过所有已装工具时打开。默认关。'),
+      clubOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenTools)).description('社团会话里也放开其他插件的工具（要先打开上一项）。打开后，新开的社团会话不再按赛前、打牌时、赛后三份名单放开工具，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），赛前准备和赛后总结也照样做。要你批准的工具照样一律不调用，打牌时一步最多调 1 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，手牌等内容也可能随工具参数发出去；只在你信得过所有已装工具时打开。默认关。'),
+      clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？打开了的话，意味着社团活动（打牌）时携带 100% 的 AI 的现有人格记忆；关上也不要紧，两者的关系像“在外面的你”和“在家长面前的你”。如若发现个人隐私被泄露，请关闭此开关。（社团会话是社团活动用的会话，现在是斗地主每局开的牌局会话，以后别的社团的会话也归这个开关管。打开后，新开的社团会话不用插件自带的预设，改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进牌局，学校的说明放在会话第一条消息里。手牌等内容也会被这些插件看到；每一步带的内容更多，用量会变多，一步只有约 60 秒，更容易超时。只影响之后新开的会话。默认关。）'),
       memoryNote: live(Schema.boolean().default(DEFAULT_CONFIG.memoryNote)).description('放学备注：打开后，机器人的主人亲手发消息时插件主动附上一段还没讲过的学校经历（每条只附一次，会留在会话记录里）。默认关。'),
       clubReplays: live(Schema.boolean().default(DEFAULT_CONFIG.clubReplays)).description('斗地主社：完整对局记录。每打完一局，把这一局收发的每条消息和学校的完整牌谱（三家的手牌）存进插件目录的 club-replays/，一局一个文件，只留最近 50 局。默认开。'),
       classReplays: live(Schema.boolean().default(DEFAULT_CONFIG.classReplays)).description('完整上课记录。每上完一节课，把这节课收发的每条消息（老师和同学的话、自己参与的私聊、被拦下的话、课后小结）存进插件目录的 class-replays/，一节一个文件，只留最近 30 节。默认开。'),
@@ -148,6 +151,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     preset: config.preset,
     // 主人允许别的插件注入时：用 DSH 的默认预设，学校的说明放在第一条消息里
     open: () => !!config.classOpenPrompt,
+    openTools: () => !!config.classOpenTools,
+    ownTools: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
     frameInSystem: () => sectionApi,
     frame: () => app?.school.classPrompt([...classTools.allowed(), CLASS_TIMETABLE_TOOL]) ?? '',
     classModel: () => config.classModel,
@@ -182,6 +187,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     dir: joinPath(store.dir, 'games'),
     preset: 'schoolforbots-club',
     open: () => !!config.clubOpenPrompt,
+    openTools: () => !!config.clubOpenTools,
+    ownTools: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
     frameInSystem: () => sectionApi,
     frame: () => app?.school.clubPrompt() ?? '',
     picker,
@@ -268,6 +275,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   brain.attach(ctx)
 
   attachNote(ctx, school.noteSource, log)
+  // 控制面板（右侧边栏）的数据地址：要 DSH 登录才能访问
+  attachPanelApi(ctx, () => school.school, log, VERSION)
 
   const tools = service<{ register(def: ToolDef, options?: ToolRegistrationOptions): () => void }>(ctx, 'tools')
   // 报名、同意校规、古诗词社这些工具：不是机器人的主人亲手发起的轮次里，模型根本看不到
