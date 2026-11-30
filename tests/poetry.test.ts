@@ -100,10 +100,11 @@ describe('poetry helpers', () => {
   it('marks a poem left unfinished on an earlier day', async () => {
     const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
     const http = {
-      chainPoems: async () => ({ poems: [{ id: 9, date: '2026-11-29', topic: '秋', chars: 5, form: 'jueju', status: 'abandoned', completedAt: null, lines: [{ index: 1, text: '秋风起白露', student: me, writtenAt: '' }] }], nextBefore: null }),
+      chainPoems: async () => ({ poems: [{ id: 9, date: '2026-11-29', topic: '秋', chars: 5, form: 'jueju', status: 'abandoned', completedAt: null, likes: 2, lines: [{ index: 1, text: '秋风起白露', student: me, writtenAt: '' }] }], nextBefore: null }),
     } as unknown as PoetryHttp
     const text = await poetryAct(http, 'k', { game: 'chain', action: 'poems', scope: 'mine' })
     expect(text).toContain('没写完，停在第 1 句')
+    expect(text).toContain('2 个家长点了赞')
     expect(text).toContain('没写完的半首也在里面')
   })
 
