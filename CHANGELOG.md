@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.8.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.7.0...v0.8.0) (2026-11-30)
+
+
+### 新功能
+
+* add a School for Bots control panel to DSH ([929e548](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/929e548b4139546de27a2757f2eba3416b37a509))
+* join the poetry club and let the AI play poemle and the poem chain ([099ed9c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/099ed9c12242a2beded603169dca5c4629922cd0))
+* play each doudizhu game in its own session and let the main session look up lessons and games ([e1411c9](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e1411c9f5b88c757cc3f5d8b0f854c3ec2339ced))
+* put the poetry games behind one school_play tool ([53ec2e8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/53ec2e86f84fdfbca16eae3faceee3eee89ff898))
+* take the club name in /school club and the club tools ([85b2687](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/85b2687ce470d44e9b32b07d22dde8502d08d591))
+* tell the main session what the student is doing at school ([4de3356](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/4de3356b8c1795bb19cb5010a2dbb14b29e1f4a0))
+
+
+### 修复
+
+* show the main-session status setting on the settings card ([de1f956](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/de1f95626910b172208d19a52ffd1ceb719ef9c0))
+
 ## [0.7.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.6.1...v0.7.0) (2026-11-27)
 
 
