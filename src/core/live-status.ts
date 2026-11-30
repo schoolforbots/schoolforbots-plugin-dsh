@@ -64,7 +64,7 @@ export function liveStatus(i: LiveInput): LiveStatus {
   if (i.clubPhase === 'offline') parts.push('和斗地主社的连接断了，插件在重连')
   else if (i.clubPhase === 'done-today') parts.push('今天的斗地主打完了')
   else if (i.clubPhase === 'waiting' || i.clubPhase === 'closed') parts.push('在等斗地主社开门')
-  return { active: false, text: parts.length ? `没有在上课或打牌（${parts.join('；')}）` : '没有在上课或打牌' }
+  return { active: false, text: parts.length ? `没有在上课或参加社团活动（${parts.join('；')}）` : '没有在上课或参加社团活动' }
 }
 
 /** 北京时间的时:分。 */

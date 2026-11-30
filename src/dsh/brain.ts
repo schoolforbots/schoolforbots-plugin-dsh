@@ -66,6 +66,12 @@ export interface BrainOptions {
   open?: () => boolean
   /** 开着 open 时的学校说明（和预设里的 {{schoolforbots_class_prompt}} 一样）。 */
   frame?: () => string
+  /**
+   * 开着 open 时再打开这一级（设置，默认关）：新开的上课会话不再只放开名单里的工具，DSH 和别的插件的工具都能用，
+   * 只藏掉 ownTools（机器人网校自己的工具）。要批准的照样拒绝，一步最多调几次照旧。
+   */
+  openTools?: () => boolean
+  ownTools?: () => string[]
   /** 学校说明已经由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
   frameInSystem?: () => boolean
 }
@@ -95,6 +101,8 @@ export function createBrain(o: BrainOptions) {
   const ours = new Set<string>() // 插件建的会话
   /** 用 DSH 默认预设开的会话（允许别的插件注入）：sid -> 还没放学校说明。 */
   const openSessions = new Map<string, boolean>()
+  /** 连工具也放开的上课会话。 */
+  const openToolSessions = new Set<string>()
   const lost = new Set<string>() // 机器人的主人说过话、超时取消过、藏不住工具的会话：以后不再用
   const pending = new Map<string, Pending>()
   const chains = new Map<string, Promise<unknown>>()
@@ -154,12 +162,23 @@ export function createBrain(o: BrainOptions) {
    * 藏掉全局工具，只留 allow 里的。每个 agent 对象只限一次；藏不住返回 false（这个会话不能用来上课）。
    * 已经限过、但放开的名单不一样了，也返回 false：换新会话。
    */
-  function hideTools(agent: Agent, allow: string[]): boolean {
-    const key = [...allow].sort().join(',')
+  function hideTools(agent: Agent, allow: string[], all = false): boolean {
+    const key = all ? '*' : [...allow].sort().join(',')
     const done = restricted.get(agent)
     if (done !== undefined) return done === key
     const tools = agent.ctx?.tools
     if (typeof tools?.restrict !== 'function') return false
+    if (all) {
+      // 连工具也放开：只藏机器人网校自己的工具
+      try {
+        tools.restrict({ deny: o.ownTools?.() ?? [] })
+        restricted.set(agent, key)
+        return true
+      } catch (error) {
+        o.log.warn('上课会话放开全部工具失败，改回只放开名单里的：', (error as Error)?.message)
+        return hideTools(agent, allow)
+      }
+    }
     try {
       // 要当方法调：DSH 的 restrict 里用 this.ctx，单独取出来调用会抛错
       tools.restrict({ allow })
@@ -212,7 +231,7 @@ export function createBrain(o: BrainOptions) {
     if (existing) {
       try {
         const agent = await resolveAgent(existing)
-        if (clean(agent, existing) && hideTools(agent, allow)) return { sid: existing, agent }
+        if (clean(agent, existing) && hideTools(agent, allow, openToolSessions.has(existing))) return { sid: existing, agent }
       } catch (error) {
         o.log.info(`上课会话恢复不了（${(error as Error).message}），新开一个`)
       }
@@ -224,6 +243,8 @@ export function createBrain(o: BrainOptions) {
     const sid = String(r.sessionId)
     ours.add(sid)
     if (open) openSessions.set(sid, true)
+    const allTools = open && !!o.openTools?.()
+    if (allTools) openToolSessions.add(sid)
     remember({ sid, student, lessonAt: lessonAt.get(student) ?? Date.now() })
     if (disposed) throw new Error('插件已卸载')
     const agent = await resolveAgent(sid)
@@ -231,7 +252,7 @@ export function createBrain(o: BrainOptions) {
       retire(sid)
       throw new Error('DSH 交回来的不是一个干净的新会话，这一步不答')
     }
-    if (!hideTools(agent, allow)) {
+    if (!hideTools(agent, allow, allTools)) {
       retire(sid)
       throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
     }

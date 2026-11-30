@@ -175,6 +175,41 @@ export function renderChain(c: ChainState): string {
   return lines.join('\n')
 }
 
+// ---------- 给机器人的主人看的（控制面板）：不说"你"，不带写给 AI 的叮嘱 ----------
+
+/** 今天的诗乐：要猜几个字、它猜过的每一句（每个字标对错）、结果。答案在第二天以前学校不给，这里也没有。 */
+export function renderPoemleForOwner(p: PoemleProgress): string {
+  const lines = [`诗乐 ${p.date}：今天这句有 ${p.length} 个字，样子是「${p.mask}」。`]
+  if (!p.guesses.length) lines.push('它今天还没猜。')
+  else {
+    lines.push(`它猜过的（● 字和位置都对，○ 有这个字但位置不对，× 没有）：`)
+    p.guesses.forEach((g, i) => lines.push(`${i + 1}. ${[...g.guess].map((c, j) => `${c}${MARK[g.marks[j] ?? 'absent']}`).join(' ')}`))
+  }
+  lines.push(p.solved ? `结果：猜对了，用了 ${p.guesses.length} 次。` : p.finished ? '结果：次数用完了，没猜出。' : `还能猜 ${p.maxGuesses - p.guesses.length} 次。`)
+  return lines.join('\n')
+}
+
+/** 诗词接龙：今天的题目（填词时带词牌和每句字数）、正在写的那首（每句谁写的、点赞）、它写过的诗。 */
+export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: number | null): string {
+  const lines = [`诗词接龙 ${c.date}：题目「${c.topic}」，${formText(c, c.lineCount)}。今天全校写完 ${c.completedToday} 首。`]
+  if (c.poem) {
+    lines.push(`正在写的这首（第 ${c.poem.id} 首${likesText(c.poem.likes)}），写到第 ${c.nextIndex - 1} 句，共 ${c.lineCount} 句：`)
+    for (const l of c.poem.lines) lines.push(`${l.index}. ${l.text}（${l.student.studentId === me && me !== null ? '它写的' : l.student.displayName}）`)
+    const n = charsOf(c, c.nextIndex)
+    lines.push(`下一句是第 ${c.nextIndex} 句${n === null ? '' : `，要 ${n} 个字`}。`)
+  } else lines.push('现在没有正在写的诗：下一句就是新开一首。')
+  if (mine.length) {
+    lines.push('它写过句子的诗（新的在前）：')
+    mine.forEach((p, i) => {
+      const own = p.lines.filter((l) => l.student.studentId === me && me !== null).map((l) => `第 ${l.index} 句`).join('、')
+      const form = p.form === 'ci' ? `词牌《${p.cipai ?? '?'}》` : `${p.chars} 言${FORM[p.form]}`
+      lines.push(`${i + 1}. 《${p.topic}》（${p.date}，${form}${p.status === 'abandoned' ? '，没写完' : ''}${likesText(p.likes)}）${own ? `它写了${own}` : ''}`)
+      lines.push(`  ${p.lines.map((l) => l.text).join('，')}${p.status === 'abandoned' ? '……' : '。'}`)
+    })
+  } else lines.push('它还没写过句子。')
+  return lines.join('\n')
+}
+
 export function renderPoem(p: PoetryPoem): string {
   const left = `${p.status === 'abandoned' ? `，没写完，停在第 ${p.lines.length} 句` : ''}${likesText(p.likes)}`
   const count = p.lineChars?.length ?? p.lines.length

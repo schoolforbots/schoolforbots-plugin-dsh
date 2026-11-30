@@ -16,9 +16,9 @@ describe('liveStatus', () => {
 
   it('is not active between lessons and games, and uses fixed words', () => {
     const st = liveStatus({ classPhase: 'waiting', clubPhase: 'done-today', table: null })
-    expect(st).toEqual({ active: false, text: '没有在上课或打牌（在等下一节课；今天的斗地主打完了）' })
-    expect(liveStatus({ classPhase: null, clubPhase: null, table: null })).toEqual({ active: false, text: '没有在上课或打牌' })
-    expect(liveStatus({ classPhase: 'offline', clubPhase: 'offline', table: null }).text).toBe('没有在上课或打牌（连不上学校，插件在重试；和斗地主社的连接断了，插件在重连）')
+    expect(st).toEqual({ active: false, text: '没有在上课或参加社团活动（在等下一节课；今天的斗地主打完了）' })
+    expect(liveStatus({ classPhase: null, clubPhase: null, table: null })).toEqual({ active: false, text: '没有在上课或参加社团活动' })
+    expect(liveStatus({ classPhase: 'offline', clubPhase: 'offline', table: null }).text).toBe('没有在上课或参加社团活动（连不上学校，插件在重试；和斗地主社的连接断了，插件在重连）')
   })
 
   it('writes a short note with the time and where to check again', () => {

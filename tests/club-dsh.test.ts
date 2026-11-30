@@ -264,13 +264,13 @@ describe('/school club', () => {
       expect(n.text).toContain('你在斗地主社打牌，正在叫分，轮到你叫。')
       n.delivered()
     }
-    live = { active: false, text: '没有在上课或打牌（今天的斗地主打完了）' }
+    live = { active: false, text: '没有在上课或参加社团活动（今天的斗地主打完了）' }
     const after = app!.noteFor('home')!
-    expect(after.text).toContain('你没有在上课或打牌（今天的斗地主打完了）。')
+    expect(after.text).toContain('你没有在上课或参加社团活动（今天的斗地主打完了）。')
     after.delivered()
     expect(app!.noteFor('home')).toBeNull()
     // 别的会话没附过"在打牌"：不用补那一句
-    live = { active: false, text: '没有在上课或打牌' }
+    live = { active: false, text: '没有在上课或参加社团活动' }
     expect(app!.noteFor('other')).toBeNull()
   })
 

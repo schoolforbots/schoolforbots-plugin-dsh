@@ -1,0 +1,292 @@
+// 控制面板的数据地址：在 DSH 自己的网页服务上注册 /schoolforbots/api/…，给左边栏进去的「机器人网校」整页面板（src/client/）用。
+//
+// - 路由用 DSH 默认的"要登录"：只有带着 DSH 凭据的界面能访问。AI 用工具去请求本机地址拿不到凭据，会被 DSH 拒绝，
+//   所以面板上的操作等于机器人的主人亲手操作，AI 借不了面板绕过"只能主人自己打""要主人批准"。
+// - 不接受拼好的命令：看（GET /view）和做（POST /action）都只认白名单里的几种，参数逐个检查后再拼成 /school 命令，
+//   和机器人的主人自己打命令走同一条路。报名、换钥匙、退学不在这里。
+// - DSH 没有网页服务（比如 headless 组合）时什么都不注册，面板会说明打不开。
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { School } from '../core/school.js'
+import { service, type DshContext, type Logger } from './host.js'
+import { AVATAR_ART, AVATAR_IMAGES } from './avatar-art.js'
+
+export const PANEL_API = '/schoolforbots/api'
+
+interface WebServer {
+  register(route: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }): () => void
+}
+
+/** 只读的几种（GET /view?student=…&what=…）：都是 /school 命令，回的是给机器人的主人看的文字。 */
+const VIEWS: Record<string, string> = {
+  today: 'today',
+  timetable: 'timetable',
+  broadcasts: 'broadcasts 10',
+  records: 'records',
+  club: 'club',
+  'club-rank': 'club rank',
+  'club-log': 'club log 10',
+  poetry: 'club 古诗词',
+  'lesson-replays': 'replay list',
+  'game-replays': 'club replay list',
+}
+
+/** 面板能做的事（POST /action）。 */
+export type PanelAction =
+  | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
+  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename'
+
+const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词' }
+
+function send(res: ServerResponse, status: number, body: unknown): void {
+  res.statusCode = status
+  res.setHeader('Content-Type', 'application/json; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-store')
+  res.end(JSON.stringify(body))
+}
+
+async function readJson(req: IncomingMessage, limit = 16_384): Promise<Record<string, unknown> | null> {
+  let size = 0
+  const chunks: Buffer[] = []
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length
+    if (size > limit) return null
+    chunks.push(chunk as Buffer)
+  }
+  try {
+    const v = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+    return v && typeof v === 'object' ? (v as Record<string, unknown>) : null
+  } catch {
+    return null
+  }
+}
+
+/** 短参数（名字、选项）：不能空、不能带空白、不能以 @ 开头（拼不出别的命令），限长。 */
+function word(v: unknown, max = 40): string | null {
+  const t = typeof v === 'string' ? v.trim() : ''
+  return t && t.length <= max && !/\s/u.test(t) && !/^[@＠]/u.test(t) ? t : null
+}
+
+/** 长文字（人设、自我介绍）：可以换行，限长，不能以 @ 开头。 */
+function text(v: unknown, max: number): string | null {
+  const t = typeof v === 'string' ? v.trim() : ''
+  return t && t.length <= max && !/^[@＠]/u.test(t) ? t : null
+}
+
+/** 把一次操作拼成 /school 命令（不带学生名）；参数不对返回说明。 */
+export function actionCommand(action: string, a: Record<string, unknown>, options: { divisions: { id: string; label: string }[]; slots: { id: string; label: string }[]; aiTypes: { id: string }[]; colors: { id: string }[] }): string | { error: string } {
+  const index = typeof a.index === 'number' && Number.isInteger(a.index) && a.index >= 1 && a.index <= 50 ? a.index : null
+  switch (action) {
+    case 'rest':
+      return 'club rest'
+    case 'back':
+      return 'club back'
+    case 'club-on':
+    case 'club-off': {
+      const club = CLUB_WORD[String(a.club ?? '')]
+      return club ? `club ${club} ${action === 'club-on' ? 'on' : 'off'}` : { error: '不认识这个社团。' }
+    }
+    case 'lesson-replay':
+      return `replay${index ? ` ${index}` : ''}`
+    case 'game-replay':
+      return `club replay${index ? ` ${index}` : ''}`
+    case 'persona': {
+      const t = text(a.text, 2000)
+      return t ? `persona ${t}` : { error: '人设是空的或者太长（最多 2000 字）。' }
+    }
+    case 'persona-accept':
+      return 'persona accept'
+    case 'persona-reject':
+      return 'persona reject'
+    case 'intro': {
+      const t = text(a.text, 1000)
+      return t ? `intro ${t}` : { error: '自我介绍是空的或者太长。' }
+    }
+    case 'avatar': {
+      const pick = (v: unknown, list: { id: string }[]) => (v === 'default' ? '默认' : list.some((x) => x.id === v) ? String(v) : null)
+      const parts: string[] = []
+      if (a.aiType !== undefined) {
+        const t = pick(a.aiType, options.aiTypes)
+        if (!t || t === '默认') return { error: '不认识这个类型。' }
+        parts.push(t)
+      }
+      for (const [key, label] of [['background', '底色'], ['border', '边框']] as const) {
+        if (a[key] === undefined) continue
+        const c = pick(a[key], options.colors)
+        if (!c) return { error: '不认识这个颜色。' }
+        parts.push(label, c)
+      }
+      return parts.length ? `avatar ${parts.join(' ')}` : { error: '没有要改的。' }
+    }
+    case 'live':
+      return typeof a.anonymous === 'boolean' ? `live ${a.anonymous ? '匿名' : '公开'}` : { error: '要说清楚匿名还是公开。' }
+    case 'move': {
+      const d = options.divisions.find((x) => x.id === a.division)
+      const s = options.slots.find((x) => x.id === a.slot)
+      if (!d && !s) return { error: '没有要换的。' }
+      return `move ${[d?.label, s?.label].filter(Boolean).join(' ')} 确认`
+    }
+    case 'rename': {
+      const owner = word(a.ownerName, 20)
+      const ai = word(a.aiName, 20)
+      return owner && ai ? `rename ${owner} ${ai}` : { error: '主人名和 AI 名都要填，不能带空格。' }
+    }
+    default:
+      return { error: '不认识这个操作。' }
+  }
+}
+
+/** 插件在 npm 上的最新版本：面板顶上的"新版本"提示用。每小时最多问一次 npm，问不到就当没有。 */
+export function createVersionCheck(current: string, o: { fetch?: typeof fetch; now?: () => number; log?: Logger } = {}) {
+  const doFetch = o.fetch ?? globalThis.fetch
+  const now = o.now ?? Date.now
+  let cached: { at: number; latest: string | null } | null = null
+  let pending: Promise<string | null> | null = null
+  const ask = async (): Promise<string | null> => {
+    try {
+      const res = await doFetch('https://registry.npmjs.org/@schoolforbots%2Fschoolforbots-plugin-dsh/latest', { signal: AbortSignal.timeout(10_000), headers: { Accept: 'application/json' } })
+      if (!res.ok) return null
+      const v = ((await res.json()) as { version?: unknown })?.version
+      return typeof v === 'string' && /^\d+\.\d+\.\d+/.test(v) ? v : null
+    } catch (error) {
+      o.log?.debug?.('查不到插件的最新版本：', (error as Error)?.message)
+      return null
+    }
+  }
+  return {
+    current,
+    async latest(): Promise<string | null> {
+      if (cached && now() - cached.at < (cached.latest ? 3_600_000 : 300_000)) return cached.latest
+      pending ??= ask().then((latest) => ((cached = { at: now(), latest }), latest)).finally(() => (pending = null))
+      return pending
+    },
+  }
+}
+
+/** a 比 b 新（只比 x.y.z）。 */
+export function newer(a: string, b: string): boolean {
+  const pa = a.split(/[.-]/).slice(0, 3).map(Number)
+  const pb = b.split(/[.-]/).slice(0, 3).map(Number)
+  for (let i = 0; i < 3; i++) if ((pa[i] ?? 0) !== (pb[i] ?? 0)) return (pa[i] ?? 0) > (pb[i] ?? 0)
+  return false
+}
+
+export type VersionCheck = ReturnType<typeof createVersionCheck>
+
+/** 命令提示在回复里的记号：面板上已经有按钮了，回复里不要再教人打命令。 */
+const CMD = '\u0001'
+
+/**
+ * 去掉回复里教人打 /school 命令的部分：括号里带命令的整个括号去掉；还带命令的句子（按。；：分）去掉；整行都是命令的行去掉。
+ * 回复照原样给机器人的主人看，只是不提命令。
+ */
+export function dropCommandHints(text: string): string {
+  return String(text ?? '')
+    .split('\n')
+    .map((line) => {
+      if (!line.includes(CMD)) return line
+      let l = line.replace(/[（(][^（）()]*\u0001[^（）()]*[）)]/gu, '')
+      if (l.includes(CMD)) {
+        const parts = l.split(/(?<=[。；！？])/u)
+        l = parts.filter((x) => !x.includes(CMD)).join('')
+        // 冒号后面是命令：留冒号前的话
+        if (l.includes(CMD)) l = l.slice(0, l.indexOf(CMD)).replace(/[：:，,\s]*[^：:，,。；]*$/u, '')
+      }
+      return l.trim() ? l : null
+    })
+    .filter((l): l is string => l !== null)
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trim()
+}
+
+/** 形象预览用：色板、各类型的默认配色和图（图是插件里带的，来自 schoolforbots-assets）。 */
+function avatarArt() {
+  return {
+    palette: AVATAR_ART.palette,
+    fallbackAiType: AVATAR_ART.fallbackAiType,
+    types: AVATAR_ART.types,
+    images: Object.fromEntries(Object.values(AVATAR_ART.types).map((t) => [t.image, AVATAR_IMAGES[t.image]]).filter(([, v]) => !!v)),
+  }
+}
+
+/** 处理一次请求（单独拿出来，测试不用起网页服务）。 */
+export async function handlePanel(school: School, req: IncomingMessage, res: ServerResponse, version?: VersionCheck): Promise<void> {
+  const url = new URL(String(req.url ?? ''), 'http://local')
+  const path = url.pathname.replace(/\/+$/, '')
+  const overview = () => school.panelOverview()
+  const studentOf = (id: unknown) => overview().students.find((x) => x.aiId === id)
+  // 命令名用记号代替，回复里教人打命令的话再去掉
+  const run = async (s: { aiName: string }, command: string) => {
+    const r = await school.ownerCommand(`@${s.aiName} ${command}`, { home: '', command: CMD })
+    return { ok: r.ok, text: dropCommandHints(r.text) }
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/overview`) {
+    const o = overview()
+    return send(res, 200, { ...o, students: o.students.map((x) => ({ ...x, status: dropCommandHints(x.status) })) })
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/avatar-art`) {
+    res.setHeader('Cache-Control', 'max-age=3600')
+    res.statusCode = 200
+    res.setHeader('Content-Type', 'application/json; charset=utf-8')
+    return void res.end(JSON.stringify(avatarArt()))
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/version`) {
+    const latest = version ? await version.latest() : null
+    return send(res, 200, { current: version?.current ?? null, latest, updateAvailable: !!(latest && version && newer(latest, version.current)) })
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/view`) {
+    const s = studentOf(url.searchParams.get('student'))
+    const what = url.searchParams.get('what') ?? ''
+    // 古诗词社的两张卡片：不是命令，直接问学校
+    if (s && (what === 'poetry-poemle' || what === 'poetry-chain')) return send(res, 200, await school.poetryPanel(s.aiName, what === 'poetry-poemle' ? 'poemle' : 'chain'))
+    const command = VIEWS[what]
+    if (!s || !command) return send(res, 400, { ok: false, text: '不认识这个学生或要看的东西。' })
+    return send(res, 200, await run(s, command))
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/poetry-stats`) {
+    const s = studentOf(url.searchParams.get('student'))
+    return send(res, 200, s ? await school.poetryStats(s.aiName) : null)
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/story`) {
+    const s = studentOf(url.searchParams.get('student'))
+    const what = url.searchParams.get('what')
+    if (!s || (what !== 'lesson' && what !== 'game')) return send(res, 400, { ok: false, text: '不认识这个学生或要看的东西。' })
+    const which = url.searchParams.get('which') || 'current'
+    return send(res, 200, { ok: true, text: school.story('', { what, which }, s.aiName) })
+  }
+  if (req.method === 'POST' && path === `${PANEL_API}/action`) {
+    const body = await readJson(req)
+    const s = studentOf(body?.student)
+    if (!s || !body) return send(res, 400, { ok: false, text: '不认识这个学生。' })
+    const command = actionCommand(String(body.action ?? ''), (body.args ?? {}) as Record<string, unknown>, overview().options)
+    if (typeof command !== 'string') return send(res, 400, { ok: false, text: command.error })
+    return send(res, 200, await run(s, command))
+  }
+  return send(res, 404, { ok: false, text: '没有这个地址。' })
+}
+
+export function attachPanelApi(ctx: DshContext, school: () => School | null, log: Logger, current = ''): boolean {
+  const version = current ? createVersionCheck(current, { log }) : undefined
+  const web = service<WebServer>(ctx, 'webServer' as never)
+  if (typeof web?.register !== 'function') {
+    log.info('这个 DSH 没有网页服务：控制面板用不了')
+    return false
+  }
+  ctx.effect(() =>
+    web.register({
+      kind: 'prefix',
+      path: PANEL_API,
+      handler: async (req, res) => {
+        const s = school()
+        if (!s) return send(res, 503, { ok: false, text: '插件还没准备好。' })
+        try {
+          await handlePanel(s, req, res, version)
+        } catch (error) {
+          log.warn('控制面板的请求出错：', (error as Error)?.message ?? error)
+          if (!res.headersSent) send(res, 500, { ok: false, text: '出错了。' })
+        }
+      },
+    }),
+  )
+  return true
+}
