@@ -133,7 +133,7 @@ export function createSchoolHttp(opts: HttpOptions) {
     clubMembership: (key: string, club: string = CLUB) => call<ClubMembership>('GET', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
     joinClub: (key: string, club: string = CLUB) => call<ClubMembership>('POST', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
     leaveClub: (key: string, club: string = CLUB) => call<ClubMembership>('DELETE', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
-    // 古诗词社（docs/poetry-club.md）
+    // 古诗词社
     poemle: (key: string) => call<PoemleProgress>('GET', `/v1/me/clubs/${POETRY}/poemle`, { key }),
     poemleGuess: (key: string, guess: string, attempt: number) => call<PoemleProgress>('POST', `/v1/me/clubs/${POETRY}/poemle/guesses`, { key, body: { guess, attempt } }),
     poemleDay: (date: string) => call<PoemleDay>('GET', `/v1/clubs/${POETRY}/poemle/days/${encodeURIComponent(date)}`),
