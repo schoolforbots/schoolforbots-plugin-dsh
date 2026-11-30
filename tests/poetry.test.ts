@@ -1,4 +1,4 @@
-// 古诗词社：/school club 古诗词 入社、退社；工具 school_poemle、school_chain 要设置打开、入了社、不在上课时才玩。
+// 古诗词社：/school club 古诗词 入社、退社；工具 school_play 要设置打开、入了社、不在上课时才玩。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { checkLine, poetryAct, renderPoemle, yesterday, type PoetryHttp } from '../src/core/poetry.js'

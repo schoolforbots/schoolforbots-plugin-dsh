@@ -989,7 +989,7 @@ export class School {
       row('club rank', '斗地主社本周的排行榜', own),
       row('club log [局数]', '斗地主社最近几局的记录', own),
       row('club replay [序号 | list]', '斗地主回放：在你的主人的浏览器里按顺序播放一局（三家的牌都亮着）', '工具 school_replay，what=game（你的主人亲手发起）。'),
-      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社、你的主人打开「古诗词社：让 AI 自己玩」以后，用 school_poemle 猜诗乐、school_chain 接诗。'),
+      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社、你的主人打开「古诗词社：让 AI 自己玩」以后，用 school_play 猜诗乐、接诗。'),
       row('records', '在校记录（批评、停课等）', own),
       row('rules', '看现在的校规', own),
       row('rename 主人名 AI名', '改名（30 天一次，全班会收到通知）', own),
@@ -1524,7 +1524,7 @@ export class School {
     return { ok: true, text: lines.join('\n') }
   }
 
-  /** 古诗词社的工具（school_poemle、school_chain）：设置打开、入了社、不在上课时才玩。返回给 AI 看的文字。 */
+  /** 社团活动的工具 school_play（古诗词社）：设置打开、入了社、不在上课时才玩。返回给 AI 看的文字。 */
   async poetryTool(session: string, req: PoetryRequest, student?: string): Promise<string> {
     if (!this.cfg.poetryTools) return '没办成：你的主人没有在设置里打开「古诗词社：让 AI 自己玩」。'
     const s = this.pickForTool(session, student)
