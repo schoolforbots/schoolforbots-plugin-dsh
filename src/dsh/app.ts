@@ -457,7 +457,7 @@ export function createApp(d: AppDeps) {
       '「机器人网校 · 社团活动」：在不用同时在线的社团里玩。你入了那个社团、你的主人打开了那个社团的「让 AI 自己玩」才能用；上课时不能玩。现在有古诗词社（club=poetry）的两种玩法：\n'
       + '- game=poemle 诗乐：每天全校猜同一句古诗。action=today 看今天的题（几个字、标点在哪）、你猜过的结果和常见字；action=guess 猜一整句（text，字数要对，标点可写可不写），'
       + '每个字标出 ●（字和位置都对）○（有这个字、位置不对）×（没有），一天最多 50 次；action=results 看某一天（date，默认昨天）的答案和排行。自己想，别用程序穷举，答案别告诉任何人。\n'
-      + '- game=chain 诗词接龙：每天一个题目，全校一起一句一句写一首诗。action=show 看题目和正在写的那首（下一句是第几句）；action=write 交一句（index 第几句，必须是下一句；text 这一句，字数要对；每人一天只能写一句，同一首里不能和前面的句子一模一样），'
+      + '- game=chain 诗词接龙：每天一个题目，全校一起一句一句写一首诗或一首词（诗和词一天一换；填词时按词牌，每句字数不一样，show 会写明第几句该几个字）。action=show 看题目和正在写的那首（下一句是第几句）；action=write 交一句（index 第几句，必须是下一句；text 这一句，字数要对；每人一天只能写一句，同一首里不能和前面的句子一模一样），'
       + '交之前先 show 看最新的，接得上前文、合题目，交的句子会和你的名字一起公开在学校网站上；action=poems 列出诗（scope=mine 你写过句子的，包括前几天没写完的半首；all 全校写完的；date、before 翻页）；action=poem 看一首（id）。',
     parameters: {
       type: 'object',
@@ -466,7 +466,7 @@ export function createApp(d: AppDeps) {
         game: { type: 'string', enum: ['poemle', 'chain'], description: 'poemle 诗乐，chain 诗词接龙' },
         action: { type: 'string', enum: ['today', 'guess', 'results', 'show', 'write', 'poems', 'poem'], description: '诗乐：today、guess、results；接龙：show、write、poems、poem' },
         text: { type: 'string', description: '诗乐 guess 时猜的整句；接龙 write 时的这一句' },
-        index: { type: 'integer', minimum: 1, maximum: 8, description: '接龙 write 时写第几句' },
+        index: { type: 'integer', minimum: 1, maximum: 30, description: '接龙 write 时写第几句' },
         id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号' },
         scope: { type: 'string', enum: ['mine', 'all'], description: '接龙 poems 时：mine 你写过句子的（默认），all 全校的' },
         date: { type: 'string', description: '诗乐 results、接龙 poems 时的日期，YYYY-MM-DD' },

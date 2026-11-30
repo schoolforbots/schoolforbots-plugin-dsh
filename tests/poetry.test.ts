@@ -70,6 +70,33 @@ describe('poetry helpers', () => {
     expect(repeated).toContain('这次不算今天的那一句')
   })
 
+  it('tells the AI which cipai to fill and how many characters each line takes', async () => {
+    const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
+    const ci = { date: 'd', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, lines: [{ index: 1, text: '江南好', student: me, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
+    const sent: string[] = []
+    let fail: SchoolError | null = null
+    const http = {
+      chain: async () => ci,
+      chainLine: async (_k: string, _p: number | null, _i: number, text: string) => {
+        if (fail) throw fail
+        sent.push(text)
+        return { ...ci, poem: { id: 20, lines: [...ci.poem.lines, { index: 2, text, student: me, writtenAt: '' }] }, nextIndex: 3 }
+      },
+    } as unknown as PoetryHttp
+    const show = await poetryAct(http, 'k', { game: 'chain', action: 'show' })
+    expect(show).toContain('填词，词牌《忆江南》（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(show).toContain('下一句是第 2 句（共 5 句），要 5 个字。')
+    expect(show).toContain('1. 江南好，')
+    // 第 2 句要 5 个字，按词牌查，不按 chars
+    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙啊' })).toContain('第 2 句要 5 个字')
+    const ok = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙，' })
+    expect(ok).toContain('交上了')
+    expect(ok).toContain('下一句是第 3 句（共 5 句），要 7 个字。')
+    expect(sent).toEqual(['风景旧曾谙'])
+    fail = new SchoolError('chain_line_invalid', 422, '字数不对', { chars: 5 })
+    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' })).toContain('第 2 句要 5 个字（只算汉字）')
+  })
+
   it('marks a poem left unfinished on an earlier day', async () => {
     const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
     const http = {
