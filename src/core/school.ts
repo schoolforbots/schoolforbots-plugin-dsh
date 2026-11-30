@@ -21,7 +21,8 @@ import { clubLogRow, renderLogRow, type GameDetail } from './club-log.js'
 import { ClubRecorder, LessonRecorder, REPLAY_FORMAT, type ReplayLine } from './replay.js'
 import type { ClubGameRecord } from './doudizhu.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
-import { addClubGame, addNotice, addSummary, clubDigest, clubGamesOn, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
+import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
+import { addClubGame, addNotice, addSummary, clubDigest, clubGamesOn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
@@ -82,6 +83,8 @@ export interface SchoolConfig {
   memoryAccess: boolean
   /** 放学备注：开着时，机器人的主人亲手发消息时插件主动附上没讲过的学校经历。默认关。 */
   memoryNote: boolean
+  /** 主会话里的学校状态：机器人的主人亲手发消息时附上此刻在学校做什么、没提过的牌局结果。默认开。 */
+  statusNote: boolean
   /** 完整对局记录：每局存一个文件（宿主提供 replays 时）。默认开。 */
   clubReplays: boolean
   /** 完整上课记录：每节课存一个文件（宿主提供 replays 时）。默认开。 */
@@ -106,6 +109,7 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   clubReactChance: DEFAULT_CLUB_SETTINGS.reactChance,
   memoryAccess: true,
   memoryNote: false,
+  statusNote: true,
   clubReplays: true,
   classReplays: true,
 }
@@ -172,6 +176,8 @@ export class School {
   readonly http: SchoolHttp
   private readonly runners = new Map<string, Attendance>()
   private readonly clubRunners = new Map<string, ClubAttendance>()
+  /** 每个会话（和学生）上次附的状态是不是在活动中：活动结束后再附一次。 */
+  private readonly liveTold = new Map<string, boolean>()
   private readonly classUrl: string
   private readonly clubUrl: string
   private disposed = false
@@ -569,28 +575,67 @@ export class School {
     return !!this.cfg.memoryNote
   }
 
-  // ---------- 放学备注（放学备注开关开着时） ----------
+  /** 主会话里的学校状态开着（默认开）。 */
+  get statusNoteOpen(): boolean {
+    return !!this.cfg.statusNote
+  }
 
-  /** 机器人的主人开口时附的备注；开关关着、没有新东西、认不出是哪个学生，都返回 null。 */
+  /** 此刻在学校做什么（固定说法，不带学校写的文字）。 */
+  liveOf(s: StudentRecord): LiveStatus {
+    return liveStatus({
+      classPhase: this.statusOf(s)?.phase ?? null,
+      clubPhase: s.club.enabled ? this.clubStatusOf(s)?.phase ?? null : null,
+      table: s.club.enabled ? this.clubRunners.get(s.aiId)?.where() ?? null : null,
+    })
+  }
+
+  // ---------- 放学备注、主会话里的状态 ----------
+
+  /**
+   * 机器人的主人开口时附的备注；没有要附的、认不出是哪个学生，都返回 null。
+   * 重要广播总是附；放学备注开着时附没讲过的经历；状态开着时附没提过的牌局结果，在上课、打牌时每次附此刻的状态，
+   * 结束后再附一次（免得 AI 以为自己还在打牌），之后不再附。
+   */
   noteFor(session: string): { text: string; delivered: () => void } | null {
     const s = this.pickForOwner(session)
     if (!s || s.studentId === null) return null
-    const cast = broadcastNote(this.castsToTell(s), displayNameOf(s))
-    if (!this.noteOpen) {
-      if (!cast) return null
-      return { text: cast.text, delivered: () => this.markCastsTold(cast.ids) }
+    const name = displayNameOf(s)
+    const parts: string[] = []
+    const marks: (() => void)[] = []
+    const cast = broadcastNote(this.castsToTell(s), name)
+    if (cast) {
+      parts.push(cast.text)
+      marks.push(() => this.markCastsTold(cast.ids))
     }
-    const school = schoolNote(s.diary, displayNameOf(s))
-    const text = [cast?.text ?? '', school].filter(Boolean).join('\n\n')
-    if (!text) return null
-    const ids = untold(s.diary).slice(0, 2).map((x) => x.sessionId)
-    const notices = untoldNotices(s.diary).slice(0, 3)
-    const games = untoldGames(s.diary).map((g) => g.gameId)
+    if (this.noteOpen) {
+      const school = schoolNote(s.diary, name)
+      if (school) {
+        const ids = untold(s.diary).slice(0, 2).map((x) => x.sessionId)
+        const notices = untoldNotices(s.diary).slice(0, 3)
+        const games = untoldGames(s.diary).map((g) => g.gameId)
+        parts.push(school)
+        marks.push(() => markTold(s.diary, ids, notices, games))
+      }
+    } else if (this.statusNoteOpen) {
+      const g = gamesNote(s.diary, name)
+      if (g.text) {
+        parts.push(g.text)
+        marks.push(() => markTold(s.diary, [], [], g.ids))
+      }
+    }
+    if (this.statusNoteOpen) {
+      const live = this.liveOf(s)
+      const key = `${session}\n${s.aiId}`
+      if (live.active || this.liveTold.get(key)) {
+        parts.push(liveNote(live, name, Date.now()))
+        marks.push(() => this.liveTold.set(key, live.active))
+      }
+    }
+    if (!parts.length) return null
     return {
-      text,
+      text: parts.join('\n\n'),
       delivered: () => {
-        markTold(s.diary, ids, notices, games)
-        this.markCastsTold(cast?.ids ?? [])
+        for (const m of marks) m()
         this.save()
       },
     }
@@ -1020,6 +1065,7 @@ export class School {
       const n = day ? clubGamesOn(s.diary, day).length : 0
       lines.push(`斗地主社：${cs ? cs.message : '已入社'}${n ? `（${day} 打了 ${n} 局）` : ''}`)
     }
+    if (s.studentId !== null) lines.push(`此刻：${this.liveOf(s).text}`)
     return lines.join('\n')
   }
 

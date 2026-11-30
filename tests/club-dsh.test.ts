@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { clubLogRow, newGameStats, type ClubLogRow } from '../src/core/club-log.js'
 import { addClubGame } from '../src/core/diary.js'
@@ -70,7 +70,7 @@ describe('/school club', () => {
     await school?.close()
   })
 
-  async function setup(withAsk = true, clubHours = DEFAULT_SCHOOL_CONFIG.clubHours) {
+  async function setup(withAsk = true, clubHours = DEFAULT_SCHOOL_CONFIG.clubHours, extra: Partial<typeof DEFAULT_SCHOOL_CONFIG> = {}) {
     school = await startMockSchool()
     const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active', className: '初中部·晚班·1班', displayName: '阿杰家的小鱼' }
     s.binding.home = 'home'
@@ -87,7 +87,7 @@ describe('/school club', () => {
         log,
         clubLog: { append: (row) => void logged.push(row), recent: async (student, n) => logged.filter((x) => x.student === student).slice(-n) },
       },
-      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, memoryAccess: true, memoryNote: true, clubHours },
+      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, memoryAccess: true, memoryNote: true, clubHours, ...extra },
       { type: 'dsh', version: 'test' },
     )
     return { s, school }
@@ -218,6 +218,43 @@ describe('/school club', () => {
     await setup(false)
     const r = await app!.ownerCommand('club on', { home: 'home' })
     expect(r.ok).toBe(false)
+  })
+
+  it('tells the main session the game results once even with the after-school note off', async () => {
+    const { s } = await setup(true, DEFAULT_SCHOOL_CONFIG.clubHours, { memoryNote: false })
+    const today = new Date().toISOString().slice(0, 10)
+    addClubGame(s.diary, gameRecord(result(), 2, [P52, P61, ME], today))
+    const note = app!.noteFor('home')!
+    expect(note.text).toContain('斗地主社打了 1 局')
+    expect(note.text).not.toContain('此刻')
+    note.delivered()
+    expect(app!.noteFor('home')).toBeNull()
+  })
+
+  it('adds where it is now on every owner message while busy, once more after, then stops', async () => {
+    await setup(true, DEFAULT_SCHOOL_CONFIG.clubHours, { memoryNote: false })
+    let live = { active: true, text: '在斗地主社打牌，正在叫分，轮到你叫' }
+    vi.spyOn(app!, 'liveOf').mockImplementation(() => live)
+    for (let i = 0; i < 2; i++) {
+      const n = app!.noteFor('home')!
+      expect(n.text).toContain('你在斗地主社打牌，正在叫分，轮到你叫。')
+      n.delivered()
+    }
+    live = { active: false, text: '没有在上课或打牌（今天的斗地主打完了）' }
+    const after = app!.noteFor('home')!
+    expect(after.text).toContain('你没有在上课或打牌（今天的斗地主打完了）。')
+    after.delivered()
+    expect(app!.noteFor('home')).toBeNull()
+    // 别的会话没附过"在打牌"：不用补那一句
+    live = { active: false, text: '没有在上课或打牌' }
+    expect(app!.noteFor('other')).toBeNull()
+  })
+
+  it('adds nothing about the school when the status note is off', async () => {
+    const { s } = await setup(true, DEFAULT_SCHOOL_CONFIG.clubHours, { memoryNote: false, statusNote: false })
+    vi.spyOn(app!, 'liveOf').mockImplementation(() => ({ active: true, text: '在上课' }))
+    addClubGame(s.diary, gameRecord(result(), 2, [P52, P61, ME], new Date().toISOString().slice(0, 10)))
+    expect(app!.noteFor('home')).toBeNull()
   })
 
   it('puts today\'s games into the after-school note once', async () => {
