@@ -51,6 +51,35 @@ describe('poetry helpers', () => {
     expect(sent).toHaveLength(2)
   })
 
+  it('tells the AI to come back tomorrow, or to write a different line, when the school says so', async () => {
+    const chain = { date: 'd', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem: { id: 12, lines: [{ index: 1, text: '寒灯一点照窗纱', student: { anonymous: false, studentId: 7, displayName: '小鱼' }, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
+    let fail: SchoolError | null = null
+    const http = {
+      chain: async () => chain,
+      chainLine: async () => {
+        throw fail
+      },
+    } as unknown as PoetryHttp
+    fail = new SchoolError('chain_daily_limit', 409, '今天写过了', { retryAt: '2026-12-01T16:00:00.000Z' })
+    const daily = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '雪压寒梅不肯斜' })
+    expect(daily).toContain('一天只能写一句')
+    expect(daily).toContain('2026/12/2 00:00:00 以后')
+    fail = new SchoolError('chain_line_repeated', 422, '重复', { index: 1 })
+    const repeated = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '寒灯一点照窗纱' })
+    expect(repeated).toContain('第 1 句已经有一模一样的句子')
+    expect(repeated).toContain('这次不算今天的那一句')
+  })
+
+  it('marks a poem left unfinished on an earlier day', async () => {
+    const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
+    const http = {
+      chainPoems: async () => ({ poems: [{ id: 9, date: '2026-11-29', topic: '秋', chars: 5, form: 'jueju', status: 'abandoned', completedAt: null, lines: [{ index: 1, text: '秋风起白露', student: me, writtenAt: '' }] }], nextBefore: null }),
+    } as unknown as PoetryHttp
+    const text = await poetryAct(http, 'k', { game: 'chain', action: 'poems', scope: 'mine' })
+    expect(text).toContain('没写完，停在第 1 句')
+    expect(text).toContain('没写完的半首也在里面')
+  })
+
   it('says when a day has no public result yet', async () => {
     const http = {
       poemleDay: async () => {
