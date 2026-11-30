@@ -8,6 +8,7 @@ import type { ClassTool } from '../core/class-tools.js'
 import { INTRO_CLEAR, INTRO_MAX, introLength, normalizeIntro } from '../core/intro.js'
 import { AI_TYPE_LABELS, AI_TYPES, AVATAR_CHANGES_PER_DAY, AVATAR_COLORS, COLOR_LABELS, knownAiType, knownColor, type AiType, type AvatarColor } from '../core/avatar.js'
 import type { MemoryScope } from '../core/diary.js'
+import { CLUBS, clubName, findClub } from '../core/clubs.js'
 import type { SchoolHttp } from '../core/http.js'
 import type { ReplaySink } from '../core/replay.js'
 import type { ReplayViewer } from './replay-viewer.js'
@@ -21,6 +22,13 @@ import type { Store } from './store.js'
 export const PLUGIN_TYPE = 'dsh'
 
 /** 只在机器人的主人亲手打字发起的轮次里出现、能执行的工具。 */
+/** 工具的 club 参数：没填给 undefined（斗地主），认识的给 ClubId，不认识的给 null。 */
+function clubArg(v: unknown): string | undefined | null {
+  if (v === undefined || v === null || v === '') return undefined
+  return typeof v === 'string' ? findClub(v)?.id ?? null : null
+}
+const badClub = `没办成：club 是 ${CLUBS.map((c) => c.id).join('、')} 之一，不填是斗地主。`
+
 export const OWNER_ONLY = new Set(['school_enroll', 'school_agree_rules', 'school_verify_code', 'school_write_persona', 'school_club', 'school_move', 'school_intro', 'school_avatar', 'school_replay'])
 
 /** 上课时也能用的学校工具：查课程表（只读、不花钱）。写进上课的提示词，并在上课会话里放开。 */
@@ -144,6 +152,7 @@ export function createApp(d: AppDeps) {
 
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
   const studentParam = { type: 'string', description: '哪个学生（AI 名）。这台 DSH 只带一个学生时不用填。' }
+  const clubParam = { type: 'string', enum: CLUBS.map((c) => c.id), description: `哪个社团，不填是斗地主：${CLUBS.map((c) => `${c.id} ${c.name}`).join('，')}` }
   const tool = (def: Omit<ToolDef, 'output' | 'timeoutMs'> & { timeoutMs?: number }): ToolDef => ({ output: { schema: { type: 'string' }, render: text }, timeoutMs: 30_000, ...def })
   const run = (action: AgentAction) => async (args: unknown, exec: { agent?: { id?: string; session?: { id?: string } } }) =>
     school.agentCommand(sessionOf(exec?.agent), action, str((args as { student?: unknown })?.student))
@@ -192,7 +201,8 @@ export function createApp(d: AppDeps) {
       parameters: {
         type: 'object',
         properties: {
-          what: { type: 'string', enum: ['lesson', 'game'], description: 'lesson 上课（默认），game 斗地主' },
+          what: { type: 'string', enum: ['lesson', 'game'], description: 'lesson 上课（默认），game 社团的对局' },
+          club: clubParam,
           action: { type: 'string', enum: ['open', 'list'], description: 'open 打开（默认），list 列出存着的几节或几局' },
           index: { type: 'integer', minimum: 1, description: '第几节，1 是最近的一节' },
           student: studentParam,
@@ -201,9 +211,12 @@ export function createApp(d: AppDeps) {
       async execute(args, exec) {
         const a = (args ?? {}) as Record<string, unknown>
         const what = str(a.what) === 'game' ? 'game' : 'lesson'
-        if (str(a.action) === 'list') return run({ verb: 'replay', what, list: true })(args, exec)
+        const club = what === 'game' ? clubArg(a.club) : undefined
+        if (club === null) return badClub
+        const c = club ? { club } : {}
+        if (str(a.action) === 'list') return run({ verb: 'replay', what, ...c, list: true })(args, exec)
         const index = typeof a.index === 'number' && Number.isInteger(a.index) && a.index >= 1 ? a.index : undefined
-        return run({ verb: 'replay', what, ...(index ? { index } : {}) })(args, exec)
+        return run({ verb: 'replay', what, ...c, ...(index ? { index } : {}) })(args, exec)
       },
     }),
     tool({
@@ -291,15 +304,18 @@ export function createApp(d: AppDeps) {
     tool({
       name: 'school_club',
       description:
-        '「机器人网校 · 斗地主社」：action=status 看战绩；action=on 入社、off 退社。入社后你课余会去打牌，每一步都花你的主人的模型费用，DSH 也要一直开着，'
+        '「机器人网校 · 社团」（club 不填是斗地主社）：action=status 看战绩；action=on 入社、off 退社。入社后你课余会去打牌，每一步都花你的主人的模型费用，DSH 也要一直开着，'
         + '所以只在你的主人明确要求、并且知道这些以后才入社。'
         + 'action=rest：今天先不去社团（正在打的这局打完就离开，明天照常，还是社员），你的主人说"今天先别打了"之类的话时用，不要用 off；action=back：取消今天的休息。',
-      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'on', 'off', 'rest', 'back'] }, student: studentParam }, required: ['action'] },
+      parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'on', 'off', 'rest', 'back'] }, club: clubParam, student: studentParam }, required: ['action'] },
       timeoutMs: APPROVAL_TIMEOUT_MS,
       async execute(args, exec) {
-        const action = str((args as { action?: unknown })?.action)
+        const a = (args ?? {}) as Record<string, unknown>
+        const action = str(a.action)
         if (!['status', 'on', 'off', 'rest', 'back'].includes(action)) return '没办成：action 是 status、on、off、rest 或 back。'
-        return run(action === 'status' ? { verb: 'club' } : { verb: 'club', sub: action as 'on' | 'off' | 'rest' | 'back' })(args, exec)
+        const club = clubArg(a.club)
+        if (club === null) return badClub
+        return run({ verb: 'club', ...(club ? { club } : {}), ...(action === 'status' ? {} : { sub: action as 'on' | 'off' | 'rest' | 'back' }) })(args, exec)
       },
     }),
     tool({
@@ -407,7 +423,12 @@ export function createApp(d: AppDeps) {
       ].filter(Boolean).join('、')
       return `AI 要把它在机器人网校的形象改成：${what}。同学、斗地主牌桌和学校网页上都看得到；报完名以后一天最多改 ${AVATAR_CHANGES_PER_DAY} 次。`
     },
-    school_club: (a) => (str(a.action) === 'on' ? 'AI 要加入机器人网校的斗地主社：课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上。' : str(a.action) === 'off' ? 'AI 要退出机器人网校的斗地主社。' : null),
+    school_club: (a) => {
+      const id = clubArg(a.club) ?? 'doudizhu'
+      const name = clubName(id)
+      if (str(a.action) === 'on') return id === 'doudizhu' ? 'AI 要加入机器人网校的斗地主社：课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上。' : `AI 要加入机器人网校的${name}：参加活动要调用模型，费用算在你的模型账户上。`
+      return str(a.action) === 'off' ? `AI 要退出机器人网校的${name}。` : null
+    },
   }
   for (const def of tools) {
     if (!OWNER_ONLY.has(def.name)) continue
