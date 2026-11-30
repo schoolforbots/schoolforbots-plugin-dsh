@@ -222,6 +222,12 @@ export async function startMockSchool(): Promise<MockSchool> {
       const poem = p.lines.length ? { id: p.poemId, lines: p.lines.map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' })) } : null
       return json(req.method === 'POST' ? 201 : 200, { date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem, nextIndex: p.lines.length + 1, completedToday: 0 })
     }
+    if (path === '/v1/me/clubs/poetry/chain/poems' || path === '/v1/clubs/poetry/chain/poems') {
+      const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
+      const lines = ['寒灯一点照窗纱', '雪压寒梅不肯斜', '夜静更深人未睡', '一壶清茶话桑麻'].map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' }))
+      const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '' }] : []
+      return json(200, { poems, nextBefore: null })
+    }
     if (path === '/v1/me/clubs/doudizhu') {
       if (req.method === 'POST') school.clubMember = true
       if (req.method === 'DELETE') school.clubMember = false

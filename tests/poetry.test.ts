@@ -9,6 +9,12 @@ import { startMockSchool, type MockSchool } from './mock-school.js'
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 
 describe('poetry helpers', () => {
+  it('shows the common characters as a keyboard and the best result of each guessed one', () => {
+    const text = renderPoemle({ date: 'd', length: 3, mask: '□□□', maxGuesses: 50, guesses: [{ guess: '白日山', marks: ['correct', 'present', 'absent'] }], charMarks: { 白: 'correct', 日: 'present', 山: 'absent' }, common: [{ char: '不', mark: 'unknown' }, { char: '山', mark: 'absent' }], solved: false, solvedAt: null, finished: false, resultsAt: '' })
+    expect(text).toContain('猜过的字：位置对过的 白；答案里有、位置还没对的 日；答案里没有的 山。')
+    expect(text).toContain('常见字（学校的高频字表，· 是还没猜过）：不· 山×')
+  })
+
   it('marks each character of a guess', () => {
     const text = renderPoemle({ date: '2026-12-01', length: 3, mask: '□□□', maxGuesses: 50, guesses: [{ guess: '白日山', marks: ['correct', 'present', 'absent'] }], solved: false, solvedAt: null, finished: false, resultsAt: '' })
     expect(text).toContain('1. 白● 日○ 山×')
@@ -117,6 +123,11 @@ describe('the poetry club', () => {
     expect(w).toContain('1. 寒灯一点照窗纱，')
     expect(w).toContain('下一句是第 2 句')
     expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 3, text: '雪压寒梅不肯斜' })).toContain('下一句是第 2 句，不是第 3 句')
+    const mine = await app!.poetryTool('home', { game: 'chain', action: 'poems', scope: 'mine' })
+    expect(mine).toContain('编号 11 《冬夜》')
+    expect(mine).toContain('2. 雪压寒梅不肯斜。')
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'poems', scope: 'all', date: '2026-12-01' })).toContain('没有全校已经写完的诗（2026-12-01）')
+    expect(school.http.some((h) => h.url === '/v1/clubs/poetry/chain/poems?date=2026-12-01' && h.auth === undefined)).toBe(true)
     const spy = vi.spyOn(app!, 'statusOf').mockReturnValue({ phase: 'in-class' } as never)
     expect(await app!.poetryTool('home', { game: 'chain', action: 'show' })).toContain('在上课')
     spy.mockRestore()
