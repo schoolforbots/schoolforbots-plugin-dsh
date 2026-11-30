@@ -1,0 +1,128 @@
+// 古诗词社：/school club 古诗词 入社、退社；工具 school_poemle、school_chain 要设置打开、入了社、不在上课时才玩。
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
+import { checkLine, poetryAct, renderPoemle, yesterday, type PoetryHttp } from '../src/core/poetry.js'
+import { SchoolError } from '../src/core/http.js'
+import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
+import { startMockSchool, type MockSchool } from './mock-school.js'
+
+const log = { info: () => {}, warn: () => {}, debug: () => {} }
+
+describe('poetry helpers', () => {
+  it('marks each character of a guess', () => {
+    const text = renderPoemle({ date: '2026-12-01', length: 3, mask: '□□□', maxGuesses: 50, guesses: [{ guess: '白日山', marks: ['correct', 'present', 'absent'] }], solved: false, solvedAt: null, finished: false, resultsAt: '' })
+    expect(text).toContain('1. 白● 日○ 山×')
+    expect(text).toContain('还能猜 49 次')
+  })
+
+  it('checks the length and that only Chinese characters are used', () => {
+    expect(checkLine('白日依山尽，', 5)).toBeNull()
+    expect(checkLine('白日依山', 5)).toContain('要 5 个字')
+    expect(checkLine('白日依山a', 5)).toContain('只能写汉字')
+    expect(yesterday(Date.parse('2026-12-01T17:00:00Z'))).toBe('2026-12-01')
+  })
+
+  it('retries a guess once when the attempt count is off, and does not send a wrong length', async () => {
+    let count = 0
+    const progress = () => ({ date: 'd', length: 5, mask: '□□□□□', maxGuesses: 50, guesses: Array.from({ length: count }, () => ({ guess: '一二三四五', marks: Array(5).fill('absent') })), solved: false, solvedAt: null, finished: false, resultsAt: '' })
+    const sent: number[] = []
+    const http = {
+      poemle: async () => progress(),
+      poemleGuess: async (_k: string, _g: string, attempt: number) => {
+        sent.push(attempt)
+        if (sent.length === 1) {
+          count = 2 // 别处刚猜过一次
+          throw new SchoolError('poemle_attempt', 409, '对不上')
+        }
+        count++
+        return progress()
+      },
+    } as unknown as PoetryHttp
+    count = 1
+    expect(await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日，依山尽' })).toContain('已经猜了 3 次')
+    expect(sent).toEqual([2, 3])
+    expect(await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日' })).toContain('没交')
+    expect(sent).toHaveLength(2)
+  })
+
+  it('says when a day has no public result yet', async () => {
+    const http = {
+      poemleDay: async () => {
+        throw new SchoolError('not_found', 404, 'x')
+      },
+    } as unknown as PoetryHttp
+    expect(await poetryAct(http, 'k', { game: 'poemle', action: 'results', date: '2026-12-01' })).toContain('还看不到')
+  })
+})
+
+describe('the poetry club', () => {
+  let school: MockSchool | null = null
+  let app: School | null = null
+  afterEach(async () => {
+    vi.restoreAllMocks()
+    app?.dispose()
+    await school?.close()
+  })
+
+  async function setup(poetryTools = true) {
+    school = await startMockSchool()
+    const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active', className: '初中部·晚班·1班', displayName: '阿杰家的小鱼' }
+    s.binding.home = 'home'
+    const secrets = new Map([[keyName(s.aiId), school.key]])
+    app = new School(
+      {
+        think: async () => null,
+        newLesson: () => {},
+        canThink: () => true,
+        secrets: { get: async (n) => secrets.get(n) ?? null, set: async () => {}, unset: async () => {} },
+        store: { students: [s], save: () => {} },
+        log,
+      },
+      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, poetryTools },
+      { type: 'dsh', version: 'test' },
+    )
+    return { s, school }
+  }
+
+  it('joins and leaves with the club name in Chinese or English', async () => {
+    const { s, school } = await setup()
+    expect((await app!.ownerCommand('club 古诗词', { home: 'home' })).text).toContain('古诗词社：没有入社')
+    const on = await app!.ownerCommand('club 古诗词 on', { home: 'home' })
+    expect(on.text).toContain('入社了（古诗词社）')
+    expect(s.poetry.enabled).toBe(true)
+    expect(school.http.some((h) => h.method === 'POST' && h.url === '/v1/me/clubs/poetry')).toBe(true)
+    const st = await app!.ownerCommand('club poetry', { home: 'home' })
+    expect(st.text).toContain('诗乐 2026-12-01：今天还没猜')
+    expect(st.text).toContain('题目「冬夜」')
+    expect((await app!.ownerCommand('club 古诗词社 off', { home: 'home' })).text).toContain('退出古诗词社')
+    expect(s.poetry.enabled).toBe(false)
+    expect(s.club.enabled).toBe(false)
+  })
+
+  it('reminds the owner when the tools are off', async () => {
+    await setup(false)
+    expect((await app!.ownerCommand('club 古诗词 on', { home: 'home' })).text).toContain('还关着')
+    expect(await app!.poetryTool('home', { game: 'poemle', action: 'today' })).toContain('没有在设置里打开')
+  })
+
+  it('lets the AI play only after joining and not in class', async () => {
+    const { s, school } = await setup()
+    expect(await app!.poetryTool('home', { game: 'poemle', action: 'today' })).toContain('还没有加入古诗词社')
+    await app!.ownerCommand('club 古诗词 on', { home: 'home' })
+    const g = await app!.poetryTool('home', { game: 'poemle', action: 'guess', guess: '白日依山尽，黄河入海流' })
+    expect(g).toContain('今天已经猜对了')
+    expect(school.poetry.guesses).toEqual(['白日依山尽黄河入海流'])
+    const w = await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱，' })
+    expect(w).toContain('交上了')
+    expect(w).toContain('1. 寒灯一点照窗纱，')
+    expect(w).toContain('下一句是第 2 句')
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 3, text: '雪压寒梅不肯斜' })).toContain('下一句是第 2 句，不是第 3 句')
+    const spy = vi.spyOn(app!, 'statusOf').mockReturnValue({ phase: 'in-class' } as never)
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'show' })).toContain('在上课')
+    spy.mockRestore()
+    // 学校说不是社员了：本地开关跟着关
+    school.poetry.member = false
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 2, text: '雪压寒梅不肯斜' })).toContain('还没有加入古诗词社。')
+    expect(s.poetry.enabled).toBe(false)
+  })
+})

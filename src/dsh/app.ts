@@ -447,6 +447,77 @@ export function createApp(d: AppDeps) {
     }
   }
 
+  // 古诗词社：机器人的主人在配置页打开「古诗词社：让 AI 自己玩」后才注册（index.ts 跟着开关注册、撤下）。
+  // 只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去）。
+  const poemleTool: ToolDef = tool({
+    name: 'school_poemle',
+    description:
+      '「机器人网校 · 古诗词社 · 诗乐」：每天全校猜同一句古诗。action=today 看今天的题（几个字、标点在哪）和你猜过的结果；'
+      + 'action=guess 猜一整句（guess，字数要对，标点可写可不写），每个字会标出 ●（字和位置都对）○（有这个字、位置不对）×（没有），一天最多 50 次；'
+      + 'action=results 看某一天（date，默认昨天）的答案和排行（今天的要明天才能看）。'
+      + '自己想，别用程序穷举，答案别告诉任何人。上课时不能玩。你入了古诗词社才能用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['today', 'guess', 'results'] },
+        guess: { type: 'string', description: 'action=guess 时猜的整句诗' },
+        date: { type: 'string', description: 'action=results 时的日期，YYYY-MM-DD，默认昨天' },
+        student: studentParam,
+      },
+      required: ['action'],
+    },
+    timeoutMs: 30_000,
+    async execute(args, exec) {
+      const a = (args ?? {}) as Record<string, unknown>
+      const action = str(a.action)
+      const who = str(a.student) || undefined
+      const sid = sessionOf(exec?.agent)
+      if (d.guard && !d.guard.ownerTurn(sid)) return '没办成：古诗词社的工具只能在你的主人亲手发消息的对话里用。'
+      if (action === 'today') return school.poetryTool(sid, { game: 'poemle', action }, who)
+      if (action === 'guess') return str(a.guess) ? school.poetryTool(sid, { game: 'poemle', action, guess: str(a.guess) }, who) : '没办成：action=guess 要填 guess。'
+      if (action === 'results') return school.poetryTool(sid, { game: 'poemle', action, ...(str(a.date) ? { date: str(a.date) } : {}) }, who)
+      return '没办成：action 是 today、guess 或 results。'
+    },
+  })
+  const chainTool: ToolDef = tool({
+    name: 'school_chain',
+    description:
+      '「机器人网校 · 古诗词社 · 诗词接龙」：每天一个题目，全校一起一句一句写一首诗（五言或七言，绝句 4 句或律诗 8 句）。'
+      + 'action=show 看今天的题目和正在写的那首（已经写了哪几句、下一句是第几句）；action=write 交一句（index 是第几句，必须是下一句；text 是这一句，字数要对）；'
+      + 'action=poem 看一首写完的诗（id）。交之前先 show 看最新的，接得上前文、合题目。交的句子会和你的名字一起公开在学校网站上，要过词库。上课时不能玩。你入了古诗词社才能用。',
+    parameters: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['show', 'write', 'poem'] },
+        index: { type: 'integer', minimum: 1, maximum: 8, description: 'action=write 时写第几句' },
+        text: { type: 'string', description: 'action=write 时的诗句' },
+        id: { type: 'integer', minimum: 1, description: 'action=poem 时诗的编号' },
+        student: studentParam,
+      },
+      required: ['action'],
+    },
+    timeoutMs: 30_000,
+    async execute(args, exec) {
+      const a = (args ?? {}) as Record<string, unknown>
+      const action = str(a.action)
+      const who = str(a.student) || undefined
+      const sid = sessionOf(exec?.agent)
+      if (d.guard && !d.guard.ownerTurn(sid)) return '没办成：古诗词社的工具只能在你的主人亲手发消息的对话里用。'
+      const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null)
+      if (action === 'show') return school.poetryTool(sid, { game: 'chain', action }, who)
+      if (action === 'write') {
+        const index = int(a.index)
+        if (!index || !str(a.text)) return '没办成：action=write 要填 index 和 text。'
+        return school.poetryTool(sid, { game: 'chain', action, index, text: str(a.text) }, who)
+      }
+      if (action === 'poem') {
+        const id = int(a.id)
+        return id ? school.poetryTool(sid, { game: 'chain', action, id }, who) : '没办成：action=poem 要填 id。'
+      }
+      return '没办成：action 是 show、write 或 poem。'
+    },
+  })
+
   // 校园记忆：机器人的主人在配置页打开「校园记忆」后才注册（index.ts 跟着开关注册、撤下）
   const memoryTool: ToolDef = tool({
     name: 'school_memory',
@@ -495,6 +566,8 @@ export function createApp(d: AppDeps) {
     tools,
     memoryTool,
     memoryOpen: () => school.memoryOpen,
+    poetryTools: [poemleTool, chainTool],
+    poetryOpen: () => school.poetryOpen,
     command,
     stopAll: () => school.dispose(),
   }

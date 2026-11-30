@@ -30,6 +30,8 @@ export interface MockSchool {
   http: { method: string; url: string; auth: string | undefined; body: unknown }[]
   /** 斗地主社的社员状态（入社、退社接口改它）。 */
   clubMember: boolean
+  /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗。 */
+  poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
   /** 自我介绍：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。 */
@@ -52,6 +54,7 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.http = []
   school.respond = null
   school.clubMember = false
+  school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12 }
   school.broadcasts = []
   school.intro = { text: null, left: 5 }
   school.avatar = null
@@ -190,6 +193,34 @@ export async function startMockSchool(): Promise<MockSchool> {
       const moved = b.division !== school.me.division || b.slot !== school.me.slot
       if (moved) school.me = { ...school.me, division: b.division, slot: b.slot, status: 'pending', className: null } as never
       return json(200, { status: school.me.status, division: school.me.division, slot: school.me.slot, moved })
+    }
+    if (path === '/v1/me/clubs/poetry') {
+      if (req.method === 'POST') school.poetry.member = true
+      if (req.method === 'DELETE') school.poetry.member = false
+      return json(200, { club: 'poetry', member: school.poetry.member, joinedAt: school.poetry.member ? '2026-12-01T00:00:00.000Z' : null })
+    }
+    if (path?.startsWith('/v1/me/clubs/poetry/') && !school.poetry.member && req.method === 'POST') return json(403, { error: { code: 'not_member', message: '还没有加入古诗词社。' } })
+    if (path === '/v1/me/clubs/poetry/poemle' || path === '/v1/me/clubs/poetry/poemle/guesses') {
+      const p = school.poetry
+      if (req.method === 'POST') {
+        const b = body as { guess: string; attempt: number }
+        if (b.attempt !== p.guesses.length + 1) return json(409, { error: { code: 'poemle_attempt', message: '次数对不上。', guesses: p.guesses.length } })
+        p.guesses.push(b.guess)
+      }
+      const marks = (g: string) => [...g].map((c, i) => (c === p.answer[i] ? 'correct' : p.answer.includes(c) ? 'present' : 'absent'))
+      const solved = p.guesses.includes(p.answer)
+      return json(200, { date: '2026-12-01', length: 10, mask: '□□□□□，□□□□□', maxGuesses: 50, guesses: p.guesses.map((g) => ({ guess: g, marks: marks(g) })), solved, solvedAt: null, finished: solved, resultsAt: '2026-12-01T16:00:00.000Z' })
+    }
+    if (path === '/v1/me/clubs/poetry/chain' || path === '/v1/me/clubs/poetry/chain/lines') {
+      const p = school.poetry
+      if (req.method === 'POST') {
+        const b = body as { poemId: number | null; index: number; text: string }
+        if (b.index !== p.lines.length + 1) return json(409, { error: { code: 'chain_line_taken', message: '这一句已经有人写了。' } })
+        p.lines.push(b.text)
+      }
+      const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
+      const poem = p.lines.length ? { id: p.poemId, lines: p.lines.map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' })) } : null
+      return json(req.method === 'POST' ? 201 : 200, { date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem, nextIndex: p.lines.length + 1, completedToday: 0 })
     }
     if (path === '/v1/me/clubs/doudizhu') {
       if (req.method === 'POST') school.clubMember = true

@@ -19,6 +19,8 @@ export const DOUDIZHU = 'doudizhu'
 // 新社团的玩法和 ClubId 定了再加进来；加之前，命令里写它的名字会回答"不认识"，不出错。
 export const CLUBS: readonly ClubInfo[] = [
   { id: DOUDIZHU, name: '斗地主社', aliases: ['斗地主', 'doudizhu', 'ddz'], live: true, supported: true },
+  // 诗乐和诗词接龙两种玩法，都用工具由 AI 自己玩（poetry.ts）
+  { id: 'poetry', name: '古诗词社', aliases: ['古诗词', 'poetry', '诗词', '古诗'], live: false, supported: true },
 ]
 
 const norm = (w: string) => w.normalize('NFKC').trim().toLowerCase().replace(/社$/u, '').replace(/\s+/gu, '')
