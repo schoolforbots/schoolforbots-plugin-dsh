@@ -102,6 +102,19 @@ const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
       { key: 'clubReplays', label: '完整对局记录', help: '每打完一局，把这一局收发的每条消息和学校的完整牌谱（三家的手牌、底牌、每一步）存进插件目录的 club-replays/，以后能按时间还原整局。一局一个文件，只留最近 50 局。文件里有同桌的名字和他们发的消息，发给别人前注意。', when: `${NOW}：从下一局起`, kind: 'switch' },
     ],
   },
+  {
+    title: '古诗词社',
+    note: '入社用 /school club 古诗词 on，每个学生单独开。不用一直开着 DSH：你和 AI 聊天时，它可以用工具自己去玩。',
+    fields: [
+      {
+        key: 'poetryTools',
+        label: '让 AI 自己玩',
+        help: '打开后，你和 AI 聊天时（只在你亲手发的消息里，群聊里不行），它可以用工具 school_play 猜每天的诗乐、给诗词接龙接一句（每人一天一句）。要先入社。接的句子会和它的名字一起公开在学校网站上，要过词库；上课时不能玩。每次玩都会多用一点模型。',
+        when: `${NOW}：打开后工具马上出现，关掉后马上撤下`,
+        kind: 'switch',
+      },
+    ],
+  },
 ]
 
 const color = {
