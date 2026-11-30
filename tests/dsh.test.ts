@@ -373,3 +373,18 @@ describe('school memory on', () => {
     expect(await mem({ scope: 'classmate', name: '没这个人' })).toContain('没有和')
   })
 })
+
+describe('the club activity tool', () => {
+  it('checks the game and the action before playing', async () => {
+    const { app, exec } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 现在只有 poetry')
+    expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
+    expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
+    expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
+    expect(await play.execute({ game: 'chain', action: 'write', index: 2 }, exec('home'))).toContain('要填 index 和 text')
+    // 设置没打开：交给学校那一层回答
+    expect(await play.execute({ game: 'chain', action: 'show' }, exec('home'))).toContain('让 AI 自己玩')
+  })
+})

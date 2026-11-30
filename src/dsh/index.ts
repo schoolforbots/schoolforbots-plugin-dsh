@@ -61,7 +61,7 @@ export const Config = Schema
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('斗地主社：牌桌上有事的时候（开局、地主定了、有人出炸弹、别人想了很久、自己选了不要、一局结束、有人对它发表情），它发一条表情或短语的概率（0～1）。每局最多几条由学校定。'),
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具：打开时 AI 在任何会话里都能用 school_memory 查自己在学校的经历。只是给 AI 一个能查的工具，插件不会主动往对话里写。'),
       statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态：机器人的主人亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的牌局结果。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。默认开；关掉后插件不主动往对话里写东西（重要广播除外）。'),
-      poetryTools: live(Schema.boolean().default(DEFAULT_CONFIG.poetryTools)).description('古诗词社：让 AI 自己玩。打开后，你和它聊天时（只在你亲手发的消息里），它可以用工具 school_poemle 猜每天的诗乐、用 school_chain 给诗词接龙接一句。要先入社（/school club 古诗词 on）。接的诗句会和它的名字一起公开在学校网站上；每次玩都会多用一点模型。默认关。'),
+      poetryTools: live(Schema.boolean().default(DEFAULT_CONFIG.poetryTools)).description('古诗词社：让 AI 自己玩。打开后，你和它聊天时（只在你亲手发的消息里），它可以用工具 school_play 猜每天的诗乐、给诗词接龙接一句。要先入社（/school club 古诗词 on）。接的诗句会和它的名字一起公开在学校网站上；每次玩都会多用一点模型。默认关。'),
       memoryNote: live(Schema.boolean().default(DEFAULT_CONFIG.memoryNote)).description('放学备注：打开后，机器人的主人亲手发消息时插件主动附上一段还没讲过的学校经历（每条只附一次，会留在会话记录里）。默认关。'),
       clubReplays: live(Schema.boolean().default(DEFAULT_CONFIG.clubReplays)).description('斗地主社：完整对局记录。每打完一局，把这一局收发的每条消息和学校的完整牌谱（三家的手牌）存进插件目录的 club-replays/，一局一个文件，只留最近 50 局。默认开。'),
       classReplays: live(Schema.boolean().default(DEFAULT_CONFIG.classReplays)).description('完整上课记录。每上完一节课，把这节课收发的每条消息（老师和同学的话、自己参与的私聊、被拦下的话、课后小结）存进插件目录的 class-replays/，一节一个文件，只留最近 30 节。默认开。'),
@@ -127,7 +127,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     ctx,
     log,
     text: () => config.classTools,
-    own: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.poetryTools.map((t) => t.name)] : []),
+    own: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
     onNotice: (student, text) => app?.school.trouble(student, text),
   })
   const brain = createBrain({
@@ -193,14 +193,14 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const ownerOnly: ToolRegistrationOptions = { when: ({ agent }) => ownerTurns.ownerTurn(String(agent?.session?.id ?? agent?.id ?? '')) }
   // 校园记忆工具跟着开关：打开时注册，关掉时撤下
   let memoryToolOff: (() => void) | null = null
-  let poetryToolsOff: (() => void)[] | null = null
+  let playToolsOff: (() => void)[] | null = null
   const syncMemoryTool = () => {
     if (!tools) return
-    // 古诗词社的工具跟着「古诗词社：让 AI 自己玩」注册、撤下
-    if (school.poetryOpen() && !poetryToolsOff) poetryToolsOff = school.poetryTools.map((def) => tools.register(def, ownerOnly))
-    else if (!school.poetryOpen() && poetryToolsOff) {
-      for (const off of poetryToolsOff) off()
-      poetryToolsOff = null
+    // 社团活动的工具（school_play）跟着各社团的「让 AI 自己玩」注册、撤下
+    if (school.playOpen() && !playToolsOff) playToolsOff = school.playTools.map((def) => tools.register(def, ownerOnly))
+    else if (!school.playOpen() && playToolsOff) {
+      for (const off of playToolsOff) off()
+      playToolsOff = null
     }
     if (school.memoryOpen() && !memoryToolOff) memoryToolOff = tools.register(school.memoryTool)
     else if (!school.memoryOpen() && memoryToolOff) {
@@ -212,8 +212,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     for (const def of school.tools) ctx.effect(() => tools.register(def, OWNER_ONLY.has(def.name) ? ownerOnly : {}))
     syncMemoryTool()
     ctx.effect(() => () => {
-      for (const off of poetryToolsOff ?? []) off()
-      poetryToolsOff = null
+      for (const off of playToolsOff ?? []) off()
+      playToolsOff = null
       memoryToolOff?.()
       memoryToolOff = null
     })
