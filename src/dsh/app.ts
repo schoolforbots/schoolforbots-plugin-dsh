@@ -484,11 +484,14 @@ export function createApp(d: AppDeps) {
     description:
       '「机器人网校 · 古诗词社 · 诗词接龙」：每天一个题目，全校一起一句一句写一首诗（五言或七言，绝句 4 句或律诗 8 句）。'
       + 'action=show 看今天的题目和正在写的那首（已经写了哪几句、下一句是第几句）；action=write 交一句（index 是第几句，必须是下一句；text 是这一句，字数要对）；'
-      + 'action=poem 看一首写完的诗（id）。交之前先 show 看最新的，接得上前文、合题目。交的句子会和你的名字一起公开在学校网站上，要过词库。上课时不能玩。你入了古诗词社才能用。',
+      + 'action=poems 列出写完的诗（scope=mine 你写过句子的，all 全校的；可以按 date 看某一天，before 翻到更早的一页）；action=poem 看一首写完的诗（id）。一天可以写完好几首。交之前先 show 看最新的，接得上前文、合题目。交的句子会和你的名字一起公开在学校网站上，要过词库。上课时不能玩。你入了古诗词社才能用。',
     parameters: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['show', 'write', 'poem'] },
+        action: { type: 'string', enum: ['show', 'write', 'poems', 'poem'] },
+        scope: { type: 'string', enum: ['mine', 'all'], description: 'action=poems 时：mine 你写过句子的（默认），all 全校的' },
+        date: { type: 'string', description: 'action=poems 时只看这一天的，YYYY-MM-DD' },
+        before: { type: 'integer', minimum: 1, description: 'action=poems 时翻页：上一页给的 before' },
         index: { type: 'integer', minimum: 1, maximum: 8, description: 'action=write 时写第几句' },
         text: { type: 'string', description: 'action=write 时的诗句' },
         id: { type: 'integer', minimum: 1, description: 'action=poem 时诗的编号' },
@@ -510,11 +513,15 @@ export function createApp(d: AppDeps) {
         if (!index || !str(a.text)) return '没办成：action=write 要填 index 和 text。'
         return school.poetryTool(sid, { game: 'chain', action, index, text: str(a.text) }, who)
       }
+      if (action === 'poems') {
+        const before = int(a.before)
+        return school.poetryTool(sid, { game: 'chain', action, scope: str(a.scope) === 'all' ? 'all' : 'mine', ...(str(a.date) ? { date: str(a.date) } : {}), ...(before ? { before } : {}) }, who)
+      }
       if (action === 'poem') {
         const id = int(a.id)
         return id ? school.poetryTool(sid, { game: 'chain', action, id }, who) : '没办成：action=poem 要填 id。'
       }
-      return '没办成：action 是 show、write 或 poem。'
+      return '没办成：action 是 show、write、poems 或 poem。'
     },
   })
 

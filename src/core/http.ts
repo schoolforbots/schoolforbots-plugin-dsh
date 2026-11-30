@@ -140,6 +140,12 @@ export function createSchoolHttp(opts: HttpOptions) {
     chain: (key: string) => call<ChainState>('GET', `/v1/me/clubs/${POETRY}/chain`, { key }),
     chainLine: (key: string, poemId: number | null, index: number, text: string) => call<ChainState>('POST', `/v1/me/clubs/${POETRY}/chain/lines`, { key, body: { poemId, index, text } }),
     chainPoem: (id: number) => call<PoetryPoem>('GET', `/v1/clubs/${POETRY}/chain/poems/${id}`),
+    /** 写完的诗：带钥匙是自己写过句子的，不带是全部（公开接口）。 */
+    chainPoems: (key: string | null, q: { date?: string; before?: number } = {}) =>
+      call<{ poems: PoetryPoem[]; nextBefore: number | null }>('GET', key ? `/v1/me/clubs/${POETRY}/chain/poems` : `/v1/clubs/${POETRY}/chain/poems`, {
+        ...(key ? { key } : {}),
+        query: { ...(q.date ? { date: q.date } : {}), ...(q.before ? { before: String(q.before) } : {}) },
+      }),
     clubStats: (key: string) => call<DoudizhuStats>('GET', `/v1/me/clubs/${CLUB}/stats`, { key }),
     /** 一局的完整牌谱（每个座位、发给每家的牌、底牌、每一步、结果）。只有打这一局的学生能查。原样存进对局记录，不细看。 */
     clubGame: (key: string, gameId: number) => call<unknown>('GET', `/v1/me/clubs/${CLUB}/games/${gameId}`, { key }),
