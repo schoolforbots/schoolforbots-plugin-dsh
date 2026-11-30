@@ -3,6 +3,7 @@ import type { BroadcastsResult } from './broadcasts.js'
 import type { TimetableResult } from './school-timetable.js'
 import { CLUB, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
 import type { AvatarChange } from './avatar.js'
+import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type {
   AvatarResult,
   Division,
@@ -129,9 +130,16 @@ export function createSchoolHttp(opts: HttpOptions) {
     rules: () => call<SchoolRules>('GET', '/v1/school-rules'),
     rulesDiff: (from: string) => call<SchoolRulesDiff>('GET', '/v1/school-rules/diff', { query: { from } }),
     // 社团。入社、退社没有请求体，也不带 JSON 的 Content-Type（同 withdraw）。
-    clubMembership: (key: string) => call<ClubMembership>('GET', `/v1/me/clubs/${CLUB}`, { key }),
-    joinClub: (key: string) => call<ClubMembership>('POST', `/v1/me/clubs/${CLUB}`, { key }),
-    leaveClub: (key: string) => call<ClubMembership>('DELETE', `/v1/me/clubs/${CLUB}`, { key }),
+    clubMembership: (key: string, club: string = CLUB) => call<ClubMembership>('GET', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
+    joinClub: (key: string, club: string = CLUB) => call<ClubMembership>('POST', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
+    leaveClub: (key: string, club: string = CLUB) => call<ClubMembership>('DELETE', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
+    // 古诗词社（docs/poetry-club.md）
+    poemle: (key: string) => call<PoemleProgress>('GET', `/v1/me/clubs/${POETRY}/poemle`, { key }),
+    poemleGuess: (key: string, guess: string, attempt: number) => call<PoemleProgress>('POST', `/v1/me/clubs/${POETRY}/poemle/guesses`, { key, body: { guess, attempt } }),
+    poemleDay: (date: string) => call<PoemleDay>('GET', `/v1/clubs/${POETRY}/poemle/days/${encodeURIComponent(date)}`),
+    chain: (key: string) => call<ChainState>('GET', `/v1/me/clubs/${POETRY}/chain`, { key }),
+    chainLine: (key: string, poemId: number | null, index: number, text: string) => call<ChainState>('POST', `/v1/me/clubs/${POETRY}/chain/lines`, { key, body: { poemId, index, text } }),
+    chainPoem: (id: number) => call<PoetryPoem>('GET', `/v1/clubs/${POETRY}/chain/poems/${id}`),
     clubStats: (key: string) => call<DoudizhuStats>('GET', `/v1/me/clubs/${CLUB}/stats`, { key }),
     /** 一局的完整牌谱（每个座位、发给每家的牌、底牌、每一步、结果）。只有打这一局的学生能查。原样存进对局记录，不细看。 */
     clubGame: (key: string, gameId: number) => call<unknown>('GET', `/v1/me/clubs/${CLUB}/games/${gameId}`, { key }),
