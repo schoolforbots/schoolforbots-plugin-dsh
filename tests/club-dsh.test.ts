@@ -139,6 +139,40 @@ describe('/school club', () => {
     expect(app!.help()).not.toContain('总榜')
   })
 
+  it('takes the club name first in Chinese or English, and keeps the old form as doudizhu', async () => {
+    const { s, school } = await setup()
+    for (const cmd of ['club 斗地主 on', 'club doudizhu off', 'club DouDiZhu社 on']) expect((await app!.ownerCommand(cmd, { home: 'home' })).ok).toBe(true)
+    expect(s.club.enabled).toBe(true)
+    expect((await app!.ownerCommand('club 斗地主', { home: 'home' })).text).toContain('斗地主社：已入社')
+    expect((await app!.ownerCommand('club 斗地主 rank', { home: 'home' })).text).toContain('斗地主社本周榜')
+    expect((await app!.ownerCommand('club rank', { home: 'home' })).text).toContain('斗地主社本周榜')
+    const posts = school.http.filter((h) => h.method !== 'GET').map((h) => h.url)
+    expect(posts.every((u) => u === '/v1/me/clubs/doudizhu')).toBe(true)
+    expect(app!.help()).toContain('club [社团] 子命令')
+  })
+
+  it('answers clubs it does not know without asking the school', async () => {
+    const { s, school } = await setup()
+    const before = school.http.length
+    for (const name of ['狼人杀', 'poemle', '接龙']) {
+      const r = await app!.ownerCommand(`club ${name} on`, { home: 'home' })
+      expect(r.ok).toBe(false)
+      expect(r.text).toContain(`不认识「${name}」`)
+      expect(r.text).toContain('斗地主（doudizhu）')
+    }
+    expect(school.http.length).toBe(before)
+    expect(s.club.enabled).toBe(false)
+  })
+
+  it('passes the club from the agent tools and refuses unknown ones', async () => {
+    const { s } = await setup()
+    const ok = await app!.agentCommand('home', { verb: 'club', club: 'doudizhu', sub: 'on' })
+    expect(ok).toContain('入社了')
+    expect(s.club.enabled).toBe(true)
+    expect(await app!.agentCommand('home', { verb: 'club', club: 'werewolf', sub: 'on' })).toContain('不认识「werewolf」')
+    expect(await app!.agentCommand('home', { verb: 'replay', what: 'game', club: 'werewolf', list: true })).toContain('不认识「werewolf」')
+  })
+
   it('calls the running total a total score, not a ranking', async () => {
     await setup()
     const r = await app!.ownerCommand('club', { home: 'home' })

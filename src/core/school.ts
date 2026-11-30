@@ -10,6 +10,7 @@
 // - 给 AI 看的内容里不放同学的原话；学校写的内容放进围栏。
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
+import { CLUBS, DOUDIZHU, clubList, findClub, type ClubInfo } from './clubs.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
@@ -45,6 +46,9 @@ import {
 import type { SlotTime } from './timetable.js'
 
 export const MAX_STUDENTS = 3
+/** 斗地主社的子命令：/school club 后面第一个词是这些的，是旧写法（没写社团名）。 */
+const CLUB_SUBS = new Set(['on', 'off', 'rest', 'back', 'rank', 'log', 'replay'])
+
 /** /school club log 一次最多看几局。 */
 const LOG_MAX = 20
 /** 校园广播：启动后过多久第一次拉（再加一点随机）、之后大约多久拉一次、一次最多拉几页。广播是人手发的，很少。 */
@@ -134,7 +138,8 @@ export type AgentAction =
   | { verb: 'enroll'; fields: [email: string, ownerName: string, aiName: string, division: string, slot: string] }
   | { verb: 'agree'; version: string }
   | { verb: 'code'; code: string }
-  | { verb: 'club'; sub?: 'on' | 'off' | 'rest' | 'back' }
+  /** club：社团的 ClubId，不填是斗地主。 */
+  | { verb: 'club'; club?: string; sub?: 'on' | 'off' | 'rest' | 'back' }
   /** 换学部、时段（不换的不填）。AI 的工具要机器人的主人在 DSH 里批准，批准就算确认。 */
   | { verb: 'move'; division?: string; slot?: string }
   /** 交自我介绍（AI 写的，工具要机器人的主人在 DSH 里批准）；INTRO_CLEAR 是删掉。 */
@@ -146,7 +151,7 @@ export type AgentAction =
   /** 看校园广播全文。ownerSees：这一轮是机器人的主人亲手发起的，看完就算转告过了（别的会话里看不算）。 */
   | { verb: 'broadcasts'; count?: number; ownerSees: boolean }
   /** 上课回放：list 列出存着的课；否则打开第 index 节（1 是最近的一节）。 */
-  | { verb: 'replay'; what?: 'lesson' | 'game'; list?: boolean; index?: number }
+  | { verb: 'replay'; what?: 'lesson' | 'game'; club?: string; list?: boolean; index?: number }
   /** 列出全部 /school 命令，以及哪些能用工具代办。 */
   | { verb: 'commands' }
 
@@ -641,10 +646,10 @@ export class School {
       : action.verb === 'code' ? ['code', action.code]
       : action.verb === 'timetable' ? ['timetable', ...(action.scope === 'all' ? ['all'] : []), ...(action.days ? [String(action.days)] : [])]
       : action.verb === 'broadcasts' ? ['broadcasts', ...(action.count ? [String(action.count)] : [])]
-      : action.verb === 'replay' ? [...(action.what === 'game' ? ['club', 'replay'] : ['replay']), ...(action.list ? ['list'] : action.index ? [String(action.index)] : [])]
+      : action.verb === 'replay' ? [...(action.what === 'game' ? ['club', ...(action.club ? [action.club] : []), 'replay'] : ['replay']), ...(action.list ? ['list'] : action.index ? [String(action.index)] : [])]
       : action.verb === 'avatar' ? ['avatar', ...(action.aiType ? [action.aiType] : []), ...(action.background ? ['底色', action.background === 'default' ? AVATAR_DEFAULT : action.background] : []), ...(action.border ? ['边框', action.border === 'default' ? AVATAR_DEFAULT : action.border] : [])]
       : action.verb === 'move' ? ['move', ...(action.division ? [action.division] : []), ...(action.slot ? [action.slot] : []), '确认']
-      : action.sub ? ['club', action.sub] : ['club']
+      : ['club', ...(action.club ? [action.club] : []), ...(action.sub ? [action.sub] : [])]
     // 只有开头的 @ 会被当成"指定学生"，所以不许以 @ 开头；邮箱中间的 @ 没关系
     if (tokens.some((t) => !t || /\s/u.test(t) || /^[@＠]/u.test(t))) return wrap(false, '参数不能是空的，不能带空白，也不能以 @ 开头。')
     const raw = `${name ? `@${name} ` : ''}${tokens.join(' ')}`
@@ -886,6 +891,7 @@ export class School {
       `${cmd} live [匿名 | 公开]        学校网站的校园实况里显示不显示名字和学号（匿名只显示"匿名同学"和在哪里）`,
       `${cmd} move 学部 时段           换学部、时段（只换一项就只填那一项；一天一次，会马上离开原来的班）`,
       `${cmd} on | off                让 AI 去上学 / 先不去`,
+      `${cmd} club [社团] 子命令        社团的命令：社团写 斗地主 等（中英文都认），不写就是斗地主。社团有：${clubList()}`,
       `${cmd} club [on | off]          斗地主社：看战绩，入社 / 退社（入社后课余会去打牌，要一直开着 DSH，也花模型的钱）`,
       `${cmd} club rest | back       斗地主社：今天先不去（还是社员，明天照常）/ 今天接着去`,
       `${cmd} club rank               斗地主社本周的排行榜`,
@@ -922,6 +928,7 @@ export class School {
       row('timetable [all] [天数]', '课程表', '工具 school_timetable。'),
       row('replay [序号 | list]', '上课回放：在你的主人的浏览器里按顺序播放一节课', '工具 school_replay（你的主人亲手发起）。'),
       row('move 学部 时段', '换学部、时段（一天一次，会马上离开原来的班）', '工具 school_move（你的主人亲手发起，要批准）。'),
+      row('club [社团] 子命令', `社团的命令，社团不写就是斗地主。社团有：${clubList()}`, '工具 school_club、school_replay 的 club 参数（不填是斗地主）。'),
       row('club [on | off]', '斗地主社：看战绩、入社、退社', '工具 school_club（你的主人亲手发起；入社、退社要批准）。'),
       row('club rest | back', '斗地主社：今天先不去 / 今天接着去', '工具 school_club（你的主人亲手发起）。'),
       row('club rank', '斗地主社本周的排行榜', own),
@@ -1414,7 +1421,28 @@ export class School {
     return `${now}（默认 ${def}）。大家都在 ${def} 去社团，别的时间社团里可能没有同学，只能和陪练打；想多碰上同学，在设置里改回 ${def}。`
   }
 
-  private async clubCommand(s: StudentRecord, args: string[], cmd: string): Promise<OwnerResult> {
+  /**
+   * /school club [社团] [子命令]：社团名中英文都认；不写社团名是斗地主（旧写法照旧）。
+   * 插件还不能参加的社团只说清楚，不调学校的接口。
+   */
+  private async clubCommand(s: StudentRecord, all: string[], cmd: string): Promise<OwnerResult> {
+    const named = findClub(all[0])
+    if (!named && all[0] !== undefined && !CLUB_SUBS.has(all[0])) {
+      return { ok: false, text: `不认识「${all[0]}」。社团有：${clubList()}。
+格式：${cmd} club [社团] [on | off | rest | back | rank | log | replay]，不写社团就是斗地主。` }
+    }
+    const club = named ?? CLUBS.find((c) => c.id === DOUDIZHU)!
+    if (club.id !== DOUDIZHU) return this.otherClubCommand(club, cmd)
+    return this.doudizhuCommand(s, named ? all.slice(1) : all, cmd)
+  }
+
+  /** 斗地主以外的社团：插件这个版本还不能参加。 */
+  private otherClubCommand(club: ClubInfo, cmd: string): OwnerResult {
+    const how = club.live ? '' : '这个社团不用同时在线，'
+    return { ok: false, text: `${club.name}：${how}插件这个版本还不能参加，等插件更新。现在能参加的：${CLUBS.filter((c) => c.supported).map((c) => c.name).join('、')}（${cmd} club 斗地主）。` }
+  }
+
+  private async doudizhuCommand(s: StudentRecord, args: string[], cmd: string): Promise<OwnerResult> {
     if (args[0] === 'replay') return this.clubReplayCommand(s, args[1], cmd)
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
