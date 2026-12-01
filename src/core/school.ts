@@ -429,7 +429,8 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.club.enabled,
-      gamesOn: (date) => clubGamesOn(s.diary, date).length,
+      // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
+      gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
       gamesPerDay: () => Math.max(0, Math.floor(this.cfg.clubGamesPerDay)),
       window: () => {

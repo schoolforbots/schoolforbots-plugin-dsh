@@ -60,6 +60,18 @@ describe('which class tools are let through', () => {
     expect(notices).toHaveLength(3)
   })
 
+  it('does the same for a club tool list, naming that list when it tells the owner', () => {
+    const ctx = { tools: { definitions: () => [{ name: 'memory_save' }] } } as never
+    const notices: string[] = []
+    const t = createClassTools({ ctx, log, text: () => 'memory_save\nghost\nschool_memory', own: () => ['school_memory'], label: '赛后能用的工具', ownWhy: '社团活动时不能用', onNotice: (_s, n) => notices.push(n) })
+    // 名单里有一个 DSH 没有的名字：只去掉它，其余照放开
+    expect(t.forSession('a').map((x) => x.name)).toEqual(['memory_save'])
+    expect(notices).toEqual([
+      '赛后能用的工具：DSH 里现在没有 ghost 这个工具（名字写对了吗？提供它的插件装了吗？）。',
+      '赛后能用的工具：school_memory 是机器人网校插件自己的工具，社团活动时不能用。',
+    ])
+  })
+
   it('lets nothing through when DSH cannot list its tools', () => {
     const { t, notices } = setup('memory_search', null)
     expect(t.forSession('a')).toEqual([])

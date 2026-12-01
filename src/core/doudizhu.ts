@@ -147,6 +147,8 @@ export function fallbackTurn(yt: YourTurn): TurnAction {
 // ---------- 一局的结果 ----------
 
 export interface ClubGameRecord {
+  /** 哪个社团的局（学校的 ClubId）。没有是斗地主：以前记下的都是斗地主的。 */
+  club?: string
   gameId: number
   /** 学校时区的日期 YYYY-MM-DD。 */
   date: string

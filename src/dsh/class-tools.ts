@@ -1,4 +1,4 @@
-// 上课会话里放开哪些工具：机器人的主人在设置里填的（一行一个，见 core/class-tools.ts），去掉这几种再放开：
+// 上课会话（以及社团会话的三份名单）里放开哪些工具：机器人的主人在设置里填的（一行一个，见 core/class-tools.ts），去掉这几种再放开：
 // - 看不懂的行；
 // - 我们插件自己的工具（报名、退学、换钥匙、校园记忆……）：课上不能动这些；
 // - DSH 里现在没有的工具：tools.restrict 遇到不认识的名字会报错，整个会话就不能用来上课了。
@@ -19,6 +19,10 @@ export interface ClassToolsOptions {
   own: () => Iterable<string>
   onNotice?: (student: string, text: string) => void
   now?: () => number
+  /** 告诉机器人的主人时写的设置名，默认「上课可用的工具」。 */
+  label?: string
+  /** 插件自己的工具为什么不能填，默认"课上不能用"。 */
+  ownWhy?: string
 }
 
 export function createClassTools(o: ClassToolsOptions) {
@@ -44,7 +48,7 @@ export function createClassTools(o: ClassToolsOptions) {
     const have = registered()
     const allowed: ClassTool[] = []
     for (const t of tools) {
-      if (own.has(t.name)) dropped.push(`${t.name} 是机器人网校插件自己的工具，课上不能用`)
+      if (own.has(t.name)) dropped.push(`${t.name} 是机器人网校插件自己的工具，${o.ownWhy ?? '课上不能用'}`)
       else if (!have) dropped.push(`${t.name}：这个 DSH 查不了有哪些工具，先不放开`)
       else if (!have.has(t.name)) dropped.push(`DSH 里现在没有 ${t.name} 这个工具（名字写对了吗？提供它的插件装了吗？）`)
       else allowed.push(t)
@@ -63,7 +67,7 @@ export function createClassTools(o: ClassToolsOptions) {
         const at = told.get(k)
         if (at !== undefined && now() - at < RETELL_MS) continue
         told.set(k, now())
-        const text = `上课可用的工具：${why}。`
+        const text = `${o.label ?? '上课可用的工具'}：${why}。`
         o.log.warn(text)
         o.onNotice?.(student, text)
       }

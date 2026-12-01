@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs'
 import { CLASS_TIMETABLE_TOOL, createApp, DEFAULT_CONFIG, OWNER_ONLY, type App, type AppConfig, type ToolGuard } from './app.js'
 import { createAsker } from './asker.js'
-import { createClassTools } from './class-tools.js'
+import { createClassTools, type ClassTools } from './class-tools.js'
 import { createModels } from './models.js'
 import { createClubLog } from './club-log.js'
 import { createReplays } from './replays.js'
@@ -176,11 +176,18 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     t.unref?.()
     return () => clearTimeout(t)
   })
-  // 斗地主每局一个会话（单独的工作区）：开不了时每一步无状态地问
-  const toolNames = (text: string) => {
-    const own = new Set(app ? [...app.tools.map((t) => t.name), app.memoryTool.name] : [])
-    return [...new Set(text.split(/\r?\n/).map((l) => l.split(/[:：]/)[0]!.trim()).filter((n) => n && !own.has(n)))]
+  // 社团每局一个会话（单独的工作区）：开不了时每一步无状态地问
+  // 三份工具名单和上课的一样过一遍：DSH 里没有的、插件自己的、看不懂的去掉，其余照放开，去掉的告诉机器人的主人。
+  // 不去掉的话，tools.restrict 遇到不认识的名字会报错，整个会话一个工具都放不开。
+  const ownToolNames = () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : [])
+  const clubList = (label: string, text: () => string) =>
+    createClassTools({ ctx, log, text, label, ownWhy: '社团活动时不能用', own: ownToolNames, onNotice: (student, t) => app?.school.trouble(student, t) })
+  const clubLists = {
+    before: clubList('赛前能用的工具', () => config.clubToolsBefore),
+    during: clubList('比赛中能用的工具', () => config.clubToolsDuring),
+    after: clubList('赛后能用的工具', () => config.clubToolsAfter),
   }
+  const clubToolNames = (list: ClassTools, student?: string) => [...new Set((student ? list.forSession(student) : list.allowed()).map((t) => t.name))]
   const gameRoom = createGameRoom({
     ctx,
     log,
@@ -195,7 +202,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     usage,
     clubLog,
     models: () => [[config.clubModel, '社团用的模型'], [config.classModel, '上课用的模型']],
-    tools: () => ({ before: toolNames(config.clubToolsBefore), during: toolNames(config.clubToolsDuring), after: toolNames(config.clubToolsAfter) }),
+    // 给了 student（开新会话时）：去掉的名字告诉机器人的主人
+    tools: (student) => ({ before: clubToolNames(clubLists.before, student), during: clubToolNames(clubLists.during, student), after: clubToolNames(clubLists.after, student) }),
     keep: () => config.clubSessionKeep || DEFAULT_KEEP_GAMES,
     title: (student, gameId) => {
       const s = store.state.students.find((x) => x.aiId === student)

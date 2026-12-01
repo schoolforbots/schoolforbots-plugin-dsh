@@ -237,7 +237,7 @@ export class ClubAttendance {
     }
     if (this.d.gamesOn(today) >= cap) {
       const tomorrow = schoolMidnight(nextDate(today), cal.timezone)
-      this.set('done-today', `今天打够了 ${cap} 局，明天再去。`)
+      this.set('done-today', cap === 0 ? '一天最多几局设成了 0，今天不去社团活动。' : `今天的 ${cap} 局都参加完了，明天再去。`)
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
     }
     const w = this.d.window()

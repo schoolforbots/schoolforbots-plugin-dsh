@@ -68,7 +68,8 @@ export interface GameRoomOptions {
   picker: Models
   /** 社团用的模型设置（按顺序，空的往下找）。 */
   models: () => [spec: string, what: string][]
-  tools: () => GameToolLists
+  /** 三份名单（已经去掉 DSH 里没有的）。给了 student 是开新会话时：去掉的名字告诉机器人的主人。 */
+  tools: (student?: string) => GameToolLists
   keep: () => number
   /** 会话名：日期、学生、牌局编号（还没发牌是 null）。 */
   title: (student: string, gameId: number | null) => string
@@ -176,12 +177,12 @@ export function createGameRoom(o: GameRoomOptions) {
   }
 
   /** 三份名单的并集：会话开好以后名单就固定了，名单变了下一局开新会话时才生效。 */
-  function allowAll(): string[] {
-    const t = o.tools()
+  function allowAll(student?: string): string[] {
+    const t = o.tools(student)
     return [...new Set([...t.before, ...t.during, ...t.after])].sort()
   }
 
-  function restrict(agent: Agent, all = false): boolean {
+  function restrict(agent: Agent, all = false, student?: string): boolean {
     const tools = agent.ctx?.tools
     if (typeof tools?.restrict !== 'function') return false
     if (all) {
@@ -193,7 +194,7 @@ export function createGameRoom(o: GameRoomOptions) {
       }
     }
     try {
-      tools.restrict({ allow: allowAll() })
+      tools.restrict({ allow: allowAll(student) })
       return true
     } catch (error) {
       o.log.warn('牌局会话放开工具失败，这个会话一个工具都不放开：', (error as Error)?.message)
@@ -218,7 +219,7 @@ export function createGameRoom(o: GameRoomOptions) {
     records.push({ sid, student, openedAt: now(), ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}) })
     save()
     const agent = await agentOf(sid)
-    if (agent.session?.header?.isSeeded || !restrict(agent, allTools)) {
+    if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) {
       retire(sid)
       throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
     }
