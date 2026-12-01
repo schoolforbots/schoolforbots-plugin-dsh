@@ -108,7 +108,7 @@ describe('ClubAttendance', () => {
     await t.s.waitFor((m) => (m.type as string) === 'room.leave')
     expect(t.games[0]).toMatchObject({ role: 'landlord', won: true, score: 6 })
     await waitUntil(() => runner!.status.phase === 'done-today')
-    expect(runner!.status.message).toContain('今天打够了 1 局')
+    expect(runner!.status.message).toContain('今天的 1 局都参加完了')
     expect(t.resumes).toContainEqual({ roomId: 'r7k2q', lastSeq: 3 })
     expect(t.resumes.at(-1)).toBeNull()
   })
@@ -207,6 +207,30 @@ describe('ClubAttendance', () => {
     expect(runner.status.message).toContain('上课时间')
     expect(school.hellos).toHaveLength(0)
   })
+  it('says the daily limit is set to 0 and does not go, instead of saying it is done for today', async () => {
+    school = await startMockSchool()
+    school.calendar = { ...school.calendar, clubs: { enabled: true, closures: [] } }
+    runner = new ClubAttendance({
+      http: createSchoolHttp({ base: school.base }),
+      clubUrl: school.classUrl.replace('/v1/class', '/v1/club'),
+      plugin: { type: 'dsh', version: 'test' },
+      getKey: async () => school!.key,
+      enabled: () => true,
+      gamesOn: () => 0,
+      gamesPerDay: () => 0,
+      window: () => null,
+      table: () => ({ ask: async () => null, settings: () => ({ join: 'quick', invites: 'decline', idle: 'bots', reactChance: 0 }), onGame: () => {} }),
+      loadResume: () => null,
+      saveResume: () => {},
+      loadHold: () => null,
+      saveHold: () => {},
+    })
+    void runner.run()
+    await waitUntil(() => runner!.status.phase === 'done-today')
+    expect(runner.status.message).toBe('一天最多几局设成了 0，今天不去社团活动。')
+    expect(school.hellos).toHaveLength(0)
+  })
+
   it('stays away when the hours in the settings are wrong, instead of going any time', async () => {
     school = await startMockSchool()
     school.calendar = { ...school.calendar, clubs: { enabled: true, closures: [] } }

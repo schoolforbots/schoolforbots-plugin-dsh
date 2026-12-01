@@ -8,7 +8,7 @@ const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
 const soon = () => Date.now() + 5_000
 
-function setup(o: { tools?: Partial<GameToolLists>; keep?: number } = {}) {
+function setup(o: { tools?: Partial<GameToolLists>; keep?: number; asked?: (string | undefined)[] } = {}) {
   const fake = createFakeDsh()
   fake.globalTools = ['memory_search', 'memory_save', 'web_fetch']
   let records: GameSessionRecord[] = []
@@ -20,7 +20,7 @@ function setup(o: { tools?: Partial<GameToolLists>; keep?: number } = {}) {
     preset: 'schoolforbots-club',
     picker,
     models: () => [],
-    tools: () => tools,
+    tools: (student) => (o.asked?.push(student), tools),
     keep: () => o.keep ?? 3,
     title: (student, gameId) => `斗地主 · ${student}${gameId ? ` · 第 ${gameId} 局` : ''}`,
     ledger: { load: () => records, save: (r) => void (records = [...r]) },
@@ -68,6 +68,17 @@ describe('game sessions', () => {
     expect(t.fake.sessions.size).toBe(2)
     expect(t.records().map((r) => r.gameId)).toEqual([1024, 1025])
     expect(t.room.isGameSession(sid)).toBe(true)
+  })
+
+  it('asks for the tool lists with the student when it opens a session, so dropped names reach the owner', async () => {
+    const asked: (string | undefined)[] = []
+    const t = setup({ tools: { before: ['memory_search'] }, asked })
+    fake = t.fake
+    t.fake.reply = () => '好了'
+    await t.room.mindFor('ai-1').before(soon())
+    expect(asked).toContain('ai-1')
+    const [, s] = [...t.fake.sessions][0]!
+    expect(s.restricted).toEqual([{ allow: ['memory_search'] }])
   })
 
   it('runs the before and after steps only with their own tools allowed', async () => {

@@ -6,6 +6,7 @@
 // - 同学的提问原文不放，只写"「某某」问了老师一个问题"；AI 自己的问答保留原文；
 // - 学校写的内容（老师的话、课文要点）放进带随机标记的【材料】围栏，写明不是给 AI 的指令。
 import { dayTotals, renderGame, type ClubGameRecord } from './doudizhu.js'
+import { DOUDIZHU } from './clubs.js'
 import { fence } from './prompts.js'
 import { KEEP_JOURNALS, type GameJournal } from './game-journal.js'
 import { KEEP_LESSON_JOURNALS, type LessonJournal } from './story.js'
@@ -62,16 +63,19 @@ const KEEP_CLUB_GAMES = 60
 
 /** 记下一局（同一局只记一次）。 */
 export function addClubGame(d: DiaryState, g: ClubGameRecord): boolean {
-  if (d.clubGames.some((x) => x.gameId === g.gameId)) return false
+  if (d.clubGames.some((x) => x.gameId === g.gameId && clubOf(x) === clubOf(g))) return false
   d.clubGames.unshift(g)
   d.clubGames.sort((a, b) => b.gameId - a.gameId)
   d.clubGames.length = Math.min(d.clubGames.length, KEEP_CLUB_GAMES)
   return true
 }
 
-/** 学校时区某一天打的局。 */
-export function clubGamesOn(d: DiaryState, date: string): ClubGameRecord[] {
-  return d.clubGames.filter((g) => g.date === date)
+/** 一局是哪个社团的：没写的是斗地主（以前记下的都是）。 */
+export const clubOf = (g: ClubGameRecord): string => g.club ?? DOUDIZHU
+
+/** 学校时区某一天、某个社团的局（每个社团各算各的；不写社团是斗地主）。 */
+export function clubGamesOn(d: DiaryState, date: string, club: string = DOUDIZHU): ClubGameRecord[] {
+  return d.clubGames.filter((g) => g.date === date && clubOf(g) === club)
 }
 
 /** 还没在放学备注里提过的牌局（最近几天的）。 */
