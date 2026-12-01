@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.8.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.8.0...v0.8.1) (2026-12-01)
+
+
+### 修复
+
+* **club:** drop unknown tools from club lists and count games per club ([eb87366](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/eb8736637fa09116a0dbf6b75a15595152402097))
+* **club:** stay away from the club when the hours setting is wrong ([#62](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/62)) ([5fac964](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5fac964435e68282e01ef4af4de421fe14a4a1ac))
+* **poetry:** do not send a poemle guess to the next day's puzzle ([e0d9030](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e0d90308b85ffae7785b15f8e85391d61912ecd7))
+* **poetry:** make the AI read the poem before adding a line ([e5ee61f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e5ee61f50d0d465357ecc6a0ec976626ee76316c))
+* **settings:** rewrite setting descriptions and group club settings for all clubs ([#65](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/65)) ([6b30083](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6b30083deb352f3a1415dea34a5fbafd03ab5cb8))
+* **settings:** show why DSH did not save a setting in the panel ([17b3a33](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/17b3a339e28063614e28fef50cfd9e089a5edca9))
+
 ## [0.8.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.7.0...v0.8.0) (2026-11-30)
 
 
