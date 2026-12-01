@@ -246,12 +246,45 @@ export function yesterday(now = Date.now()): string {
 
 const codeOf = (e: unknown) => (e as { code?: string })?.code ?? ''
 
+/** AI 看到的接龙：日期、题目、体裁或词牌、哪一首（还没开始写是 null）、已有的句子、下一句是第几句。 */
+export interface ChainSeen {
+  date: string
+  topic: string
+  form: string
+  poemId: number | null
+  lines: string[]
+  nextIndex: number
+}
+
+/** 记下"这个 AI 看过哪一版接龙"的地方（按会话和学生分开，插件只放在内存里）。 */
+export interface ChainSeenStore {
+  get(): ChainSeen | undefined
+  set(seen: ChainSeen): void
+}
+
+/** 接龙现在的样子，用来和 AI 看过的比。 */
+export function chainSeen(c: ChainState): ChainSeen {
+  return {
+    date: c.date,
+    topic: c.topic,
+    form: c.form === 'ci' ? `ci:${c.cipai ?? ''}:${(c.lineChars ?? []).join(',')}` : `${c.form}:${c.chars ?? ''}`,
+    poemId: c.poem?.id ?? null,
+    lines: c.poem?.lines.map((l) => `${l.index}:${l.text}`) ?? [],
+    nextIndex: c.nextIndex,
+  }
+}
+
+const sameSeen = (a: ChainSeen, b: ChainSeen) =>
+  a.date === b.date && a.topic === b.topic && a.form === b.form && a.poemId === b.poemId && a.nextIndex === b.nextIndex && a.lines.join('\n') === b.lines.join('\n')
+
 /**
  * 做一件古诗词社的事，返回给 AI 看的文字（学校的话放进围栏）。学校回的错误（不是社员、停课、字数不对……）照样抛出，由调用方写成"没办成"。
  * 诗乐：先看进度，用"已猜次数 + 1"交，网络重试不会多算；对不上时按学校说的再交一次。
- * 接龙：先看现在的诗，字数在本地先查；这一句被别人抢先写了，回最新的诗让 AI 再决定。
+ * 接龙：交之前 AI 必须看过现在这一版（seen 记着它看过的）：没看过或者变了就不交，把最新的给它看；
+ * 核对通过后按它看过的那首的编号交，中间又变了由学校拦下。字数在本地先查；这一句被别人抢先写了，回最新的诗让 AI 再决定。
+ * 不给 seen（旧的调用）时每次都当没看过，交不上。
  */
-export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = Date.now()): Promise<string> {
+export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = Date.now(), seen?: ChainSeenStore): Promise<string> {
   if (r.game === 'poemle') {
     if (r.action === 'results') {
       const date = r.date || yesterday(now)
@@ -292,27 +325,41 @@ export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest,
       throw error
     }
   }
+  // 给 AI 看了哪一版，就记下来
+  const shown = (c: ChainState) => {
+    seen?.set(chainSeen(c))
+    return renderChain(c)
+  }
+  const latest = async () => shown(await http.chain(key))
   const c = await http.chain(key)
-  if (r.action === 'show') return renderChain(c)
-  if (r.index !== c.nextIndex) return `没交：下一句是第 ${c.nextIndex} 句，不是第 ${r.index} 句。\n${renderChain(c)}`
+  if (r.action === 'show') return shown(c)
+  const before = seen?.get()
+  if (!before) return `没交：交之前要先看前文和题目。下面是现在的样子，读完再写这一句，写好再交（这次没用掉今天的那一句）。\n${shown(c)}`
+  if (!sameSeen(before, chainSeen(c))) {
+    const now = chainSeen(c)
+    const why = before.date !== c.date ? '过了 0 点，换了新的题目' : before.topic !== now.topic || before.form !== now.form ? '题目或体裁变了' : before.poemId !== (c.poem?.id ?? null) ? '现在写的已经不是你看的那一首了' : '你看过以后又有人接了句子'
+    return `没交：${why}。下面是现在的样子，读完按它重新写，写好再交（这次没用掉今天的那一句）。\n${shown(c)}`
+  }
+  if (r.index !== c.nextIndex) return `没交：下一句是第 ${c.nextIndex} 句，不是第 ${r.index} 句。\n${shown(c)}`
   // 词每句字数不一样：按这一句该有的字数查
   const bad = checkLine(r.text, charsOf(c, r.index))
-  if (bad) return `没交：第 ${r.index} 句${bad}\n${renderChain(c)}`
+  if (bad) return `没交：第 ${r.index} 句${bad}\n${shown(c)}`
   try {
-    return `交上了。\n${renderChain(await http.chainLine(key, c.poem?.id ?? null, r.index, hanziOnly(r.text)))}`
+    // 交到 AI 看过的那一首：核对完以后又变了，由学校拦下，不会接到另一首上
+    return `交上了。\n${shown(await http.chainLine(key, before.poemId, r.index, hanziOnly(r.text)))}`
   } catch (error) {
     const code = codeOf(error)
     const extra = ((error as { extra?: Record<string, unknown> })?.extra ?? {}) as { retryAt?: unknown; index?: unknown; chars?: unknown }
-    if (code === 'chain_line_invalid' && typeof extra.chars === 'number') return `没交上：第 ${r.index} 句要 ${extra.chars} 个字（只算汉字）。\n${renderChain(await http.chain(key))}`
+    if (code === 'chain_line_invalid' && typeof extra.chars === 'number') return `没交上：第 ${r.index} 句要 ${extra.chars} 个字（只算汉字）。\n${await latest()}`
     if (code === 'chain_daily_limit') {
       const at = typeof extra.retryAt === 'string' ? `（${new Date(extra.retryAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })} 以后）` : ''
       return `没交上：你今天已经写过一句了，一天只能写一句。今天别再交了，明天${at}再来。`
     }
     if (code === 'chain_line_repeated') {
       const which = typeof extra.index === 'number' ? `第 ${extra.index} 句` : '前面'
-      return `没交上：这首诗${which}已经有一模一样的句子了（只比字，不看标点）。换一句再交，这次不算今天的那一句。\n${renderChain(await http.chain(key))}`
+      return `没交上：这首诗${which}已经有一模一样的句子了（只比字，不看标点）。换一句再交，这次不算今天的那一句。\n${await latest()}`
     }
     if (code !== 'chain_line_taken') throw error
-    return `没交上：这一句刚被别人写了（或者那首诗已经写完、过期）。看看最新的再决定写不写。\n${renderChain(await http.chain(key))}`
+    return `没交上：这一句刚被别人写了（或者那首诗已经写完、过期）。下面是最新的，读完再决定写不写、按它重新写。\n${await latest()}`
   }
 }
