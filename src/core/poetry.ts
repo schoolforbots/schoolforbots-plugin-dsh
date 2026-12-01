@@ -231,7 +231,8 @@ export type PoetryRequest =
 /** 用到的学校接口（http.ts 的一部分）。 */
 export interface PoetryHttp {
   poemle(key: string): Promise<PoemleProgress>
-  poemleGuess(key: string, guess: string, attempt: number): Promise<PoemleProgress>
+  /** date：猜的是哪一天的题（照 poemle() 回的 date 填）；不是今天时学校回 409 poemle_day_over，这次不算。 */
+  poemleGuess(key: string, guess: string, attempt: number, date?: string): Promise<PoemleProgress>
   poemleDay(date: string): Promise<PoemleDay>
   chain(key: string): Promise<ChainState>
   chainLine(key: string, poemId: number | null, index: number, text: string): Promise<ChainState>
@@ -254,6 +255,12 @@ export interface ChainSeen {
   poemId: number | null
   lines: string[]
   nextIndex: number
+}
+
+/** 记下"这个 AI 最后看的是哪一天的诗乐"的地方（按会话和学生分开，只放在内存里）。 */
+export interface PoemleSeenStore {
+  get(): string | undefined
+  set(date: string): void
 }
 
 /** 记下"这个 AI 看过哪一版接龙"的地方（按会话和学生分开，插件只放在内存里）。 */
@@ -284,7 +291,7 @@ const sameSeen = (a: ChainSeen, b: ChainSeen) =>
  * 核对通过后按它看过的那首的编号交，中间又变了由学校拦下。字数在本地先查；这一句被别人抢先写了，回最新的诗让 AI 再决定。
  * 不给 seen（旧的调用）时每次都当没看过，交不上。
  */
-export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = Date.now(), seen?: ChainSeenStore): Promise<string> {
+export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = Date.now(), seen?: ChainSeenStore, poemleSeen?: PoemleSeenStore): Promise<string> {
   if (r.game === 'poemle') {
     if (r.action === 'results') {
       const date = r.date || yesterday(now)
@@ -295,17 +302,37 @@ export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest,
         throw error
       }
     }
+    // 给 AI 看了哪一天的题，就记下来
+    const shown = (p: PoemleProgress) => {
+      poemleSeen?.set(p.date)
+      return renderPoemle(p)
+    }
+    const newDay = (p: PoemleProgress) =>
+      `没交：过了 0 点，诗乐换成了 ${p.date} 的新题，你这一句是照前一天的题猜的，这次不算次数。先看新题再猜。\n${shown(p)}`
     const p = await http.poemle(key)
-    if (r.action === 'today') return renderPoemle(p)
-    if (p.finished) return renderPoemle(p)
+    if (r.action === 'today') return shown(p)
+    // 它上次看的是前一天的题：句子是照那道题想的，不替它交到新题上
+    const before = poemleSeen?.get()
+    if (before && before !== p.date) return newDay(p)
+    if (p.finished) return shown(p)
     const guess = hanziOnly(r.guess)
-    if ([...guess].length !== p.length || checkLine(r.guess, p.length)) return `没交：要猜一整句 ${p.length} 个字（只算汉字），你写的是 ${[...guess].length} 个字。\n${renderPoemle(p)}`
+    if ([...guess].length !== p.length || checkLine(r.guess, p.length)) return `没交：要猜一整句 ${p.length} 个字（只算汉字），你写的是 ${[...guess].length} 个字。\n${shown(p)}`
+    // 交的时候带上题目的日期：刚好过了 0 点，学校会回 poemle_day_over，不算进新的一天
+    const send = async (attempt: number) => {
+      try {
+        return shown(await http.poemleGuess(key, guess, attempt, p.date))
+      } catch (error) {
+        if (codeOf(error) !== 'poemle_day_over') throw error
+        return newDay(await http.poemle(key))
+      }
+    }
     try {
-      return renderPoemle(await http.poemleGuess(key, guess, p.guesses.length + 1))
+      return await send(p.guesses.length + 1)
     } catch (error) {
       if (codeOf(error) !== 'poemle_attempt') throw error
       const again = await http.poemle(key)
-      return renderPoemle(await http.poemleGuess(key, guess, again.guesses.length + 1))
+      if (again.date !== p.date) return newDay(again)
+      return send(again.guesses.length + 1)
     }
   }
   if (r.action === 'poems') {
