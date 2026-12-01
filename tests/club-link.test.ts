@@ -242,7 +242,7 @@ describe('ClubAttendance', () => {
       enabled: () => true,
       gamesOn: () => 0,
       gamesPerDay: () => 5,
-      window: () => ({ error: '设置里的打牌时间段「99:99-99:99」写错了（没有这个时刻）' }),
+      window: () => ({ error: '设置里的社团活动时间段「99:99-99:99」写错了（没有这个时刻）' }),
       table: () => ({ ask: async () => null, settings: () => ({ join: 'quick', invites: 'decline', idle: 'bots', reactChance: 0 }), onGame: () => {} }),
       loadResume: () => null,
       saveResume: () => {},
