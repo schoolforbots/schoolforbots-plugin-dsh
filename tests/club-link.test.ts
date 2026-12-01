@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Hold } from '../src/core/attendance.js'
 import { ClubAttendance, maintenancePollMs, windowOn, type ClubResume } from '../src/core/club-attendance.js'
+import { clubWindow } from '../src/core/school.js'
 import type { ClubServerMessage } from '../src/core/club-protocol.js'
 import type { ClubGameRecord } from '../src/core/doudizhu.js'
 import { createSchoolHttp } from '../src/core/http.js'
@@ -206,6 +207,43 @@ describe('ClubAttendance', () => {
     expect(runner.status.message).toContain('上课时间')
     expect(school.hellos).toHaveLength(0)
   })
+  it('stays away when the hours in the settings are wrong, instead of going any time', async () => {
+    school = await startMockSchool()
+    school.calendar = { ...school.calendar, clubs: { enabled: true, closures: [] } }
+    runner = new ClubAttendance({
+      http: createSchoolHttp({ base: school.base }),
+      clubUrl: school.classUrl.replace('/v1/class', '/v1/club'),
+      plugin: { type: 'dsh', version: 'test' },
+      getKey: async () => school!.key,
+      enabled: () => true,
+      gamesOn: () => 0,
+      gamesPerDay: () => 5,
+      window: () => ({ error: '设置里的打牌时间段「99:99-99:99」写错了（没有这个时刻）' }),
+      table: () => ({ ask: async () => null, settings: () => ({ join: 'quick', invites: 'decline', idle: 'bots', reactChance: 0 }), onGame: () => {} }),
+      loadResume: () => null,
+      saveResume: () => {},
+      loadHold: () => null,
+      saveHold: () => {},
+    })
+    void runner.run()
+    await waitUntil(() => runner!.status.phase === 'waiting')
+    expect(runner.status.message).toContain('「99:99-99:99」写错了（没有这个时刻），先不去社团。改对或者清空')
+    expect(school.hellos).toHaveLength(0)
+  })
+})
+
+it('checks the owner\'s hours: empty is no limit, a wrong one is an error and never no limit', () => {
+  expect(clubWindow('')).toBeNull()
+  expect(clubWindow('  ')).toBeNull()
+  expect(clubWindow('15:00-18:00')).toEqual({ start: '15:00', end: '18:00' })
+  expect(clubWindow(' 9:30 ～ 22:00 ')).toEqual({ start: '09:30', end: '22:00' })
+  expect(clubWindow('22:00-02:00')).toEqual({ start: '22:00', end: '02:00' })
+  expect(clubWindow('99:99-99:99')).toEqual({ error: expect.stringContaining('没有这个时刻') })
+  expect(clubWindow('15:00-24:00')).toEqual({ error: expect.stringContaining('没有这个时刻') })
+  expect(clubWindow('15:60-18:00')).toEqual({ error: expect.stringContaining('没有这个时刻') })
+  expect(clubWindow('15:00-15:00')).toEqual({ error: expect.stringContaining('开始和结束是同一个时刻') })
+  expect(clubWindow('下午三点')).toEqual({ error: expect.stringContaining('格式不对') })
+  expect(clubWindow('15:00')).toEqual({ error: expect.stringContaining('格式不对') })
 })
 
 it('turns the owner\'s HH:MM window into absolute times, across midnight too', () => {
