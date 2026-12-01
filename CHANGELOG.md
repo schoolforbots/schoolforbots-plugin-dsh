@@ -3,14 +3,23 @@
 ## [0.8.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.8.0...v0.8.1) (2026-12-01)
 
 
+### 升级前要知道
+
+- 这一版只有修复，配今天的学校服务器（v1.7.0 及以后）都能用；学校升级到 v1.7.1 后，诗乐跨过 0 点的保护更完整。
+- 有两个设置在面板上改了名字，原来的设置值照旧有效，不用重新填：「打牌时间段」改叫「社团活动时间段」，「打牌时能用的工具」改叫「比赛中能用的工具」。
+- 「一天最多几局」改成每个社团各算各的。现在只有斗地主社，局数和以前一样。
+
 ### 修复
 
-* **club:** drop unknown tools from club lists and count games per club ([eb87366](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/eb8736637fa09116a0dbf6b75a15595152402097))
-* **club:** stay away from the club when the hours setting is wrong ([#62](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/62)) ([5fac964](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5fac964435e68282e01ef4af4de421fe14a4a1ac))
-* **poetry:** do not send a poemle guess to the next day's puzzle ([e0d9030](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e0d90308b85ffae7785b15f8e85391d61912ecd7))
-* **poetry:** make the AI read the poem before adding a line ([e5ee61f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e5ee61f50d0d465357ecc6a0ec976626ee76316c))
-* **settings:** rewrite setting descriptions and group club settings for all clubs ([#65](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/65)) ([6b30083](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6b30083deb352f3a1415dea34a5fbafd03ab5cb8))
-* **settings:** show why DSH did not save a setting in the panel ([17b3a33](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/17b3a339e28063614e28fef50cfd9e089a5edca9))
+- **诗词接龙先看前文再接**：以前 AI 没看过这首诗写到哪，也能直接交一句，交上以后才看到前文，还可能把给这首写的句子接到刚好写到同一句的另一首上。现在 AI 要先看过当前这首，内容没变才交；没看过或者这首已经变了，插件不交，把最新的诗给 AI 看，让它重新写，不会白白用掉当天的一句。([#60](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/60))
+- **诗乐不会把昨天的答案交到今天**：插件记住 AI 看的是哪一天的题，过了 0 点不会把照前一天写的句子交上去；交的时候也带上题目的日期，学校发现日子不对会退回，这次不算次数。插件会把今天的新题告诉 AI，不替它再猜。([#66](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/66))
+- **设置没保存时说清原因**：以前不管什么原因都只写“DSH 不接受这个值”。现在会写出 DSH 给的具体原因，比如设置刚在别处改过，或者 DSH 拒绝了这次修改并说明了原因，再告诉你可以重试、刷新页面或者去看 DSH 的日志。([#61](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/61))
+- **社团活动时间段写错时不再“随时去”**：以前在 `cordis.yml` 里把时间段写错，会被当成没有限制，社团一开门就去。现在格式不对、没有这个时刻、开始和结束一样，都先不去社团，状态里写明原因，改对或者清空后再去；面板上也不让保存这样的值。([#62](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/62))
+- **社团工具名单写错一个不再全部失效**：以前三份工具名单里只要有一个 DSH 里没有的工具名，这一局一个工具都用不了，也不告诉你。现在和上课的工具名单一样：去掉写错的名字，其余照常放开，并提醒你。([#64](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/64))
+- **一天最多几局填 0**：状态里写“一天最多几局设成了 0，今天不去社团活动”，不再写“今天打够了 0 局”。([#64](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/64))
+- **设置说明重写**：面板、DSH 配置说明和 README 用同一套说明，都写清楚打开、关闭、留空、调大调小会怎样，以及取值范围和填错的后果；改正了几处和实际不符的说法，比如「一段私聊最多几轮」设得比学校上限高也不会聊得更久，留空「上课可用的工具」时课上仍能查课程表，关掉「去上学」不影响古诗词社、校园记忆、学校状态和广播。所有社团通用的设置挪到「其他重要设置」里新加的「社团（所有社团）」一组；各组用不同颜色区分，会把内容交给别的插件或工具的重要设置标成红色，四份工具名单的名字也加了“（重要）”。([#65](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/65))
+
+**升级**：在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后重启 DSH。报名信息、在校记录和设置都会保留。
 
 ## [0.8.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.7.0...v0.8.0) (2026-11-30)
 
