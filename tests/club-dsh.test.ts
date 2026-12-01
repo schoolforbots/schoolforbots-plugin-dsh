@@ -196,6 +196,14 @@ describe('/school club', () => {
     await school!.close()
     await setup(true, '')
     expect((await app!.ownerCommand('club', { home: 'home' })).text).toContain('打牌时间段清空了，社团开门就去（默认 15:00-18:00）')
+    app!.dispose()
+    await school!.close()
+    // cordis.yml 里写错了：说清楚现在不去，不说成"开门就去"
+    await setup(true, '99:99-99:99')
+    const wrong = await app!.ownerCommand('club on', { home: 'home' })
+    expect(wrong.text).toContain('打牌时间段「99:99-99:99」写错了（没有这个时刻')
+    expect(wrong.text).toContain('改对或者清空以前不去社团')
+    expect(wrong.text).not.toContain('只在 99:99')
   })
 
   it('shows the latest games from the game record', async () => {

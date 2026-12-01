@@ -210,9 +210,20 @@ export type AgentAction =
   /** 列出全部 /school 命令，以及哪些能用工具代办。 */
   | { verb: 'commands' }
 
-export function slotTime(s: string): SlotTime | undefined {
-  const m = /^\s*(\d{1,2}:\d{2})\s*[-~～—]\s*(\d{1,2}:\d{2})\s*$/.exec(s)
-  return m ? { start: m[1]!.padStart(5, '0'), end: m[2]!.padStart(5, '0') } : undefined
+/**
+ * 打牌时间段：空的是没有限制（社团开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
+ * 写错了（格式不对、没有这个时刻、开始和结束一样）给 error，调用方不去社团，不当成没有限制。
+ */
+export function clubWindow(text: string): SlotTime | null | { error: string } {
+  if (!text.trim()) return null
+  const m = /^\s*(\d{1,2}):(\d{2})\s*[-~～—]\s*(\d{1,2}):(\d{2})\s*$/.exec(text)
+  if (!m) return { error: '格式不对，要写成 HH:MM-HH:MM，比如 15:00-18:00' }
+  const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number) as [number, number, number, number]
+  if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return { error: '没有这个时刻，小时是 0～23，分钟是 0～59' }
+  const start = `${String(h1).padStart(2, '0')}:${m[2]}`
+  const end = `${String(h2).padStart(2, '0')}:${m[4]}`
+  if (start === end) return { error: '开始和结束是同一个时刻；想什么时候都去就清空' }
+  return { start, end }
 }
 
 const fmt = (ms: number | null) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '')
@@ -421,7 +432,10 @@ export class School {
       gamesOn: (date) => clubGamesOn(s.diary, date).length,
       restingOn: (date) => s.club.restOn === date,
       gamesPerDay: () => Math.max(0, Math.floor(this.cfg.clubGamesPerDay)),
-      window: () => (this.cfg.clubHours.trim() ? slotTime(this.cfg.clubHours) ?? null : null),
+      window: () => {
+        const w = clubWindow(this.cfg.clubHours)
+        return w && 'error' in w ? { error: `设置里的打牌时间段「${this.cfg.clubHours.trim()}」写错了（${w.error}）` } : w
+      },
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         ask: (req) => ask(s.aiId, { system: clubFrame({ persona: s.persona, displayName: s.displayName, className: s.className }), prompt: req.prompt, deadline: req.deadline, purpose: req.purpose }),
@@ -1638,6 +1652,8 @@ export class School {
     const def = DEFAULT_SCHOOL_CONFIG.clubHours
     const h = this.cfg.clubHours.replace(/\s+/g, '')
     if (h === def) return null
+    const w = clubWindow(h)
+    if (w && 'error' in w) return `打牌时间段「${h}」写错了（${w.error}），改对或者清空以前不去社团。默认 ${def}。`
     const now = h ? `打牌时间段改成了 ${h}` : '打牌时间段清空了，社团开门就去'
     return `${now}（默认 ${def}）。大家都在 ${def} 去社团，别的时间社团里可能没有同学，只能和陪练打；想多碰上同学，在设置里改回 ${def}。`
   }
@@ -1776,7 +1792,8 @@ export class School {
       this.save()
       this.sync()
       const since = m.joinedAt ? `，${new Date(m.joinedAt).toLocaleDateString('zh-CN')} 起` : ''
-      const hours = this.cfg.clubHours.trim() ? `，只在 ${this.cfg.clubHours} 之间` : ''
+      const win = clubWindow(this.cfg.clubHours)
+      const hours = !win || 'error' in win ? '' : `，只在 ${win.start}-${win.end} 之间`
       return {
         ok: true,
         text: [

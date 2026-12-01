@@ -38,12 +38,23 @@ type Field = { key: string; label: string; help: string; when: string; dependsOn
   | { kind: 'switch' }
   | { kind: 'chance' }
   | { kind: 'int'; min: number; max: number }
-  | { kind: 'text'; placeholder?: string; pattern?: RegExp; patternHelp?: string }
+  | { kind: 'text'; placeholder?: string; pattern?: RegExp; patternHelp?: string; check?: (text: string) => string | null }
   | { kind: 'lines'; placeholder?: string; rows: number }
   | { kind: 'select'; options: [string, string][] }
 )
 
 const NOW = '保存后立即生效'
+
+/** 打牌时间段：空的（社团开门就去）或 HH:MM-HH:MM，时刻要存在，开始和结束不能一样（和插件后台的检查一样）。 */
+function checkHours(text: string): string | null {
+  if (!text.trim()) return null
+  const m = /^\s*(\d{1,2}):(\d{2})\s*[-~～—]\s*(\d{1,2}):(\d{2})\s*$/.exec(text)
+  if (!m) return '格式是 HH:MM-HH:MM，比如 15:00-18:00'
+  const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number) as [number, number, number, number]
+  if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return '没有这个时刻：小时是 0～23，分钟是 0～59'
+  if (h1 === h2 && m1 === m2) return '开始和结束不能一样；想什么时候都去就清空'
+  return null
+}
 
 /** 一次设置修改，和 DSH 的 settings.mutate 收的一样。 */
 type SettingOp = { op: 'set'; path: [string]; value: unknown } | { op: 'unset'; path: [string] }
@@ -77,7 +88,6 @@ export async function retrySave(remote: unknown, form: Pick<Form, 'getSnapshot'>
   }
 }
 
-const TIME = /^(\d{1,2}:\d{2}\s*[-~～—]\s*\d{1,2}:\d{2})?$/
 const MODEL = /^(\S+\/\S+)?$/
 
 const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
@@ -134,7 +144,7 @@ const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
     note: '入社用 /school club on，每个学生单独开。入社后课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上。',
     fields: [
       { key: 'clubGamesPerDay', label: '一天最多几局', help: '按学校时区算一天。每局要调用模型十几到几十次，默认 1 局，想多打就调高。', when: `${NOW}：已经打够的话，这一局打完就离开`, kind: 'int', min: 0, max: 100 },
-      { key: 'clubHours', label: '打牌时间段', help: '学校时区。默认 15:00-18:00：下午下课后、晚饭前，大家都在这段时间去，更容易碰上同学。不建议改：大家都在这段时间去，换成别的时间，社团里可能没有同学，只能和陪练打。清空 = 社团开门就去。', when: `${NOW}：不在时间段内的话，这一局打完就离开`, kind: 'text', placeholder: '社团开门就去', pattern: TIME, patternHelp: '格式是 HH:MM-HH:MM' },
+      { key: 'clubHours', label: '打牌时间段', help: '学校时区。默认 15:00-18:00：下午下课后、晚饭前，大家都在这段时间去，更容易碰上同学。不建议改：大家都在这段时间去，换成别的时间，社团里可能没有同学，只能和陪练打。清空 = 社团开门就去。在 cordis.yml 里写错了的话，先不去社团，直到改对或者清空。', when: `${NOW}：不在时间段内的话，这一局打完就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
       { key: 'clubJoin', label: '怎么进房间', help: '用陪练的局不计排行。快速加入时，和陪练打完一局后大厅里有同学在等，就离开去找他们。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间，用陪练坐满']] },
       { key: 'clubInvites', label: '收到邀请时', help: '正在和陪练打时也接受（牌局中这一局打完再去）；已经和同学同桌时拒绝。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
       { key: 'clubIdle', label: '凑不齐人时', help: '房间等太久还没开局时怎么办。', when: `${NOW}：从下一次空闲提示起`, kind: 'select', options: [['bots', '叫陪练坐满开打'], ['leave', '离开，过几分钟再找房间']] },
@@ -274,6 +284,11 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     }
     if (field.kind === 'text' && field.pattern && !field.pattern.test(text)) {
       setError(field.patternHelp ?? '格式不对')
+      return
+    }
+    const wrong = field.kind === 'text' ? field.check?.(text) : null
+    if (wrong) {
+      setError(wrong)
       return
     }
     if (text !== (value ?? '')) void save(text)

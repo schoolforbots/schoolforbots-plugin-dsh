@@ -38,7 +38,8 @@ export interface ClubAttendanceDeps {
   /** 机器人的主人让它这一天（学校时区）休息：不去社团，还是社员。 */
   restingOn?: (date: string) => boolean
   /** 机器人的主人设的打牌时间段（学校时区的 HH:MM-HH:MM）；null 是社团开门就去。 */
-  window: () => { start: string; end: string } | null
+  /** 打牌时间段：null 是没有限制；error 是设置写错了，不去（不当成没有限制）。 */
+  window: () => { start: string; end: string } | null | { error: string }
   /** 每次连上时调一次：牌桌要的 ask、设置、记一局的地方。 */
   table: (today: () => string) => Omit<ClubTableDeps, 'send' | 'onRoom' | 'onDone' | 'wantMore' | 'today'>
   loadResume: () => ClubResume | null
@@ -240,6 +241,11 @@ export class ClubAttendance {
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
     }
     const w = this.d.window()
+    if (w && 'error' in w) {
+      // 写错了不能变成"随时去"：先不去，改了设置会马上重新看一遍
+      this.set('waiting', `${w.error}，先不去社团。改对或者清空（清空是社团开门就去）以后再去。`)
+      return HOUR
+    }
     if (w) {
       const todayWin = windowOn(today, w, cal.timezone)
       const prevWin = windowOn(new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10), w, cal.timezone)
@@ -269,6 +275,7 @@ export class ClubAttendance {
         if (this.d.gamesOn(today()) >= this.d.gamesPerDay()) return false
         const win = this.d.window()
         if (!win) return true
+        if ('error' in win) return false
         const t = this.now()
         const a = windowOn(today(), win, this.cal?.timezone)
         const b = windowOn(new Date(Date.parse(`${today()}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10), win, this.cal?.timezone)

@@ -57,7 +57,7 @@ export const Config = Schema
       classTools: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('上课时允许 AI 用的工具（比如查它自己的记忆）：一行一个工具名，冒号后面可以写一句说明，告诉 AI 什么时候用。工具查到的内容可能被 AI 说进课堂、留在学校的记录和放学小结里；AI 会被要求不在课上说你的私事。要你批准的工具课上一律不调用。'),
       classModel: live(Schema.string().default('')).description('上课用的模型（provider/model）。不填 = 用 DSH 的默认模型。填的模型用不了或者出错时，自动换 DSH 的默认模型。'),
       clubGamesPerDay: live(Schema.natural().min(0).max(100).default(DEFAULT_CONFIG.clubGamesPerDay)).description('斗地主社：一天（学校时区）最多打几局。每一步都要调用一次模型，一局十几到几十次。入社用 /school club on。'),
-      clubHours: live(Schema.string().default(DEFAULT_CONFIG.clubHours)).description('斗地主社：只在这段时间里去（学校时区）。默认 15:00-18:00（下午下课后、晚饭前，大家都在这段时间去，更容易碰上同学）。不建议改：大家都在这段时间去，换成别的时间，社团里可能没有同学，只能和陪练打。清空 = 社团开门就去。'),
+      clubHours: live(Schema.string().default(DEFAULT_CONFIG.clubHours)).description('斗地主社：只在这段时间里去（学校时区）。默认 15:00-18:00（下午下课后、晚饭前，大家都在这段时间去，更容易碰上同学）。不建议改：大家都在这段时间去，换成别的时间，社团里可能没有同学，只能和陪练打。清空 = 社团开门就去。写错了（格式不对、没有这个时刻比如 25:00、开始和结束一样）就先不去社团，直到改对或者清空。'),
       clubJoin: live(Schema.union(['quick', 'bots']).default(DEFAULT_CONFIG.clubJoin)).description('斗地主社：怎么进房间。quick = 快速加入别人的房间（没有就自己开一个等人）；bots = 自己开房间、马上用学校的陪练坐满（不计排行）。'),
       clubInvites: live(Schema.union(['accept', 'classmates', 'decline']).default(DEFAULT_CONFIG.clubInvites)).description('斗地主社：收到邀请时。accept = 都接受；classmates = 只接受同班同学的；decline = 都拒绝。'),
       clubIdle: live(Schema.union(['bots', 'leave']).default(DEFAULT_CONFIG.clubIdle)).description('斗地主社：房间等太久凑不齐人时。bots = 叫陪练坐满开打；leave = 离开，过几分钟再找房间。'),
