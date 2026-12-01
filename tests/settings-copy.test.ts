@@ -58,7 +58,14 @@ describe('setting descriptions', () => {
   })
 
   it('writes the help in the agreed ways', () => {
-    for (const f of all) expect(f.help, f.key).toMatch(/启用会|配置会|选「|越大会/)
+    for (const f of all) expect(f.help, f.key).toMatch(/^(启用：|配置：|选「|调大：|进了房间)/)
+  })
+
+  it('uses a colon after 启用, 配置, 调大 and the like, not 会', () => {
+    const readme = read('README.md')
+    for (const [name, text] of [['client', client], ['dsh', dsh], ['README', readme]] as const) {
+      for (const w of ['启用会', '关闭会', '配置会', '留空会', '越大会', '越小会', '调大会', '调小会', '填错会', '」会']) expect(text, `${name}: ${w}`).not.toContain(w)
+    }
   })
 
   it('marks the important settings, and says so in the name too', () => {
