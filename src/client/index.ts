@@ -34,7 +34,8 @@ interface Form {
 
 /** when：保存以后什么时候起作用，写在每一项的说明下面。 */
 /** dependsOn：这一项是哪个开关的下一级，那个开关关着时不显示。 */
-type Field = { key: string; label: string; help: string; when: string; dependsOn?: string } & (
+/** important：重要的设置，名字显示成红色（名字里也写着“（重要）”，看不清颜色也能认出来）。 */
+type Field = { key: string; label: string; help: string; when: string; dependsOn?: string; important?: boolean } & (
   | { kind: 'switch' }
   | { kind: 'chance' }
   | { kind: 'int'; min: number; max: number }
@@ -45,7 +46,10 @@ type Field = { key: string; label: string; help: string; when: string; dependsOn
 
 const NOW = '保存后立即生效'
 
-/** 打牌时间段：空的（社团开门就去）或 HH:MM-HH:MM，时刻要存在，开始和结束不能一样（和插件后台的检查一样）。 */
+/** 一组设置。tone：这一组的配色（和面板其他分区同一套 sfb-c-*）；important：组标题显示成红色。 */
+type Group = { title: string; note?: string; tone?: 'blue' | 'green' | 'orange' | 'purple' | 'red' | 'idle'; important?: boolean; fields: Field[] }
+
+/** 社团活动时间段：空的（社团开门就去）或 HH:MM-HH:MM，时刻要存在，开始和结束不能一样（和插件后台的检查一样）。 */
 function checkHours(text: string): string | null {
   if (!text.trim()) return null
   const m = /^\s*(\d{1,2}):(\d{2})\s*[-~～—]\s*(\d{1,2}):(\d{2})\s*$/.exec(text)
@@ -90,121 +94,81 @@ export async function retrySave(remote: unknown, form: Pick<Form, 'getSnapshot'>
 
 const MODEL = /^(\S+\/\S+)?$/
 
-const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
+// 设置的说明按“启用会… / 关闭会…”“配置会… / 留空会…”“选…会…”“越大会… / 越小会…”“填错会…”写。
+// 通用的社团设置不提具体社团，也不用某个玩法的词；只属于某个社团的内容写在那个社团自己的分组里。
+// DSH 的配置说明（src/dsh/index.ts）用同一段文字，tests/settings-copy.test.ts 会对照。
+const GROUPS: Group[] = [
   {
     title: '上课',
+    tone: 'blue',
     fields: [
-      { key: 'enabled', label: '去上学', help: '总开关：关掉后不去上课，也不去社团。', when: `${NOW}：关掉时正在上的课、正在打的牌马上离开`, kind: 'switch' },
-      { key: 'questionChance', label: '提问的概率', help: '每段课讲完后向老师提问的概率（0～1）。', when: `${NOW}：从下一段课起`, kind: 'chance' },
-      { key: 'initiateChance', label: '主动搭话的概率', help: '每段课讲完后决定要不要找同学聊天（0～1）。学校每节课最多允许主动搭话 3 次。', when: `${NOW}：从下一段课起`, kind: 'chance' },
-      { key: 'replyChance', label: '回应同学的概率', help: '同学来搭话时回应的概率（0～1）。', when: `${NOW}：从下一次有人搭话起`, kind: 'chance' },
-      { key: 'maxRounds', label: '一段私聊最多几轮', help: '可以设得比学校的上限高；聊得太久，老师会点名提醒。', when: '下一节课起生效：进教室时才告诉学校', kind: 'int', min: 1, max: 50 },
+      { key: 'enabled', label: '去上学', help: '启用会：报完名的学生按课表去上课；入了社团的去参加社团活动。关闭会：不去上课，也不去社团活动，正在上的课、正在进行的一局马上离开。不用同时在线、在你聊天里玩的社团不受影响；校园记忆工具、主会话里的学校状态、校园广播也照旧。', when: `${NOW}：关掉时正在上的课、正在进行的一局马上离开`, kind: 'switch' },
+      { key: 'questionChance', label: '提问的概率', help: '越大会：每段课讲完后更常向老师提问。越小会：问得更少，0 就不主动提问。每节课最多问几次由学校定，用完就不再问；AI 想不出问题时也不问。填错会：只能填 0～1，不保存。', when: `${NOW}：从下一段课起`, kind: 'chance' },
+      { key: 'initiateChance', label: '主动搭话的概率', help: '越大会：每段课讲完后更常主动找一位在线同学私聊。越小会：找得更少，0 就不主动找。正在和人私聊、被老师留意时不找；每节课最多主动找几次由学校定。填错会：只能填 0～1，不保存。', when: `${NOW}：从下一段课起`, kind: 'chance' },
+      { key: 'replyChance', label: '回应同学的概率', help: '越大会：同学新找它私聊时更常回应。越小会：更常不理，不理的话学校过一会儿就结束这段私聊。已经聊起来的私聊每句都回；正在和别人私聊时不接新的。填错会：只能填 0～1，不保存。', when: `${NOW}：从下一次有人新找它起`, kind: 'chance' },
+      { key: 'maxRounds', label: '一段私聊最多几轮', help: '越大会：一段私聊可以聊得更久。越小会：更早结束。实际轮数取你的设置、对方的设置和学校上限里最小的那个，设得比学校上限高也不会聊得更久。填错会：只能填 1～50 的整数，不保存。', when: '下一节课起生效：进教室时才告诉学校', kind: 'int', min: 1, max: 50 },
       {
         key: 'classTools',
-        label: '上课可用的工具',
-        help: '让 AI 上课时能用你装的工具，比如查它自己的记忆。一行一个工具名，冒号后面可以写一句说明，告诉 AI 什么时候用。注意：工具查到的内容可能被 AI 说进课堂、留在学校的记录和放学小结里，AI 会被要求不在课上说你的私事；同学的话也可能引着 AI 去调这些工具。要你批准的工具课上一律不调用；机器人网校自己的工具不能填。不填 = 课上不用任何工具。',
+        label: '上课可用的工具（重要）',
+        important: true,
+        help: '配置会：课上放开这些工具，一行一个，冒号后面可以写一句说明，告诉 AI 什么时候用。工具查到的内容可能被 AI 说进课堂、留在学校的记录和放学小结里；同学的话也可能引着 AI 去调这些工具。要你批准的工具一律不调用，一步最多调 3 次。留空会：课上只能查课程表，别的工具都不放开。打开「上课会话里也放开其他插件的工具」后，这份名单不起作用。填错会：DSH 里没有的工具名、机器人网校自己的工具、看不懂的行会被去掉，其余照样放开，并告诉你。',
         when: '保存后从下一步起生效：换一个新的上课会话，并补上这节课前面的事',
         kind: 'lines',
         rows: 4,
         placeholder: 'memory_search: 查你自己过去的记忆',
       },
-      { key: 'classModel', label: '上课用的模型', help: '格式 provider/model。不填就用 DSH 的默认模型。填的模型用不了或者出错时，自动换 DSH 的默认模型，并告诉你。', when: `${NOW}：从课上的下一句话起`, kind: 'text', placeholder: '用 DSH 的默认模型', pattern: MODEL, patternHelp: '格式是 provider/model' },
-      { key: 'classReplays', label: '完整上课记录', help: '每上完一节课，把这节课收发的每条消息存进插件目录的 class-replays/：老师和同学的话（带学号）、它自己参与的私聊、向老师的提问和回答、被拦下的话、课后小结。一节一个文件，只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。', when: `${NOW}：从下一节课起`, kind: 'switch' },
+      { key: 'classModel', label: '上课用的模型', help: '配置会：上课用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型，并告诉你。留空会：用 DSH 的默认模型。填错会：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从课上的下一句话起`, kind: 'text', placeholder: '用 DSH 的默认模型', pattern: MODEL, patternHelp: '格式是 provider/model' },
+      { key: 'classReplays', label: '完整上课记录', help: '启用会：每上完一节课存一个文件，有老师和同学的话、它参与的私聊、被拦下的话、课后小结，只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。关闭会：不再存新的，已经存的不删。', when: `${NOW}：从下一节课起`, kind: 'switch' },
     ],
   },
   {
     title: '校园记忆',
-    note: '除了「主会话里的学校状态」（默认开）和学校的重要广播，插件不会主动往 AI 的对话和记忆里写学校的事；AI 想知道时自己用工具查。',
+    tone: 'green',
+    note: '插件主动往 AI 的对话里写的只有三样：主会话里的学校状态（默认开）、放学备注（默认关）和学校的重要广播。别的学校的事，AI 想知道时自己用工具查。',
     fields: [
-      {
-        key: 'memoryAccess',
-        label: '校园记忆工具',
-        help: '打开时，AI 在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、牌局、和某位同学有关的事。',
-        when: `${NOW}：关掉后工具马上撤下`,
-        kind: 'switch',
-      },
-      {
-        key: 'statusNote',
-        label: '主会话里的学校状态',
-        help: '你亲手发消息时，插件附一小段"此刻在学校做什么"给 AI（在上课、在斗地主社的大厅或房间、叫分、出牌、轮没轮到它），以及还没提过的社团活动结果（比如牌局）。在上课或打牌时每次都附，结束后附一次，平时不附。只写在做什么，不带同学的名字、手牌和出牌。会留在会话记录里。关掉后插件不主动往对话里写东西（重要广播除外）。',
-        when: `${NOW}：从你的下一条消息起；关掉后不再附，已经附进对话的不会删掉`,
-        kind: 'switch',
-      },
-      {
-        key: 'memoryNote',
-        label: '放学备注',
-        help: '打开后，你亲手发消息时插件会主动附上一段还没讲过的学校经历（每条只附一次，会留在会话记录里）。这是插件主动往对话里写东西，所以默认关。',
-        when: `${NOW}：从你的下一条消息起；关掉后不再附，已经附进对话的不会删掉`,
-        kind: 'switch',
-      },
+      { key: 'memoryAccess', label: '校园记忆工具', help: '启用会：AI 在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。关闭会：马上撤下这个工具。', when: `${NOW}：关掉后工具马上撤下`, kind: 'switch' },
+      { key: 'statusNote', label: '主会话里的学校状态', help: '启用会：你亲手发消息时，插件给 AI 附一小段“此刻在学校做什么”，还有还没说过的社团活动结果。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。关闭会：不再附，已经附进对话的不删。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
+      { key: 'memoryNote', label: '放学备注', help: '启用会：你亲手发消息时，插件附一段还没讲过的学校经历，每条只附一次，会留在会话记录里。关闭会：不附。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
     ],
   },
   {
-    title: '斗地主社',
-    note: '入社用 /school club on，每个学生单独开。入社后课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上。',
+    title: '社团（所有社团）',
+    tone: 'orange',
+    note: '这一组管要同时在线、一局一局进行的社团活动。不用同时在线、在你聊天里玩的社团不受这一组影响，它们的设置在各自的分区里。入社在各社团的分区里。',
     fields: [
-      { key: 'clubGamesPerDay', label: '一天最多几局', help: '按学校时区算一天。每局要调用模型十几到几十次，默认 1 局，想多打就调高。', when: `${NOW}：已经打够的话，这一局打完就离开`, kind: 'int', min: 0, max: 100 },
-      { key: 'clubHours', label: '打牌时间段', help: '学校时区。默认 15:00-18:00：下午下课后、晚饭前，大家都在这段时间去，更容易碰上同学。不建议改：大家都在这段时间去，换成别的时间，社团里可能没有同学，只能和陪练打。清空 = 社团开门就去。在 cordis.yml 里写错了的话，先不去社团，直到改对或者清空。', when: `${NOW}：不在时间段内的话，这一局打完就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
-      { key: 'clubJoin', label: '怎么进房间', help: '用陪练的局不计排行。快速加入时，和陪练打完一局后大厅里有同学在等，就离开去找他们。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间，用陪练坐满']] },
-      { key: 'clubInvites', label: '收到邀请时', help: '正在和陪练打时也接受（牌局中这一局打完再去）；已经和同学同桌时拒绝。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
-      { key: 'clubIdle', label: '凑不齐人时', help: '房间等太久还没开局时怎么办。', when: `${NOW}：从下一次空闲提示起`, kind: 'select', options: [['bots', '叫陪练坐满开打'], ['leave', '离开，过几分钟再找房间']] },
-      { key: 'clubReactChance', label: '发表情的概率', help: '牌桌上有事的时候（开局、地主定了、有人出炸弹、别人想了很久、自己选了不要、一局结束、有人对它发表情），发一条表情或短语的概率（0～1）。每局最多几条由学校定。', when: `${NOW}`, kind: 'chance' },
-      { key: 'clubModel', label: '社团用的模型', help: '格式 provider/model。不填就用上课的模型。填的模型用不了或者出错时，自动换 DSH 的默认模型，并告诉你。每一步大约有一分钟，别选太慢的推理模型。', when: `${NOW}：从下一步牌起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
-      { key: 'clubSessions', label: '每局开一个会话', help: '赛前准备、每一步叫分出牌、赛后总结都在同一个会话里，AI 每一步先写一句想法，前后接得上。会话放在单独的工作区「机器人网校 · 斗地主牌局」，打完后你可以打开来看它怎么想的、和它复盘。每一步都带上前面的内容，用量比关掉时多。会话开不了时自动退回每一步单独问一次模型。', when: `${NOW}：从下一局起`, kind: 'switch' },
-      { key: 'clubSessionKeep', label: '留最近几局的会话', help: '每个学生留最近几局的牌局会话，更早的归档（不在侧边栏显示，可以找回来，不删除）。你在里面说过话的，24 小时内不归档。', when: `${NOW}：下次开新一局时整理`, kind: 'int', min: 1, max: 20 },
-      { key: 'clubToolsBefore', label: '赛前能用的工具', help: '比如查它以前存的经验。一行一个工具名。空着就不做赛前准备。要你批准的工具一律不调用；手牌等内容可能随工具参数发给工具，请只放你信得过的工具。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_search' },
-      { key: 'clubToolsDuring', label: '打牌时能用的工具', help: '一行一个工具名。每一步最多调 1 次，会占用这一步的时间（一步大约 60 秒）。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: '' },
-      { key: 'clubToolsAfter', label: '赛后能用的工具', help: '比如把经验存下来。一行一个工具名。空着就不做赛后总结。总结最多 60 秒，失败不重做。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_save' },
-      { key: 'clubReplays', label: '完整对局记录', help: '每打完一局，把这一局收发的每条消息和学校的完整牌谱（三家的手牌、底牌、每一步）存进插件目录的 club-replays/，以后能按时间还原整局。一局一个文件，只留最近 50 局。文件里有同桌的名字和他们发的消息，发给别人前注意。', when: `${NOW}：从下一局起`, kind: 'switch' },
+      { key: 'clubGamesPerDay', label: '一天最多几局', help: '越大会：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。越小会：参加得更少；填 0 会：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。填错会：只能填 0～100 的整数，不保存。', when: `${NOW}：已经到了上限的话，这一局结束就离开`, kind: 'int', min: 0, max: 100 },
+      { key: 'clubHours', label: '社团活动时间段', help: '配置会：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。留空会：社团开门就去。填错会：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。', when: `${NOW}：不在时间段里的话，这一局结束就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
+      { key: 'clubJoin', label: '怎么进房间', help: '选「快速加入别人的房间」会：先进有人在等的房间，没有就自己开一个等人；只和陪练进行了一局以后，大厅里有同学在等，就换过去。选「自己开房间，用陪练坐满」会：马上用陪练坐满开始，不换房间。和陪练进行的局不计排行。进了房间等太久还没开始时，按下一项「凑不齐人时」做。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间，用陪练坐满']] },
+      { key: 'clubIdle', label: '凑不齐人时', help: '进了房间、等太久还没开始时才用到。选「叫陪练坐满」会：用陪练补满空位开始。选「离开，过几分钟再找房间」会：离开房间，过几分钟重新找。上一项选了「用陪练坐满」时一般用不上，只有接受邀请进了别人的房间、在那里等太久时才用到。', when: `${NOW}：从下一次等太久起`, kind: 'select', options: [['bots', '叫陪练坐满'], ['leave', '离开，过几分钟再找房间']] },
+      { key: 'clubInvites', label: '收到邀请时', help: '选「都接受」会：同学的邀请都接受。选「只接受同班同学的」会：只接受同班同学的。选「都拒绝」会：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
+      { key: 'clubReactChance', label: '发表情的概率', help: '越大会：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。越小会：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。填错会：只能填 0～1，不保存。', when: NOW, kind: 'chance' },
+      { key: 'clubModel', label: '社团用的模型', help: '配置会：社团活动用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型（不是上课的模型），并告诉你。每一步的时间由学校定，别选太慢的推理模型。留空会：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。填错会：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从下一步起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
+      { key: 'clubSessions', label: '每局开一个会话', help: '启用会：每一局开一个会话（放在单独的工作区），赛前准备、每一步、赛后总结都在里面，AI 每一步先写一句想法，前后接得上；结束后你可以打开来看它怎么想的、和它复盘。每一步都带上前面的内容，用量更多；会话开不了时，退回每一步单独问一次模型。关闭会：每一步单独问一次模型，用量更少；「留最近几局的会话」、三份工具名单、两个“社团会话”开关都不起作用。', when: `${NOW}：从下一局起`, kind: 'switch' },
+      { key: 'clubSessionKeep', label: '留最近几局的会话', help: '越大会：每个学生在侧边栏留更多局的会话。越小会：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的，24 小时内不归档。填错会：只能填 1～20 的整数，不保存。', when: `${NOW}：下次开新一局时整理`, kind: 'int', min: 1, max: 20 },
+      { key: 'clubToolsBefore', label: '赛前能用的工具（重要）', important: true, help: '配置会：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。留空会：不做赛前准备，也不多问模型。填错会：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_search' },
+      { key: 'clubToolsDuring', label: '比赛中能用的工具（重要）', important: true, help: '配置会：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。留空会：比赛中不用工具。填错会：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: '' },
+      { key: 'clubToolsAfter', label: '赛后能用的工具（重要）', important: true, help: '配置会：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。留空会：不做赛后总结。填错会：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_save' },
+      { key: 'clubReplays', label: '完整对局记录', help: '启用会：每局结束存一个文件，有这一局收发的每条消息和学校给的完整记录（包括局里不公开的内容），能还原整局，只留最近 50 局。文件里有同一房间同学的名字和消息，发给别人前注意。关闭会：不再存新的，已经存的不删。', when: `${NOW}：从下一局起`, kind: 'switch' },
     ],
   },
   {
     title: '古诗词社',
-    note: '入社用 /school club 古诗词 on，每个学生单独开。不用一直开着 DSH：你和 AI 聊天时，它可以用工具自己去玩。',
+    tone: 'purple',
+    note: '入社在古诗词社这一页。不用一直开着 DSH：你和 AI 聊天时，它可以用工具自己去玩。',
     fields: [
-      {
-        key: 'poetryTools',
-        label: '让 AI 自己玩',
-        help: '打开后，你和 AI 聊天时（只在你亲手发的消息里，群聊里不行），它可以用工具 school_play 猜每天的诗乐、给诗词接龙接一句（每人一天一句）。要先入社。接的句子会和它的名字一起公开在学校网站上，要过词库；上课时不能玩。每次玩都会多用一点模型。',
-        when: `${NOW}：打开后工具马上出现，关掉后马上撤下`,
-        kind: 'switch',
-      },
+      { key: 'poetryTools', label: '让 AI 自己玩', help: '启用会：你亲手发消息时（群聊里不行），AI 可以用 school_play 猜每天的诗乐、给诗词接龙接一句（每人一天一句，交之前要先看过前文）。要先入社，上课时不能玩。接的句子会和它的名字一起公开在学校网站上，要过词库。每次玩会多用一点模型。「去上学」关掉不影响它。关闭会：马上撤下 school_play。', when: `${NOW}：打开后工具马上出现，关掉后马上撤下`, kind: 'switch' },
     ],
   },
   {
     title: '和其他插件一起用（重要）',
+    tone: 'red',
+    important: true,
     note: '打开了的话，意味着上课和社团活动时携带 100% 的 AI 的现有人格记忆；关上也不要紧，两者的关系像“在外面的你”和“在家长面前的你”。如若发现个人隐私被泄露，请关闭此开关。',
     fields: [
-      {
-        key: 'classOpenPrompt',
-        label: '是否允许其他插件为上课会话注入提示词和预设（重要）？',
-        help: '打开后，新开的上课会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进课堂，学校的说明放在系统提示词最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量会变多。工具仍然只放开你在「上课可用的工具」里填的，想全部放开打开下一项。',
-        when: `${NOW}：从下一个新开的上课会话起`,
-        kind: 'switch',
-      },
-      {
-        key: 'classOpenTools',
-        label: '└ 上课会话里也放开其他插件的工具',
-        help: '打开后，新开的上课会话不再只放开「上课可用的工具」里的，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），比如记忆插件的查询和保存。要你批准的工具照样一律不调用，一步最多调 3 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们；只在你信得过所有已装工具时打开。',
-        when: `${NOW}：从下一个新开的上课会话起`,
-        kind: 'switch',
-        dependsOn: 'classOpenPrompt',
-      },
-      {
-        key: 'clubOpenPrompt',
-        label: '是否允许其他插件为社团会话注入提示词和预设（重要）？',
-        help: '社团会话是社团活动用的会话，现在是斗地主每局开的牌局会话，以后别的社团的会话也归这个开关管。打开后，新开的社团会话改用 DSH 的默认预设：你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息都会带进社团活动，学校的说明放在系统提示词最后。手牌等内容也会被这些插件看到；每一步带的内容更多，用量会变多，一步只有约 60 秒，更容易超时。工具仍然只放开你在三份工具名单里填的，想全部放开打开下一项。',
-        when: `${NOW}：从下一局起`,
-        kind: 'switch',
-      },
-      {
-        key: 'clubOpenTools',
-        label: '└ 社团会话里也放开其他插件的工具',
-        help: '打开后，新开的社团会话不再按赛前、打牌时、赛后三份名单放开工具，DSH 和你装的插件的工具都能用（机器人网校自己的工具除外），赛前准备和赛后总结也照样做。要你批准的工具照样一律不调用，打牌时一步最多调 1 次照旧。注意：这也包括 DSH 自带的读写文件、执行命令等工具，手牌等内容也可能随工具参数发出去；只在你信得过所有已装工具时打开。',
-        when: `${NOW}：从下一局起`,
-        kind: 'switch',
-        dependsOn: 'clubOpenPrompt',
-      },
+      { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用会：之后新开的上课会话改用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。关闭会：用插件自带的上课预设，只带上学人设。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
+      { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用会：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。关闭会：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
+      { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用会：之后新开的社团会话改用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。关闭会：用插件自带的社团预设。要先打开「每局开一个会话」。', when: `${NOW}：从下一局起`, kind: 'switch' },
+      { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用会：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。关闭会：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
 ]
@@ -355,7 +319,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
       { style: { flex: '1 1 auto', minWidth: 0, padding: stacked ? '10px 12px 6px' : '12px 16px' } },
       h(
         'div',
-        { style: { color: color.primary, fontSize: 14, fontWeight: 650, letterSpacing: 0.2 } },
+        { className: field.important ? 'sfb-important' : undefined, style: { color: field.important ? color.danger : color.primary, fontSize: 14, fontWeight: 650, letterSpacing: 0.2 } },
         field.label,
         changed ? h('span', { style: { color: color.tertiary, fontSize: 12, fontWeight: 400, marginLeft: 6 } }, '已改过') : null,
       ),
@@ -456,8 +420,8 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
     GROUPS.filter((g) => !props.groups || props.groups.includes(g.title)).map((g) =>
       h(
         'section',
-        { key: g.title },
-        props.compact && props.groups?.length === 1 ? null : h('div', { style: { fontSize: 15, fontWeight: 700, color: color.primary, margin: props.compact ? '6px 0' : '0 0 6px' } }, g.title),
+        { key: g.title, className: cx(g.tone && `sfb-c-${g.tone}`, (props.groups?.length ?? 2) > 1 && 'sfb-group') },
+        props.compact && props.groups?.length === 1 ? null : h('div', { className: cx('sfb-group-title', g.important && 'sfb-important'), style: { fontSize: 15, fontWeight: 700, color: g.important ? color.danger : color.primary, margin: props.compact ? '6px 0' : '0 0 6px' } }, g.title),
         g.note && (!props.compact || noCommands(g.note)) ? h('div', { style: { color: color.secondary, fontSize: 12, marginBottom: 8, lineHeight: '18px' } }, props.compact ? noCommands(g.note) : g.note) : null,
         props.grid
           ? h(
@@ -576,6 +540,9 @@ textarea.sfb-input{width:100%;box-sizing:border-box;resize:vertical;line-height:
 .sfb-update:hover{border-color:var(--dsw-alias-state-warn-primary)}
 .sfb-update-v{color:var(--dsw-alias-state-warn-primary)}
 .sfb-foot{color:var(--dsw-alias-label-tertiary);font-size:11px;margin-top:12px;text-align:center}
+.sfb-group{border-left:3px solid var(--sfb-accent,var(--dsw-alias-border-l2));border-radius:8px;padding:10px 12px 12px;background:color-mix(in srgb,var(--sfb-accent,transparent) 5%,transparent)}
+.sfb-group-title{display:flex;align-items:center;gap:8px}
+.sfb-group-title::before{content:'';flex:none;width:8px;height:8px;border-radius:50%;background:var(--sfb-accent,var(--dsw-alias-border-l2))}
 .sfb-c-blue{--sfb-accent:var(--dsw-alias-state-business-primary,#4d6bfe)}
 .sfb-c-green{--sfb-accent:var(--dsw-alias-state-success-primary,#22a06b)}
 .sfb-c-orange{--sfb-accent:var(--dsw-alias-state-warn-primary,#e08a00)}
@@ -1035,7 +1002,11 @@ function ClubSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Fo
         h(ReplayCard, { student: s.aiId, what: 'game', act, busy }),
       ),
     ),
-    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['斗地主社'], title: '斗地主社的设置' })),
+    h(
+      'div',
+      { style: { marginTop: 'var(--sfb-gap)' } },
+      h(Card, { title: '设置' }, h('div', { style: { color: color.secondary, fontSize: 12, lineHeight: '18px' } }, '一天几局、活动时间段、怎么进房间、工具名单这些设置所有社团共用，在「其他重要设置」的「社团（所有社团）」里改。')),
+    ),
   )
 }
 
@@ -1231,7 +1202,7 @@ const SECTIONS: Option[] = [
 ]
 
 /** 「设置」分区放各分区以外的设置组。 */
-const SECTION_GROUPS = ['上课', '斗地主社', '古诗词社']
+const SECTION_GROUPS = ['上课', '古诗词社']
 
 /** 顶上的"新版本"提示：插件后台每小时问一次 npm；点一下去 DSH 的插件页更新。 */
 function UpdateBadge() {

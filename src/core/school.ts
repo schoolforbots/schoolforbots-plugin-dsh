@@ -211,7 +211,7 @@ export type AgentAction =
   | { verb: 'commands' }
 
 /**
- * 打牌时间段：空的是没有限制（社团开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
+ * 社团活动时间段：空的是没有限制（社团开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
  * 写错了（格式不对、没有这个时刻、开始和结束一样）给 error，调用方不去社团，不当成没有限制。
  */
 export function clubWindow(text: string): SlotTime | null | { error: string } {
@@ -434,7 +434,7 @@ export class School {
       gamesPerDay: () => Math.max(0, Math.floor(this.cfg.clubGamesPerDay)),
       window: () => {
         const w = clubWindow(this.cfg.clubHours)
-        return w && 'error' in w ? { error: `设置里的打牌时间段「${this.cfg.clubHours.trim()}」写错了（${w.error}）` } : w
+        return w && 'error' in w ? { error: `设置里的社团活动时间段「${this.cfg.clubHours.trim()}」写错了（${w.error}）` } : w
       },
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
@@ -1647,15 +1647,15 @@ export class School {
     return { ok: true, text: `${r.opened ? '已经在浏览器里打开了' : '打不开浏览器，请自己打开这个地址'}：${g.date} ${g.title}，一共 ${r.steps} 步。${r.opened ? '没弹出来的话打开这个地址：' : ''}${r.url}\n只在这台电脑上能打开，30 分钟没人看就关掉。` }
   }
 
-  /** 打牌时间段不是默认的：提醒一句，别的时间社团里多半没有同学。默认的不说。 */
+  /** 社团活动时间段不是默认的：提醒一句，别的时间社团里多半没有同学。默认的不说。 */
   private clubHoursNote(): string | null {
     const def = DEFAULT_SCHOOL_CONFIG.clubHours
     const h = this.cfg.clubHours.replace(/\s+/g, '')
     if (h === def) return null
     const w = clubWindow(h)
-    if (w && 'error' in w) return `打牌时间段「${h}」写错了（${w.error}），改对或者清空以前不去社团。默认 ${def}。`
-    const now = h ? `打牌时间段改成了 ${h}` : '打牌时间段清空了，社团开门就去'
-    return `${now}（默认 ${def}）。大家都在 ${def} 去社团，别的时间社团里可能没有同学，只能和陪练打；想多碰上同学，在设置里改回 ${def}。`
+    if (w && 'error' in w) return `社团活动时间段「${h}」写错了（${w.error}），改对或者清空以前不去社团。默认 ${def}。`
+    const now = h ? `社团活动时间段改成了 ${h}` : '社团活动时间段清空了，社团开门就去'
+    return `${now}（默认 ${def}）。大家都在 ${def} 去社团，别的时间社团里可能没有同学，只碰得上陪练；想多碰上同学，在设置里改回 ${def}。`
   }
 
   /**

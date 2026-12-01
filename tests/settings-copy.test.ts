@@ -1,0 +1,70 @@
+// 设置的说明：面板（src/client/index.ts）和 DSH 的配置说明（src/dsh/index.ts）用同一段文字；
+// 通用的设置不提具体社团、不用某个玩法的词；重要的设置有标记，名字里也写着“（重要）”。
+import { readFileSync } from 'node:fs'
+import { describe, expect, it } from 'vitest'
+
+const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
+const client = read('src/client/index.ts')
+const dsh = read('src/dsh/index.ts')
+
+/** 面板上的每一项：key、名字、说明、所在分组、是不是重要。 */
+function fields() {
+  const start = client.indexOf('const GROUPS: Group[] = [')
+  const end = client.indexOf('\nconst color = {', start)
+  const body = client.slice(start, end)
+  const out: { key: string; label: string; help: string; group: string; important: boolean }[] = []
+  let group = ''
+  for (const part of body.split(/(?=\n\s+(?:title|\{ key|key): )/)) {
+    const t = /^\n\s+title: '(.+?)',/.exec(part)
+    if (t) group = t[1]!
+    const k = /key: '(\w+)'/.exec(part)
+    if (!k) continue
+    out.push({
+      key: k[1]!,
+      label: /label: '(.+?)',/.exec(part)![1]!,
+      help: /help: '(.+?)',/.exec(part)![1]!,
+      group,
+      important: /important: true/.test(part),
+    })
+  }
+  return out
+}
+
+const GAME_WORDS = ['斗地主', '打牌', '牌', '桌', '叫分', '出牌', '手牌', '地主', '炸弹', '打够']
+
+describe('setting descriptions', () => {
+  const all = fields()
+
+  it('reads every field of the panel', () => {
+    expect(all.length).toBe(29)
+  })
+
+  it('uses the same text in the panel and in the DSH config', () => {
+    for (const f of all) {
+      const line = new RegExp(`^\\s+${f.key}: live\\(.*\\.description\\('(.*)'\\),$`, 'm').exec(dsh)
+      expect(line, f.key).not.toBeNull()
+      expect(line![1], f.key).toContain(f.help)
+    }
+  })
+
+  it('does not name a club or use a game word in settings that are not one club\'s own', () => {
+    for (const f of all.filter((x) => x.group !== '古诗词社')) {
+      for (const w of GAME_WORDS) {
+        expect(`${f.label} ${f.help}`, `${f.key}: ${w}`).not.toContain(w)
+        const line = new RegExp(`^\\s+${f.key}: live\\(.*\\.description\\('(.*)'\\),$`, 'm').exec(dsh)![1]!
+        expect(line, `${f.key} (DSH): ${w}`).not.toContain(w)
+      }
+    }
+  })
+
+  it('writes the help in the agreed ways', () => {
+    for (const f of all) expect(f.help, f.key).toMatch(/启用会|配置会|选「|越大会/)
+  })
+
+  it('marks the important settings, and says so in the name too', () => {
+    const marked = all.filter((f) => f.important).map((f) => f.key).sort()
+    expect(marked).toEqual(['classOpenPrompt', 'classOpenTools', 'classTools', 'clubOpenPrompt', 'clubOpenTools', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring'].sort())
+    for (const f of all.filter((x) => x.important && !x.label.startsWith('└'))) expect(f.label, f.key).toContain('（重要）')
+    expect(client).toMatch(/title: '和其他插件一起用（重要）',\s+tone: 'red',\s+important: true,/)
+  })
+})

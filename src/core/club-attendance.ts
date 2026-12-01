@@ -37,8 +37,8 @@ export interface ClubAttendanceDeps {
   gamesPerDay: () => number
   /** 机器人的主人让它这一天（学校时区）休息：不去社团，还是社员。 */
   restingOn?: (date: string) => boolean
-  /** 机器人的主人设的打牌时间段（学校时区的 HH:MM-HH:MM）；null 是社团开门就去。 */
-  /** 打牌时间段：null 是没有限制；error 是设置写错了，不去（不当成没有限制）。 */
+  /** 机器人的主人设的社团活动时间段（学校时区的 HH:MM-HH:MM）；null 是社团开门就去。 */
+  /** 社团活动时间段：null 是没有限制；error 是设置写错了，不去（不当成没有限制）。 */
   window: () => { start: string; end: string } | null | { error: string }
   /** 每次连上时调一次：牌桌要的 ask、设置、记一局的地方。 */
   table: (today: () => string) => Omit<ClubTableDeps, 'send' | 'onRoom' | 'onDone' | 'wantMore' | 'today'>
@@ -252,7 +252,7 @@ export class ClubAttendance {
       const inside = (now >= todayWin.from && now < todayWin.to) || (now >= prevWin.from && now < prevWin.to)
       if (!inside) {
         const next = now < todayWin.from ? todayWin.from : windowOn(nextDate(today), w, cal.timezone).from
-        this.set('waiting', `设置里的打牌时间是 ${w.start}-${w.end}，${fmt(next)} 再去。`)
+        this.set('waiting', `设置里的社团活动时间段是 ${w.start}-${w.end}，${fmt(next)} 再去。`)
         return Math.min(next - now, HOUR)
       }
     }
