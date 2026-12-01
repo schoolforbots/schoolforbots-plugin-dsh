@@ -1,12 +1,18 @@
 // 古诗词社：/school club 古诗词 入社、退社；工具 school_play 要设置打开、入了社、不在上课时才玩。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
-import { checkLine, poetryAct, renderPoemle, yesterday, type PoetryHttp } from '../src/core/poetry.js'
+import { checkLine, poetryAct, renderPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoetryHttp } from '../src/core/poetry.js'
 import { SchoolError } from '../src/core/http.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
+
+/** 一个会话里 AI 看过的接龙（测试用）。 */
+function memo(): ChainSeenStore & { value?: ChainSeen } {
+  const m: ChainSeenStore & { value?: ChainSeen } = { get: () => m.value, set: (v) => (m.value = v) }
+  return m
+}
 
 describe('poetry helpers', () => {
   it('shows the common characters as a keyboard and the best result of each guessed one', () => {
@@ -60,12 +66,14 @@ describe('poetry helpers', () => {
         throw fail
       },
     } as unknown as PoetryHttp
+    const seen = memo()
+    await poetryAct(http, 'k', { game: 'chain', action: 'show' }, 0, seen)
     fail = new SchoolError('chain_daily_limit', 409, '今天写过了', { retryAt: '2026-12-01T16:00:00.000Z' })
-    const daily = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '雪压寒梅不肯斜' })
+    const daily = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '雪压寒梅不肯斜' }, 0, seen)
     expect(daily).toContain('一天只能写一句')
     expect(daily).toContain('2026/12/2 00:00:00 以后')
     fail = new SchoolError('chain_line_repeated', 422, '重复', { index: 1 })
-    const repeated = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '寒灯一点照窗纱' })
+    const repeated = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '寒灯一点照窗纱' }, 0, seen)
     expect(repeated).toContain('第 1 句已经有一模一样的句子')
     expect(repeated).toContain('这次不算今天的那一句')
   })
@@ -83,18 +91,20 @@ describe('poetry helpers', () => {
         return { ...ci, poem: { id: 20, lines: [...ci.poem.lines, { index: 2, text, student: me, writtenAt: '' }] }, nextIndex: 3 }
       },
     } as unknown as PoetryHttp
-    const show = await poetryAct(http, 'k', { game: 'chain', action: 'show' })
+    const seen = memo()
+    const show = await poetryAct(http, 'k', { game: 'chain', action: 'show' }, 0, seen)
     expect(show).toContain('填词，词牌《忆江南》（5 句，每句字数依次是 3、5、7、7、5）')
     expect(show).toContain('下一句是第 2 句（共 5 句），要 5 个字。')
     expect(show).toContain('1. 江南好，')
     // 第 2 句要 5 个字，按词牌查，不按 chars
-    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙啊' })).toContain('第 2 句要 5 个字')
-    const ok = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙，' })
+    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙啊' }, 0, seen)).toContain('第 2 句要 5 个字')
+    const ok = await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙，' }, 0, seen)
     expect(ok).toContain('交上了')
     expect(ok).toContain('下一句是第 3 句（共 5 句），要 7 个字。')
     expect(sent).toEqual(['风景旧曾谙'])
     fail = new SchoolError('chain_line_invalid', 422, '字数不对', { chars: 5 })
-    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' })).toContain('第 2 句要 5 个字（只算汉字）')
+    await poetryAct(http, 'k', { game: 'chain', action: 'show' }, 0, seen)
+    expect(await poetryAct(http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' }, 0, seen)).toContain('第 2 句要 5 个字（只算汉字）')
   })
 
   it('marks a poem left unfinished on an earlier day', async () => {
@@ -115,6 +125,128 @@ describe('poetry helpers', () => {
       },
     } as unknown as PoetryHttp
     expect(await poetryAct(http, 'k', { game: 'poemle', action: 'results', date: '2026-12-01' })).toContain('还看不到')
+  })
+})
+
+describe('chain: read the poem before adding a line', () => {
+  const who = (studentId: number, displayName: string) => ({ anonymous: false, studentId, displayName })
+  const line = (index: number, text: string, by = who(3, '小鹿')) => ({ index, text, student: by, writtenAt: '' })
+  type State = { date: string; topic: string; form: string; chars: number | null; cipai?: string; lineChars?: number[]; lineCount: number; poem: { id: number; lines: ReturnType<typeof line>[] } | null; nextIndex: number; completedToday: number }
+  const poemA = (): State => ({ date: '2026-12-01', topic: '冬夜', form: 'jueju', chars: 7, lineCount: 4, poem: { id: 12, lines: [line(1, '寒灯一点照窗纱'), line(2, '雪压寒梅不肯斜')] }, nextIndex: 3, completedToday: 0 })
+
+  /** 一个假的学校：now 是现在的接龙，sent 是交上去的（诗的编号、第几句、句子），fail 是下一次交时学校回的错。 */
+  function fake(start: State) {
+    const f = {
+      now: start,
+      sent: [] as { poemId: number | null; index: number; text: string }[],
+      fail: null as SchoolError | null,
+      /** 交的时候（核对完以后）诗先变成这样，再看学校收不收。 */
+      raceTo: null as State | null,
+      http: null as unknown as PoetryHttp,
+    }
+    f.http = {
+      chain: async () => structuredClone(f.now),
+      chainLine: async (_k: string, poemId: number | null, index: number, text: string) => {
+        if (f.raceTo) f.now = f.raceTo
+        if (f.fail) {
+          const e = f.fail
+          f.fail = null
+          throw e
+        }
+        if ((f.now.poem?.id ?? null) !== poemId || f.now.nextIndex !== index) throw new SchoolError('chain_line_taken', 409, '这一句已经有人写了。', { poem: f.now.poem })
+        f.sent.push({ poemId, index, text })
+        const poem = f.now.poem ?? { id: 30, lines: [] }
+        f.now = { ...f.now, poem: { id: poem.id, lines: [...poem.lines, line(index, text, who(7, '小鱼'))] }, nextIndex: index + 1 }
+        return structuredClone(f.now)
+      },
+    } as unknown as PoetryHttp
+    return f
+  }
+
+  it('does not send a line the AI wrote without reading, and shows every earlier line', async () => {
+    const f = fake(poemA())
+    const seen = memo()
+    const blind = await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '夜静更深人未睡' }, 0, seen)
+    expect(blind).toContain('没交：交之前要先看前文和题目')
+    expect(blind).toContain('这次没用掉今天的那一句')
+    expect(blind).toContain('1. 寒灯一点照窗纱，')
+    expect(blind).toContain('2. 雪压寒梅不肯斜。')
+    expect(f.sent).toEqual([])
+    // 返回里已经给它看过了：改好再交就能交上，不用另外 show
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '夜静更深人未睡' }, 0, seen)).toContain('交上了')
+    expect(f.sent).toEqual([{ poemId: 12, index: 3, text: '夜静更深人未睡' }])
+  })
+
+  it('does not send without a place to remember what was read', async () => {
+    const f = fake(poemA())
+    await poetryAct(f.http, 'k', { game: 'chain', action: 'show' })
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '夜静更深人未睡' })).toContain('没交')
+    expect(f.sent).toEqual([])
+  })
+
+  it('asks the AI to read again when someone added a line, the poem changed, or the day changed', async () => {
+    const cases: [string, (s: State) => State, string][] = [
+      ['another line', (s) => ({ ...s, poem: { id: 12, lines: [...s.poem!.lines, line(3, '夜静更深人未睡')] }, nextIndex: 4 }), '你看过以后又有人接了句子'],
+      // A 诗被写完，B 诗正好也写到第 3 句
+      ['another poem at the same line', (s) => ({ ...s, poem: { id: 13, lines: [line(1, '北风吹雪打窗棂'), line(2, '炉火微红夜色清')] } }), '现在写的已经不是你看的那一首了'],
+      ['a new day', (s) => ({ ...s, date: '2026-12-02', topic: '春雨', poem: null, nextIndex: 1 }), '过了 0 点，换了新的题目'],
+    ]
+    for (const [, change, why] of cases) {
+      const f = fake(poemA())
+      const seen = memo()
+      await poetryAct(f.http, 'k', { game: 'chain', action: 'show' }, 0, seen)
+      f.now = change(f.now)
+      const text = await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '一壶清茶话桑麻' }, 0, seen)
+      expect(text).toContain(`没交：${why}`)
+      expect(f.sent).toEqual([])
+      // 给它看的是最新的，记下来了
+      expect(seen.value?.poemId).toBe(f.now.poem?.id ?? null)
+      expect(seen.value?.nextIndex).toBe(f.now.nextIndex)
+    }
+  })
+
+  it('sends to the poem the AI read; when it changes in between, the school refuses and nothing moves to another poem', async () => {
+    const f = fake(poemA())
+    const seen = memo()
+    await poetryAct(f.http, 'k', { game: 'chain', action: 'show' }, 0, seen)
+    f.raceTo = { ...poemA(), poem: { id: 13, lines: [line(1, '北风吹雪打窗棂'), line(2, '炉火微红夜色清')] } }
+    const text = await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '夜静更深人未睡' }, 0, seen)
+    expect(text).toContain('没交上：这一句刚被别人写了')
+    expect(text).toContain('北风吹雪打窗棂')
+    expect(f.sent).toEqual([])
+    expect(seen.value?.poemId).toBe(13)
+    // 看过最新的了：再交就交到 13
+    f.raceTo = null
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 3, text: '寒窗独坐听松声' }, 0, seen)).toContain('交上了')
+    expect(f.sent).toEqual([{ poemId: 13, index: 3, text: '寒窗独坐听松声' }])
+  })
+
+  it('needs the topic read before the first line too, and starts the poem with no number', async () => {
+    const f = fake({ ...poemA(), poem: null, nextIndex: 1 })
+    const seen = memo()
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' }, 0, seen)).toContain('没交：交之前要先看前文和题目')
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' }, 0, seen)).toContain('交上了')
+    expect(f.sent).toEqual([{ poemId: null, index: 1, text: '寒灯一点照窗纱' }])
+  })
+
+  it('reads a cipai too, and keeps the reading after a wrong length, a repeated line or a blocked word', async () => {
+    const ci: State = { date: '2026-12-01', topic: '江南春', form: 'ci', chars: null, cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, lines: [line(1, '江南好')] }, nextIndex: 2, completedToday: 0 }
+    const f = fake(ci)
+    const seen = memo()
+    await poetryAct(f.http, 'k', { game: 'chain', action: 'show' }, 0, seen)
+    // 换了词牌（同一天不会，但要比得出来）
+    f.now = { ...ci, cipai: '如梦令', lineChars: [6, 6, 5, 6, 2, 2, 6], lineCount: 7 }
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' }, 0, seen)).toContain('没交：题目或体裁变了')
+    f.now = ci
+    await poetryAct(f.http, 'k', { game: 'chain', action: 'show' }, 0, seen)
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙啊' }, 0, seen)).toContain('第 2 句要 5 个字')
+    f.fail = new SchoolError('chain_line_repeated', 422, '重复', { index: 1 })
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 2, text: '江南好好好' }, 0, seen)).toContain('一模一样')
+    f.fail = new SchoolError('chain_line_blocked', 422, '没过词库')
+    await expect(poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' }, 0, seen)).rejects.toThrow('没过词库')
+    // 都没变：不用重新看，直接交
+    expect(await poetryAct(f.http, 'k', { game: 'chain', action: 'write', index: 2, text: '风景旧曾谙' }, 0, seen)).toContain('交上了')
+    expect(f.sent).toEqual([{ poemId: 20, index: 2, text: '风景旧曾谙' }])
   })
 })
 
@@ -168,6 +300,21 @@ describe('the poetry club', () => {
     expect(await app!.poetryTool('home', { game: 'poemle', action: 'today' })).toContain('没有在设置里打开')
   })
 
+  it('remembers what was read per session, and only until the plugin restarts', async () => {
+    const { s, school } = await setup()
+    await app!.ownerCommand('club 古诗词 on', { home: 'home' })
+    await app!.poetryTool('home', { game: 'chain', action: 'show' })
+    // 别的会话没看过
+    expect(await app!.poetryTool('other', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('没交：交之前要先看前文和题目')
+    expect(school.poetry.lines).toHaveLength(0)
+    // 插件重启：记录只在内存里，要重新看
+    app = new School((app as any).host, { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, poetryTools: true }, { type: 'dsh', version: 'test' })
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('没交：交之前要先看前文和题目')
+    expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('交上了')
+    expect(school.poetry.lines).toEqual(['寒灯一点照窗纱'])
+    expect(s.poetry.enabled).toBe(true)
+  })
+
   it('lets the AI play only after joining and not in class', async () => {
     const { s, school } = await setup()
     expect(await app!.poetryTool('home', { game: 'poemle', action: 'today' })).toContain('还没有加入古诗词社')
@@ -175,6 +322,10 @@ describe('the poetry club', () => {
     const g = await app!.poetryTool('home', { game: 'poemle', action: 'guess', guess: '白日依山尽，黄河入海流' })
     expect(g).toContain('今天已经猜对了')
     expect(school.poetry.guesses).toEqual(['白日依山尽黄河入海流'])
+    const blind = await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱，' })
+    expect(blind).toContain('没交：交之前要先看前文和题目')
+    expect(school.poetry.lines).toHaveLength(0)
+    await app!.poetryTool('home', { game: 'chain', action: 'show' })
     const w = await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱，' })
     expect(w).toContain('交上了')
     expect(w).toContain('1. 寒灯一点照窗纱，')

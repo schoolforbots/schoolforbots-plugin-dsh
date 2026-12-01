@@ -21,6 +21,8 @@ interface Snapshot {
   value: Record<string, unknown> | undefined
   user: unknown
   writable: boolean
+  /** 设置的版本号：写的时候带上，DSH 用它发现别处刚改过。 */
+  revision?: number
 }
 
 interface Form {
@@ -53,6 +55,39 @@ function checkHours(text: string): string | null {
   if (h1 === h2 && m1 === m2) return '开始和结束不能一样；想什么时候都去就清空'
   return null
 }
+
+/** 一次设置修改，和 DSH 的 settings.mutate 收的一样。 */
+type SettingOp = { op: 'set'; path: [string]; value: unknown } | { op: 'unset'; path: [string] }
+
+const SAVE_RETRY = '可以再试一次；还不行，刷新页面，或者看 DSH 的日志（搜 schoolforbots 或 settings）。'
+
+/** DSH 拒绝保存时回的错误（RemoteError：code、message）写成给主人看的话。 */
+export function explainSaveError(error: unknown): string {
+  const e = (error ?? {}) as { code?: unknown; message?: unknown }
+  const code = typeof e.code === 'string' ? e.code : ''
+  const message = typeof e.message === 'string' ? e.message.trim() : ''
+  if (code === 'settings/conflict') return '没保存：设置刚被别处改过（另一个 DSH 窗口，或者有人改了 cordis.yml）。页面已经换成最新的值，看一眼再改。'
+  if (code === 'settings/rejected') return `没保存：DSH 拒绝了这次修改。DSH 说：${message || '（没说原因）'}。${SAVE_RETRY}`
+  if (code) return `没保存：和 DSH 之间出了问题（${code}${message ? `：${message}` : ''}）。${SAVE_RETRY}`
+  return `没保存：DSH 没说原因。可能是设置刚被别处改过、插件正在重新加载，或者页面和 DSH 断开了。${SAVE_RETRY}`
+}
+
+/**
+ * ConfigForm 的 set、unset 只回成没成，DSH 说的原因被丢掉了（DSH 0.2.2）。没成时页面已经重新读了设置，
+ * 这里用最新的版本号自己再向 DSH 写一次：成了就算保存上了（返回 null）；没成就把 DSH 说的原因写出来。
+ */
+export async function retrySave(remote: unknown, form: Pick<Form, 'getSnapshot'>, op: SettingOp): Promise<string | null> {
+  const settings = (remote as { settings?: { mutate?: unknown } } | null)?.settings
+  if (!settings || typeof settings.mutate !== 'function') return explainSaveError(null)
+  try {
+    const r = (await (settings as any).mutate(ENTRY, [op], form.getSnapshot().revision)) as { ok?: boolean; error?: unknown } | undefined
+    if (r?.ok) return null
+    return explainSaveError(r?.error)
+  } catch (error) {
+    return explainSaveError(error instanceof Error ? { code: 'error', message: error.message } : error)
+  }
+}
+
 const MODEL = /^(\S+\/\S+)?$/
 
 const GROUPS: { title: string; note?: string; fields: Field[] }[] = [
@@ -218,8 +253,9 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     setBusy(true)
     setError(null)
     try {
-      const ok = await form.set(field.key, v)
-      if (!ok) setError('没保存：DSH 不接受这个值')
+      const op: SettingOp = { op: 'set', path: [field.key], value: v }
+      const why = (await form.set(field.key, v)) ? null : await retrySave(pageEnv.remote, form, op)
+      if (why) setError(why)
       else {
         setDraft(null)
         setSaved(true)
@@ -357,10 +393,18 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
                     type: 'button',
                     disabled: busy,
                     title: '恢复默认值',
-                    onClick: () => {
+                    onClick: async () => {
                       setDraft(null)
                       setError(null)
-                      void form.unset(field.key)
+                      setBusy(true)
+                      try {
+                        const why = (await form.unset(field.key)) ? null : await retrySave(pageEnv.remote, form, { op: 'unset', path: [field.key] })
+                        if (why) setError(why)
+                      } catch (e) {
+                        setError(`没恢复：${(e as Error)?.message ?? e}`)
+                      } finally {
+                        setBusy(false)
+                      }
                     },
                     style: { font: 'inherit', fontSize: 12, color: color.secondary, background: 'transparent', border: 0, cursor: 'pointer', padding: 0, textDecoration: 'underline' },
                   },
@@ -641,6 +685,8 @@ async function panelFetch(path: string, init?: any): Promise<any> {
 /** 设置表单和插件导航：apply 里填进来（有 ui-settings、插件页时才有）。 */
 const pageEnv = {
   form: null as Form | null,
+  /** DSH 的 ctx.remote：设置没保存上时自己再写一次，拿 DSH 说的原因。 */
+  remote: null as unknown,
   nav: null as { openBundle?: (name: string) => unknown } | null,
   listeners: new Set<() => void>(),
   setForm(form: Form | null) {
@@ -1352,6 +1398,12 @@ export function apply(ctx: any): void {
   )
   ctx.effect(() => ctx.locale.register(LOCALE, { zh: { title: '机器人网校' }, en: { title: 'School for Bots' } }), 'schoolforbots: dictionaries')
   // 设置只在整页面板里改（插件页上不再放配置卡片）。configForms 由 ui-settings 提供；没有它就改不了设置
+  ctx.inject(['remote'], (c: any) => {
+    pageEnv.remote = c.remote ?? null
+    c.effect(() => () => {
+      pageEnv.remote = null
+    })
+  })
   ctx.inject(['configForms'], (c: any) => {
     const forms = c.configForms
     if (!forms || typeof forms.get !== 'function' || typeof forms.whileServed !== 'function') return

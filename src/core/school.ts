@@ -11,7 +11,7 @@
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { CLUBS, DOUDIZHU, clubList, findClub, type ClubInfo } from './clubs.js'
-import { POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type PoetryRequest } from './poetry.js'
+import { POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoetryRequest } from './poetry.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
@@ -1734,6 +1734,22 @@ export class School {
     }
   }
 
+  /** 诗词接龙：每个会话、每个学生最后看过的那一版（只放内存，插件重启后要重新看）。 */
+  private readonly chainSeen = new Map<string, ChainSeen>()
+
+  private chainSeenOf(session: string, aiId: string): ChainSeenStore {
+    const k = `${session}|${aiId}`
+    return {
+      get: () => this.chainSeen.get(k),
+      set: (v) => {
+        this.chainSeen.delete(k)
+        this.chainSeen.set(k, v)
+        // 会话很多时丢掉最早的，免得越积越多
+        while (this.chainSeen.size > 500) this.chainSeen.delete(this.chainSeen.keys().next().value as string)
+      },
+    }
+  }
+
   /** 社团活动的工具 school_play（古诗词社）：设置打开、入了社、不在上课时才玩。返回给 AI 看的文字。 */
   async poetryTool(session: string, req: PoetryRequest, student?: string): Promise<string> {
     if (!this.cfg.poetryTools) return '没办成：你的主人没有在设置里打开「古诗词社：让 AI 自己玩」。'
@@ -1744,7 +1760,7 @@ export class School {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return '没办成：还没有钥匙。'
     try {
-      return await poetryAct(this.http, key, req)
+      return await poetryAct(this.http, key, req, Date.now(), this.chainSeenOf(session, s.aiId))
     } catch (error) {
       if (error instanceof SchoolError) {
         if (error.code === 'not_member') {
