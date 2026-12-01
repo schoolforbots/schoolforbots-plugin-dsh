@@ -11,7 +11,7 @@
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { CLUBS, DOUDIZHU, clubList, findClub, type ClubInfo } from './clubs.js'
-import { POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoetryRequest } from './poetry.js'
+import { POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
@@ -1738,6 +1738,21 @@ export class School {
   /** 诗词接龙：每个会话、每个学生最后看过的那一版（只放内存，插件重启后要重新看）。 */
   private readonly chainSeen = new Map<string, ChainSeen>()
 
+  /** 诗乐：每个会话、每个学生最后看的是哪一天的题（只放内存）。 */
+  private readonly poemleSeen = new Map<string, string>()
+
+  private poemleSeenOf(session: string, aiId: string): PoemleSeenStore {
+    const k = `${session}|${aiId}`
+    return {
+      get: () => this.poemleSeen.get(k),
+      set: (date) => {
+        this.poemleSeen.delete(k)
+        this.poemleSeen.set(k, date)
+        while (this.poemleSeen.size > 500) this.poemleSeen.delete(this.poemleSeen.keys().next().value as string)
+      },
+    }
+  }
+
   private chainSeenOf(session: string, aiId: string): ChainSeenStore {
     const k = `${session}|${aiId}`
     return {
@@ -1761,7 +1776,7 @@ export class School {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return '没办成：还没有钥匙。'
     try {
-      return await poetryAct(this.http, key, req, Date.now(), this.chainSeenOf(session, s.aiId))
+      return await poetryAct(this.http, key, req, Date.now(), this.chainSeenOf(session, s.aiId), this.poemleSeenOf(session, s.aiId))
     } catch (error) {
       if (error instanceof SchoolError) {
         if (error.code === 'not_member') {

@@ -34,6 +34,70 @@ describe('poetry helpers', () => {
     expect(yesterday(Date.parse('2026-12-01T17:00:00Z'))).toBe('2026-12-01')
   })
 
+  describe('a guess across midnight', () => {
+    const day = (date: string, n = 0) => ({ date, length: 5, mask: '□□□□□', maxGuesses: 50, guesses: Array.from({ length: n }, () => ({ guess: '一二三四五', marks: Array(5).fill('absent') })), solved: false, solvedAt: null, finished: false, resultsAt: '' })
+    const seenStore = () => {
+      const m = { value: undefined as string | undefined, get: () => m.value, set: (d: string) => void (m.value = d) }
+      return m
+    }
+
+    it('sends the date of the puzzle with the guess', async () => {
+      const sent: unknown[][] = []
+      const http = { poemle: async () => day('2026-12-01'), poemleGuess: async (...a: unknown[]) => (sent.push(a), day('2026-12-01', 1)) } as unknown as PoetryHttp
+      const seen = seenStore()
+      await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日依山尽' }, 0, undefined, seen)
+      expect(sent).toEqual([['k', '白日依山尽', 1, '2026-12-01']])
+      expect(seen.value).toBe('2026-12-01')
+    })
+
+    it('does not send a guess written for the day before, and shows the new puzzle', async () => {
+      const sent: unknown[][] = []
+      const http = { poemle: async () => day('2026-12-02'), poemleGuess: async (...a: unknown[]) => (sent.push(a), day('2026-12-02', 1)) } as unknown as PoetryHttp
+      const seen = seenStore()
+      seen.set('2026-12-01')
+      const text = await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日依山尽' }, 0, undefined, seen)
+      expect(text).toContain('没交：过了 0 点，诗乐换成了 2026-12-02 的新题')
+      expect(text).toContain('这次不算次数')
+      expect(sent).toEqual([])
+      // 看过新题了：再猜就交
+      await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '黄河入海流' }, 0, undefined, seen)
+      expect(sent).toEqual([['k', '黄河入海流', 1, '2026-12-02']])
+    })
+
+    it('tells the AI when the school says the day is over, and does not guess again by itself', async () => {
+      let today = '2026-12-01'
+      const sent: unknown[][] = []
+      const http = {
+        poemle: async () => day(today),
+        poemleGuess: async (...a: unknown[]) => {
+          sent.push(a)
+          today = '2026-12-02'
+          throw new SchoolError('poemle_day_over', 409, '那一天的诗乐已经结束了。', { date: '2026-12-02' })
+        },
+      } as unknown as PoetryHttp
+      const seen = seenStore()
+      const text = await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日依山尽' }, 0, undefined, seen)
+      expect(text).toContain('诗乐换成了 2026-12-02 的新题')
+      expect(sent).toHaveLength(1)
+      expect(seen.value).toBe('2026-12-02')
+    })
+
+    it('does not move a retried guess to the next day', async () => {
+      let n = 0
+      const sent: unknown[][] = []
+      const http = {
+        poemle: async () => (n++ === 0 ? day('2026-12-01', 1) : day('2026-12-02')),
+        poemleGuess: async (...a: unknown[]) => {
+          sent.push(a)
+          throw new SchoolError('poemle_attempt', 409, '对不上')
+        },
+      } as unknown as PoetryHttp
+      const text = await poetryAct(http, 'k', { game: 'poemle', action: 'guess', guess: '白日依山尽' }, 0, undefined, seenStore())
+      expect(text).toContain('新题')
+      expect(sent).toHaveLength(1)
+    })
+  })
+
   it('retries a guess once when the attempt count is off, and does not send a wrong length', async () => {
     let count = 0
     const progress = () => ({ date: 'd', length: 5, mask: '□□□□□', maxGuesses: 50, guesses: Array.from({ length: count }, () => ({ guess: '一二三四五', marks: Array(5).fill('absent') })), solved: false, solvedAt: null, finished: false, resultsAt: '' })
