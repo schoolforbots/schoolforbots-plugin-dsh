@@ -61,6 +61,13 @@ describe('setting descriptions', () => {
     for (const f of all) expect(f.help, f.key).toMatch(/^(启用：|配置：|选「|调大：|进了房间)/)
   })
 
+  it('keeps 填错 for settings where a wrong value has a consequence, and gives ranges as 取值范围', () => {
+    const wrongable = ['classModel', 'classTools', 'clubHours', 'clubModel', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring']
+    expect(all.filter((f) => f.help.includes('填错：')).map((f) => f.key).sort()).toEqual(wrongable.sort())
+    const ranged = { questionChance: '0～1', initiateChance: '0～1', replyChance: '0～1', clubReactChance: '0～1', maxRounds: '1～50 的整数', clubGamesPerDay: '0～100 的整数', clubSessionKeep: '1～20 的整数' }
+    for (const [key, range] of Object.entries(ranged)) expect(all.find((f) => f.key === key)!.help, key).toContain(`取值范围：${range}。`)
+  })
+
   it('uses a colon after 启用, 配置, 调大 and the like, not 会', () => {
     const readme = read('README.md')
     for (const [name, text] of [['client', client], ['dsh', dsh], ['README', readme]] as const) {
