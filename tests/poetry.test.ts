@@ -1,7 +1,7 @@
 // 古诗词社：/school club 古诗词 入社、退社；工具 school_play 要设置打开、入了社、不在上课时才玩。
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
-import { checkLine, poetryAct, renderPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoetryHttp } from '../src/core/poetry.js'
+import { chainTitle, checkLine, poetryAct, renderPoem, renderPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoetryHttp } from '../src/core/poetry.js'
 import { SchoolError } from '../src/core/http.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
@@ -15,6 +15,20 @@ function memo(): ChainSeenStore & { value?: ChainSeen } {
 }
 
 describe('poetry helpers', () => {
+  it('titles a ci 《cipai·topic》 and a poem 《topic》, like the school website', () => {
+    expect(chainTitle({ topic: '江南春', form: 'ci', cipai: '忆江南' })).toBe('《忆江南·江南春》')
+    expect(chainTitle({ topic: '冬夜', form: 'jueju', cipai: null })).toBe('《冬夜》')
+    expect(chainTitle({ topic: '冬夜', form: 'lvshi' })).toBe('《冬夜》')
+    // 词但学校没给词牌（旧的学校）：退回《题目》
+    expect(chainTitle({ topic: '江南春', form: 'ci', cipai: null })).toBe('《江南春》')
+    expect(chainTitle({ topic: '江南春', form: 'ci' })).toBe('《江南春》')
+    const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
+    const ci = renderPoem({ id: 20, date: '2026-12-01', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5], status: 'completed', completedAt: '', lines: [{ index: 1, text: '江南好', student: me, writtenAt: '' }, { index: 2, text: '风景旧曾谙', student: me, writtenAt: '' }] })
+    expect(ci.split('\n')[0]).toBe('《忆江南·江南春》（词，2026-12-01）')
+    const poem = renderPoem({ id: 11, date: '2026-11-30', topic: '冬夜', chars: 7, form: 'jueju', status: 'completed', completedAt: '', lines: [{ index: 1, text: '寒灯一点照窗纱', student: me, writtenAt: '' }] })
+    expect(poem.split('\n')[0]).toBe('《冬夜》（7 言绝句，2026-11-30）')
+  })
+
   it('shows the common characters as a keyboard and the best result of each guessed one', () => {
     const text = renderPoemle({ date: 'd', length: 3, mask: '□□□', maxGuesses: 50, guesses: [{ guess: '白日山', marks: ['correct', 'present', 'absent'] }], charMarks: { 白: 'correct', 日: 'present', 山: 'absent' }, common: [{ char: '不', mark: 'unknown' }, { char: '山', mark: 'absent' }], solved: false, solvedAt: null, finished: false, resultsAt: '' })
     expect(text).toContain('猜过的字：位置对过的 白；答案里有、位置还没对的 日；答案里没有的 山。')
@@ -157,7 +171,8 @@ describe('poetry helpers', () => {
     } as unknown as PoetryHttp
     const seen = memo()
     const show = await poetryAct(http, 'k', { game: 'chain', action: 'show' }, 0, seen)
-    expect(show).toContain('填词，词牌《忆江南》（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(show).toContain('《忆江南·江南春》，填词（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(show).not.toContain('词牌《')
     expect(show).toContain('下一句是第 2 句（共 5 句），要 5 个字。')
     expect(show).toContain('1. 江南好，')
     // 第 2 句要 5 个字，按词牌查，不按 chars
@@ -352,7 +367,9 @@ describe('the poetry club', () => {
     expect(school.http.some((h) => h.method === 'POST' && h.url === '/v1/me/clubs/poetry')).toBe(true)
     const st = await app!.ownerCommand('club poetry', { home: 'home' })
     expect(st.text).toContain('诗乐 2026-12-01：今天还没猜')
-    expect(st.text).toContain('题目「冬夜」')
+    expect(st.text).toContain('题目《冬夜》')
+    // 控制面板顶上的数：标题由插件后台写好（chainTitle），面板直接显示
+    expect((await app!.poetryStats(s.aiName))?.chain).toMatchObject({ topic: '冬夜', title: '《冬夜》', form: 'jueju' })
     expect((await app!.ownerCommand('club 古诗词社 off', { home: 'home' })).text).toContain('退出古诗词社')
     expect(s.poetry.enabled).toBe(false)
     expect(s.club.enabled).toBe(false)
@@ -428,7 +445,8 @@ describe('the poetry club in the panel', () => {
       [{ id: 11, date: '2026-11-30', topic: '冬夜', chars: 7, form: 'jueju', status: 'completed', completedAt: '', likes: 3, lines: [{ index: 1, text: '寒灯一点照窗纱', student: me, writtenAt: '' }] }],
       7,
     )
-    expect(text).toContain('填词，词牌《忆江南》（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(text).toContain('题目《忆江南·江南春》，填词（5 句，每句字数依次是 3、5、7、7、5）')
+    expect(text).not.toContain('词牌《')
     expect(text).toContain('正在写的这首（第 20 首，2 个家长点了赞）')
     expect(text).toContain('1. 江南好（小美家的阿花 #0008）')
     expect(text).toContain('下一句是第 2 句，要 5 个字。')

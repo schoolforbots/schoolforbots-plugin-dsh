@@ -11,7 +11,7 @@
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { CLUBS, DOUDIZHU, clubList, findClub, type ClubInfo } from './clubs.js'
-import { POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
+import { chainTitle, POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
@@ -1699,14 +1699,14 @@ export class School {
     if (m.member) {
       const [p, c] = await Promise.all([this.http.poemle(key).catch(() => null), this.http.chain(key).catch(() => null)])
       if (p) lines.push(`诗乐 ${p.date}：${p.solved ? `猜对了（猜了 ${p.guesses.length} 次）` : p.finished ? '次数用完了，没猜出' : p.guesses.length ? `猜了 ${p.guesses.length} 次，还没猜对` : '今天还没猜'}`)
-      if (c) lines.push(`诗词接龙 ${c.date}：题目「${c.topic}」${c.form === 'ci' ? `，填词《${c.cipai ?? '?'}》` : ''}，今天全校写完 ${c.completedToday} 首${c.poem ? `，正在写的这首到了第 ${c.nextIndex} 句` : ''}`)
+      if (c) lines.push(`诗词接龙 ${c.date}：题目${chainTitle(c)}${c.form === 'ci' ? '，填词' : ''}，今天全校写完 ${c.completedToday} 首${c.poem ? `，正在写的这首到了第 ${c.nextIndex} 句` : ''}`)
       if (!this.cfg.poetryTools) lines.push(toolsNote.trim())
     } else lines.push(`入社：${cmd} club 古诗词 on`)
     return { ok: true, text: lines.join('\n') }
   }
 
   /** 控制面板古诗词社页顶上的几个数：今天诗乐猜了几次、猜对没有，接龙的题目、写完几首。没入社或者问不到给 null。 */
-  async poetryStats(aiName: string): Promise<{ poemle: { guesses: number; solved: boolean; finished: boolean } | null; chain: { topic: string; form: string; cipai: string | null; completedToday: number } | null } | null> {
+  async poetryStats(aiName: string): Promise<{ poemle: { guesses: number; solved: boolean; finished: boolean } | null; chain: { topic: string; title: string; form: string; cipai: string | null; completedToday: number } | null } | null> {
     const s = this.students.find((x) => x.aiName === aiName)
     if (!s?.poetry.enabled) return null
     const key = await this.host.secrets.get(keyName(s.aiId))
@@ -1714,7 +1714,7 @@ export class School {
     const [p, c] = await Promise.all([this.http.poemle(key).catch(() => null), this.http.chain(key).catch(() => null)])
     return {
       poemle: p ? { guesses: p.guesses.length, solved: p.solved, finished: p.finished } : null,
-      chain: c ? { topic: c.topic, form: c.form, cipai: c.cipai ?? null, completedToday: c.completedToday } : null,
+      chain: c ? { topic: c.topic, title: chainTitle(c), form: c.form, cipai: c.cipai ?? null, completedToday: c.completedToday } : null,
     }
   }
 

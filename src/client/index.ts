@@ -1029,7 +1029,8 @@ function PoetryStats(props: { s: PanelStudent }) {
     { className: 'sfb-kpis' },
     h(Stat, { accent: 'purple', label: '社员', value: s.poetry.enabled ? '已入社' : '没有入社' }),
     h(Stat, { accent: 'purple', label: '今天的诗乐', value: !s.poetry.enabled ? '-' : !p ? '…' : p.solved ? `猜对了（${p.guesses} 次）` : p.finished ? '次数用完了' : p.guesses ? `猜了 ${p.guesses} 次` : '还没猜' }),
-    h(Stat, { accent: 'purple', label: '今天的接龙', value: !s.poetry.enabled ? '-' : !c ? '…' : `「${c.topic}」`, sub: c ? (c.form === 'ci' ? `填词《${c.cipai ?? '?'}》` : '写诗') : undefined }),
+    // 标题由插件后台按 chainTitle 写好（词是《词牌·题目》），浏览器半边拿不到 src/core 的函数
+    h(Stat, { accent: 'purple', label: '今天的接龙', value: !s.poetry.enabled ? '-' : !c ? '…' : (c.title ?? `《${c.topic}》`), sub: c ? (c.form === 'ci' ? '填词' : '写诗') : undefined }),
     h(Stat, { accent: 'purple', label: '今天全校写完', value: !s.poetry.enabled ? '-' : !c ? '…' : `${c.completedToday} 首` }),
   )
 }
