@@ -1,11 +1,26 @@
 // 设置的说明：面板（src/client/index.ts）和 DSH 的配置说明（src/dsh/index.ts）用同一段文字；
 // 通用的设置不提具体社团、不用某个玩法的词；重要的设置有标记，名字里也写着“（重要）”。
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import Module from 'node:module'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8')
 const client = read('src/client/index.ts')
 const dsh = read('src/dsh/index.ts')
+
+// 浏览器半边从页面取 React（require('react')），插件不装 React：这里只用到不碰 React 的 helpLines
+const M = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
+const load = M._load
+let helpLines: (text: string) => string[]
+beforeAll(async () => {
+  M._load = function (request: string, ...rest: unknown[]) {
+    return request === 'react' ? { createElement: () => null, Component: class {} } : load.call(this, request, ...rest)
+  }
+  helpLines = (await import('../src/client/index.js')).helpLines
+})
+afterAll(() => {
+  M._load = load
+})
 
 /** 面板上的每一项：key、名字、说明、所在分组、是不是重要。 */
 function fields() {
@@ -73,6 +88,29 @@ describe('setting descriptions', () => {
     for (const [name, text] of [['client', client], ['dsh', dsh], ['README', readme]] as const) {
       for (const w of ['启用会', '关闭会', '配置会', '留空会', '越大会', '越小会', '调大会', '调小会', '填错会', '」会']) expect(text, `${name}: ${w}`).not.toContain(w)
     }
+  })
+
+  it('puts each part of the help on its own line, in the panel and in the DSH config', () => {
+    // 源码里写的是 \n 两个字符；关闭：、留空：、填错：、调小：、取值范围：、后面的选「…」：和（选项值：每条另起一行
+    const part = /(?<!^|\\n)(关闭：|留空：|填错：|调小：|取值范围：|选「[^」]*」：|（选项值：)/
+    const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
+    expect(descriptions.length).toBe(32)
+    for (const f of all) {
+      expect(f.help, f.key).not.toMatch(part)
+      expect(f.help, f.key).not.toMatch(/\\n(\\n|$)|^\\n/)
+    }
+    for (const d of descriptions) {
+      expect(d).not.toMatch(part)
+      // 名字单独一行，说明从第二行开始
+      expect(d).toMatch(/^[^\\]+?[。？]\\n(启用：|配置：|调大：|选「|进了房间)/)
+    }
+  })
+
+  it('shows the help one line per part on the panel', () => {
+    expect(client).toMatch(/helpLines\(field\.help\)\.map\(/)
+    expect(helpLines('启用：去。\n关闭：不去。')).toEqual(['启用：去。', '关闭：不去。'])
+    expect(helpLines('\n启用：去。\n\n关闭：不去。 \n')).toEqual(['启用：去。', '关闭：不去。'])
+    expect(helpLines('调大：多。')).toEqual(['调大：多。'])
   })
 
   it('marks the important settings, and says so in the name too', () => {
