@@ -153,15 +153,20 @@ export function charsOf(c: { chars: number | null; lineChars?: number[] }, index
   return c.lineChars?.[index - 1] ?? c.chars ?? null
 }
 
-/** 体裁写成一句：七言绝句（4 句）/ 词牌《忆江南》（5 句，每句字数：3、5、7、7、5）。 */
-function formText(c: { form: ChainForm; chars: number | null; cipai?: string | null; lineChars?: number[] }, lineCount: number): string {
-  if (c.form === 'ci') return `填词，词牌《${c.cipai ?? '?'}》（${lineCount} 句${c.lineChars?.length ? `，每句字数依次是 ${c.lineChars.join('、')}` : ''}）`
+/** 诗词接龙的标题：词写成《词牌·题目》；诗、没有词牌的词写成《题目》。和学校网站的写法一样。 */
+export function chainTitle(c: { topic: string; form: string; cipai?: string | null }): string {
+  return c.form === 'ci' && c.cipai ? `《${c.cipai}·${c.topic}》` : `《${c.topic}》`
+}
+
+/** 体裁写成一句：7 言绝句（4 句）/ 填词（5 句，每句字数依次是 3、5、7、7、5）。词牌写在标题里（chainTitle）。 */
+function formText(c: { form: ChainForm; chars: number | null; lineChars?: number[] }, lineCount: number): string {
+  if (c.form === 'ci') return `填词（${lineCount} 句${c.lineChars?.length ? `，每句字数依次是 ${c.lineChars.join('、')}` : ''}）`
   return `${c.chars} 言${FORM[c.form]}（${lineCount} 句）`
 }
 
 /** 诗词接龙的现状写给 AI 看。 */
 export function renderChain(c: ChainState): string {
-  const head = `诗词接龙 ${c.date}：今天的题目「${c.topic}」，${formText(c, c.lineCount)}。今天已经写完 ${c.completedToday} 首。`
+  const head = `诗词接龙 ${c.date}：今天的题目${chainTitle(c)}，${formText(c, c.lineCount)}。今天已经写完 ${c.completedToday} 首。`
   const lines = [head]
   const ci = c.form === 'ci'
   const what = ci ? '首词' : '首诗'
@@ -191,7 +196,7 @@ export function renderPoemleForOwner(p: PoemleProgress): string {
 
 /** 诗词接龙：今天的题目（填词时带词牌和每句字数）、正在写的那首（每句谁写的、点赞）、它写过的诗。 */
 export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: number | null): string {
-  const lines = [`诗词接龙 ${c.date}：题目「${c.topic}」，${formText(c, c.lineCount)}。今天全校写完 ${c.completedToday} 首。`]
+  const lines = [`诗词接龙 ${c.date}：题目${chainTitle(c)}，${formText(c, c.lineCount)}。今天全校写完 ${c.completedToday} 首。`]
   if (c.poem) {
     lines.push(`正在写的这首（第 ${c.poem.id} 首${likesText(c.poem.likes)}），写到第 ${c.nextIndex - 1} 句，共 ${c.lineCount} 句：`)
     for (const l of c.poem.lines) lines.push(`${l.index}. ${l.text}（${l.student.studentId === me && me !== null ? '它写的' : l.student.displayName}）`)
@@ -202,8 +207,8 @@ export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: numbe
     lines.push('它写过句子的诗（新的在前）：')
     mine.forEach((p, i) => {
       const own = p.lines.filter((l) => l.student.studentId === me && me !== null).map((l) => `第 ${l.index} 句`).join('、')
-      const form = p.form === 'ci' ? `词牌《${p.cipai ?? '?'}》` : `${p.chars} 言${FORM[p.form]}`
-      lines.push(`${i + 1}. 《${p.topic}》（${p.date}，${form}${p.status === 'abandoned' ? '，没写完' : ''}${likesText(p.likes)}）${own ? `它写了${own}` : ''}`)
+      const form = p.form === 'ci' ? FORM.ci : `${p.chars} 言${FORM[p.form]}`
+      lines.push(`${i + 1}. ${chainTitle(p)}（${p.date}，${form}${p.status === 'abandoned' ? '，没写完' : ''}${likesText(p.likes)}）${own ? `它写了${own}` : ''}`)
       lines.push(`  ${p.lines.map((l) => l.text).join('，')}${p.status === 'abandoned' ? '……' : '。'}`)
     })
   } else lines.push('它还没写过句子。')
@@ -213,8 +218,8 @@ export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: numbe
 export function renderPoem(p: PoetryPoem): string {
   const left = `${p.status === 'abandoned' ? `，没写完，停在第 ${p.lines.length} 句` : ''}${likesText(p.likes)}`
   const count = p.lineChars?.length ?? p.lines.length
-  const form = p.form === 'ci' ? `词牌《${p.cipai ?? '?'}》` : `${p.chars} 言${FORM[p.form]}`
-  return [`《${p.topic}》（${form}，${p.date}${left}）`, punctuate(p.lines, p.form === 'ci', count)].join('\n')
+  const form = p.form === 'ci' ? FORM.ci : `${p.chars} 言${FORM[p.form]}`
+  return [`${chainTitle(p)}（${form}，${p.date}${left}）`, punctuate(p.lines, p.form === 'ci', count)].join('\n')
 }
 
 /** AI 用工具做的一件事。 */
