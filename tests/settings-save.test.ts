@@ -22,34 +22,44 @@ const op = { op: 'set' as const, path: ['playEverywhere'] as [string], value: tr
 describe('saving a setting that DSH did not take', () => {
   it('writes again with the latest revision and counts it saved when DSH takes it', async () => {
     const calls: unknown[][] = []
-    const remote = { settings: { mutate: async (...a: unknown[]) => (calls.push(a), { ok: true, value: {} }) } }
-    expect(await client.retrySave(remote, form, op)).toBeNull()
+    const settings = { mutate: async (...a: unknown[]) => (calls.push(a), { ok: true, value: {} }) }
+    expect(await client.retrySave(settings, form, op)).toBeNull()
     expect(calls).toEqual([['schoolforbots', [op], 7]])
   })
 
   it('shows what DSH said when it rejects the write', async () => {
-    const remote = { settings: { mutate: async () => ({ ok: false, error: { code: 'settings/rejected', message: 'Config field "x" is not volatile' } }) } }
-    const text = await client.retrySave(remote, form, op)
+    const settings = { mutate: async () => ({ ok: false, error: { code: 'settings/rejected', message: 'Config field "x" is not volatile' } }) }
+    const text = await client.retrySave(settings, form, op)
     expect(text).toContain('DSH 拒绝了这次修改。DSH 说：Config field "x" is not volatile')
     expect(text).toContain('看 DSH 的日志')
   })
 
   it('says the settings were changed elsewhere on a conflict', async () => {
-    const remote = { settings: { mutate: async () => ({ ok: false, error: { code: 'settings/conflict', message: 'revision 7 != 8' } }) } }
-    expect(await client.retrySave(remote, form, op)).toContain('设置刚被别处改过')
+    const settings = { mutate: async () => ({ ok: false, error: { code: 'settings/conflict', message: 'revision 7 != 8' } }) }
+    expect(await client.retrySave(settings, form, op)).toContain('设置刚被别处改过')
   })
 
   it('names the connection problem, and a thrown error', async () => {
-    const lost = { settings: { mutate: async () => ({ ok: false, error: { code: 'gateway/unavailable', message: 'no provider' } }) } }
+    const lost = { mutate: async () => ({ ok: false, error: { code: 'gateway/unavailable', message: 'no provider' } }) }
     expect(await client.retrySave(lost, form, op)).toContain('和 DSH 之间出了问题（gateway/unavailable：no provider）')
     const thrown = {
-      settings: {
-        mutate: async () => {
-          throw new Error('socket closed')
-        },
+      mutate: async () => {
+        throw new Error('socket closed')
       },
     }
     expect(await client.retrySave(thrown, form, op)).toContain('socket closed')
+  })
+
+  it('gives the likely reasons instead of throwing when the service cannot be read', async () => {
+    // DSH 的 cordis 读没注入的服务会抛错：这时也只能给出可能的原因，不能让保存直接报错
+    const guarded = new Proxy({}, {
+      get() {
+        throw new Error('cannot get property "remote.settings" without inject')
+      },
+    })
+    const text = await client.retrySave(guarded, form, op)
+    expect(text).toContain('cannot get property')
+    expect(text).toContain('可以再试一次')
   })
 
   it('still gives the likely reasons and what to do when the reason cannot be read', async () => {

@@ -80,10 +80,9 @@ export function explainSaveError(error: unknown): string {
  * ConfigForm 的 set、unset 只回成没成，DSH 说的原因被丢掉了（DSH 0.2.2）。没成时页面已经重新读了设置，
  * 这里用最新的版本号自己再向 DSH 写一次：成了就算保存上了（返回 null）；没成就把 DSH 说的原因写出来。
  */
-export async function retrySave(remote: unknown, form: Pick<Form, 'getSnapshot'>, op: SettingOp): Promise<string | null> {
-  const settings = (remote as { settings?: { mutate?: unknown } } | null)?.settings
-  if (!settings || typeof settings.mutate !== 'function') return explainSaveError(null)
+export async function retrySave(settings: unknown, form: Pick<Form, 'getSnapshot'>, op: SettingOp): Promise<string | null> {
   try {
+    if (!settings || typeof (settings as { mutate?: unknown }).mutate !== 'function') return explainSaveError(null)
     const r = (await (settings as any).mutate(ENTRY, [op], form.getSnapshot().revision)) as { ok?: boolean; error?: unknown } | undefined
     if (r?.ok) return null
     return explainSaveError(r?.error)
@@ -221,7 +220,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     setError(null)
     try {
       const op: SettingOp = { op: 'set', path: [field.key], value: v }
-      const why = (await form.set(field.key, v)) ? null : await retrySave(pageEnv.remote, form, op)
+      const why = (await form.set(field.key, v)) ? null : await retrySave(pageEnv.settings, form, op)
       if (why) setError(why)
       else {
         setDraft(null)
@@ -371,7 +370,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
                       setError(null)
                       setBusy(true)
                       try {
-                        const why = (await form.unset(field.key)) ? null : await retrySave(pageEnv.remote, form, { op: 'unset', path: [field.key] })
+                        const why = (await form.unset(field.key)) ? null : await retrySave(pageEnv.settings, form, { op: 'unset', path: [field.key] })
                         if (why) setError(why)
                       } catch (e) {
                         setError(`没恢复：${(e as Error)?.message ?? e}`)
@@ -661,8 +660,8 @@ async function panelFetch(path: string, init?: any): Promise<any> {
 /** 设置表单和插件导航：apply 里填进来（有 ui-settings、插件页时才有）。 */
 const pageEnv = {
   form: null as Form | null,
-  /** DSH 的 ctx.remote：设置没保存上时自己再写一次，拿 DSH 说的原因。 */
-  remote: null as unknown,
+  /** DSH 的 remote.settings 服务：设置没保存上时自己再写一次，拿 DSH 说的原因。 */
+  settings: null as unknown,
   nav: null as { openBundle?: (name: string) => unknown } | null,
   listeners: new Set<() => void>(),
   setForm(form: Form | null) {
@@ -1378,10 +1377,16 @@ export function apply(ctx: any): void {
   )
   ctx.effect(() => ctx.locale.register(LOCALE, { zh: { title: '机器人网校' }, en: { title: 'School for Bots' } }), 'schoolforbots: dictionaries')
   // 设置只在整页面板里改（插件页上不再放配置卡片）。configForms 由 ui-settings 提供；没有它就改不了设置
-  ctx.inject(['remote'], (c: any) => {
-    pageEnv.remote = c.remote ?? null
+  // remote.settings 是单独的服务：要声明注入它本身。只注入 remote 再读 remote.settings，cordis 会报
+  // cannot get property "remote.settings" without inject
+  ctx.inject(['remote.settings'], (c: any) => {
+    try {
+      pageEnv.settings = c.get?.('remote.settings') ?? c['remote.settings'] ?? null
+    } catch {
+      pageEnv.settings = null
+    }
     c.effect(() => () => {
-      pageEnv.remote = null
+      pageEnv.settings = null
     })
   })
   ctx.inject(['configForms'], (c: any) => {
