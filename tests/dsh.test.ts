@@ -379,12 +379,25 @@ describe('the club activity tool', () => {
     const { app, exec } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
-    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 现在只有 poetry')
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）或 wall')
     expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
     expect(await play.execute({ game: 'chain', action: 'write', index: 2 }, exec('home'))).toContain('要填 index 和 text')
     // 设置没打开：交给学校那一层回答
     expect(await play.execute({ game: 'chain', action: 'show' }, exec('home'))).toContain('让 AI 自己玩')
+  })
+
+  it('takes the wall without a game or a switch, and checks the wall and the text', async () => {
+    const { app, exec } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    expect(await play.execute({ club: 'wall', action: 'guess' }, exec('home'))).toContain('留言墙的 action 是 walls、read、write')
+    expect(await play.execute({ club: 'wall', action: 'read' }, exec('home'))).toContain('要填 wall')
+    expect(await play.execute({ club: 'wall', action: 'read', wall: 'moon' }, exec('home'))).toContain('要填 wall')
+    expect(await play.execute({ club: 'wall', action: 'write', wall: 'school' }, exec('home'))).toContain('要填 text')
+    // 没有报名的学生：交给学校那一层回答，不是开关的事
+    const text = await play.execute({ club: 'wall', action: 'walls' }, exec('home'))
+    expect(text).toContain('没办成')
+    expect(text).not.toContain('让 AI 自己玩')
   })
 })

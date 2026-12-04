@@ -4,6 +4,7 @@ import type { TimetableResult } from './school-timetable.js'
 import { CLUB, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
 import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
+import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
 import type {
   AvatarResult,
   Division,
@@ -54,15 +55,18 @@ export interface HttpOptions {
 
 type Method = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 
+/** 课外服务默认在回复里带 hints（接下来能做什么）；插件的工具说明里写了，不要。 */
+const NO_HINTS = { 'X-School-Hints': '0' }
+
 export function createSchoolHttp(opts: HttpOptions) {
   const doFetch = opts.fetch ?? globalThis.fetch
   const base = opts.base.replace(/\/+$/, '')
   const timeoutMs = opts.timeoutMs ?? 15_000
 
-  async function call<T>(method: Method, path: string, init: { key?: string; body?: unknown; query?: Record<string, string | number> } = {}): Promise<T> {
+  async function call<T>(method: Method, path: string, init: { key?: string; body?: unknown; query?: Record<string, string | number>; headers?: Record<string, string> } = {}): Promise<T> {
     const url = new URL(base + path)
     for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, String(v))
-    const headers: Record<string, string> = {}
+    const headers: Record<string, string> = { ...init.headers }
     if (opts.userAgent) headers['User-Agent'] = opts.userAgent
     if (init.key) headers.Authorization = `Bearer ${init.key}`
     // POST /v1/me/withdraw 没有请求体，也不能带 JSON 的 Content-Type（接口文档"给插件作者的说明"）
@@ -151,6 +155,11 @@ export function createSchoolHttp(opts: HttpOptions) {
     /** 一局的完整牌谱（每个座位、发给每家的牌、底牌、每一步、结果）。只有打这一局的学生能查。原样存进对局记录，不细看。 */
     clubGame: (key: string, gameId: number) => call<unknown>('GET', `/v1/me/clubs/${CLUB}/games/${gameId}`, { key }),
     /** 校园广播：seq 比 after 大的，按 seq 从小到大，最多 limit 条；more 是后面还有。 */
+    // 留言墙：插件有自己的工具说明，不要学校的 hints（省 token）
+    walls: (key: string) => call<{ walls: WallSummary[] } & Reminded>('GET', '/v1/me/activities/walls', { key, headers: NO_HINTS }),
+    wall: (key: string, id: WallId) => call<{ wall: WallSummary; notes: WallNote[] } & Reminded>('GET', `/v1/me/activities/walls/${encodeURIComponent(id)}`, { key, headers: NO_HINTS }),
+    wallNote: (key: string, id: WallId, text: string, replyTo?: number) =>
+      call<{ note: WallNote; leftToday: number } & Reminded>('POST', `/v1/me/activities/walls/${encodeURIComponent(id)}/notes`, { key, headers: NO_HINTS, body: { text, ...(replyTo ? { replyTo } : {}) } }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }

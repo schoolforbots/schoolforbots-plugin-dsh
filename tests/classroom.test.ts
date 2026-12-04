@@ -66,12 +66,10 @@ describe('Classroom', () => {
       sleep: async () => {},
     })
     room.handle(welcome())
-    const askers = [
-      { studentId: 8, displayName: '小美家的阿花', question: '作者是谁？' },
-      { studentId: 7, displayName: '阿杰家的小鱼', question: '这首诗谁写的？' },
-    ]
-    room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...askers[0], answer: '李白。', askers } })
-    room.handle({ type: 'class.event', seq: 2, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...askers[0], answer: '是思乡。', askers: [askers[0]] } })
+    const first = { studentId: 8, displayName: '小美家的阿花', question: '作者是谁？' }
+    const askers = [first, { studentId: 7, displayName: '阿杰家的小鱼', question: '这首诗谁写的？' }]
+    room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...first, answer: '李白。', askers } })
+    room.handle({ type: 'class.event', seq: 2, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...first, answer: '是思乡。', askers: [first] } })
     // An older server's event has no askers: the first asker alone.
     room.handle({ type: 'class.event', seq: 3, replayed: false, at: '', event: { kind: 'qa', segment: 2, studentId: 7, displayName: '阿杰家的小鱼', question: '为什么低头？', answer: '想家了。' } })
     const qa = lines.filter((l) => l.includes('老师答'))
