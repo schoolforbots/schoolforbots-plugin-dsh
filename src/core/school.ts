@@ -90,6 +90,8 @@ export interface SchoolConfig {
   statusNote: boolean
   /** 古诗词社：让 AI 用工具自己玩诗乐和诗词接龙。默认关。 */
   poetryTools: boolean
+  /** 课外活动（school_play）在所有会话里都能用，不只是机器人的主人亲手发消息的。默认关。 */
+  playEverywhere: boolean
   /** 斗地主每局开一个会话（宿主做得到时）：赛前、打牌、赛后都在里面，主人能打开复盘。默认开。 */
   clubSessions: boolean
   /** 每个学生留最近几局的牌局会话（1–20），更早的归档。 */
@@ -120,6 +122,7 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   memoryNote: false,
   statusNote: true,
   poetryTools: false,
+  playEverywhere: false,
   clubSessions: true,
   clubSessionKeep: 3,
   clubReplays: true,
@@ -665,6 +668,11 @@ export class School {
   /** 古诗词社的工具开着。 */
   get poetryOpen(): boolean {
     return !!this.cfg.poetryTools
+  }
+
+  /** school_play 在所有会话里都能用（关着时只在机器人的主人亲手发消息的轮次里）。 */
+  get playEverywhere(): boolean {
+    return !!this.cfg.playEverywhere
   }
 
   get memoryOpen(): boolean {

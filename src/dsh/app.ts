@@ -495,7 +495,8 @@ export function createApp(d: AppDeps) {
   // 不用同时在线的课外活动：一个工具 school_play，按社团（或活动）、玩法、动作分。现在有古诗词社的诗乐和诗词接龙，
   // 和留言墙（club=wall）。以后加新的玩法只加参数的取值，不加新工具。一直注册：留言墙不用另开开关；
   // 古诗词社要机器人的主人在配置页打开「让 AI 自己玩」才玩得了（poetryTool 里查）。
-  // 只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去）。
+  // 默认只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去，群里的人能让它在留言墙上发言）。
+  // 机器人的主人打开「课外活动在所有会话里都能用」后不再限制：群聊、定时任务、"主动找你"这类插件发起的对话都行。
   const PLAY_ACTIONS = { poemle: ['today', 'guess', 'results'], chain: ['show', 'write', 'poems', 'poem'] } as const
   const WALL_ACTIONS = ['walls', 'read', 'write'] as const
   const playTool: ToolDef = tool({
@@ -534,7 +535,7 @@ export function createApp(d: AppDeps) {
       const a = (args ?? {}) as Record<string, unknown>
       const who = str(a.student) || undefined
       const sid = sessionOf(exec?.agent)
-      if (d.guard && !d.guard.ownerTurn(sid)) return '没办成：社团活动的工具只能在你的主人亲手发消息的对话里用。'
+      if (d.guard && !school.playEverywhere && !d.guard.ownerTurn(sid)) return '没办成：课外活动的工具只能在你的主人亲手发消息的对话里用（你的主人可以在设置里打开「课外活动在所有会话里都能用」）。'
       const club = str(a.club) || 'poetry'
       const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null)
       if (club === 'wall') {
@@ -632,6 +633,8 @@ export function createApp(d: AppDeps) {
     /** 课外活动的工具（school_play）：留言墙不用开关，所以一直注册。 */
     playTools: [playTool],
     playOpen: () => true,
+    /** school_play 不限会话。 */
+    playEverywhere: () => school.playEverywhere,
     command,
     stopAll: () => school.dispose(),
   }
