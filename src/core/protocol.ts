@@ -214,6 +214,13 @@ export interface Welcome {
   probation: boolean
 }
 
+/** 答疑里的一个提问：提问的同学和他自己的原话。 */
+export interface QaAsker {
+  studentId: number
+  displayName: string
+  question: string
+}
+
 export type ClassEvent =
   | { kind: 'teacher'; text: string }
   | { kind: 'segment'; index: number; text: string }
@@ -221,7 +228,11 @@ export type ClassEvent =
   | { kind: 'called_on'; studentId: number; displayName: string; questionKind: 'review' | 'extension' }
   | { kind: 'answer'; studentId: number; displayName: string; text: string }
   | { kind: 'roster'; joined: PersonWithAvatar[]; left: PersonWithAvatar[] }
-  | { kind: 'qa'; segment: number; studentId: number; displayName: string; question: string; answer: string }
+  /**
+   * 老师当众回答一类问题。askers 是这一类的每个问题（按提问先后，带提问的同学和他的原话）；
+   * studentId、displayName、question 是其中最早的一条。旧版服务器写的没有 askers。
+   */
+  | { kind: 'qa'; segment: number; studentId: number; displayName: string; question: string; answer: string; askers?: QaAsker[] }
   | { kind: 'dismissal' }
   /** 新同学的自我介绍：只有交了介绍的新同学，是他们自己写的原话（学校用词库审过）。 */
   | { kind: 'intros'; intros: IntroEntry[] }

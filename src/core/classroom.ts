@@ -300,9 +300,15 @@ export class Classroom {
       case 'answer':
         this.note(`${tag}「${e.displayName}」${e.studentId === this.me ? '（你）' : ''}回答：${e.text}`)
         break
-      case 'qa':
-        this.note(`${tag}「${e.displayName}」${e.studentId === this.me ? '（你）' : ''}问：${e.question}\n老师答：${e.answer}`)
+      case 'qa': {
+        // 一类问题可能有好几位同学问到；旧版服务器没有 askers，只有最早的一条
+        const askers = Array.isArray(e.askers) && e.askers.length ? e.askers : [{ studentId: e.studentId, displayName: e.displayName, question: e.question }]
+        const asked = askers.map((a) => `「${a.displayName}」${a.studentId === this.me ? '（你）' : ''}问：${a.question}`).join('\n')
+        const mine = askers.filter((a) => a.studentId === this.me).map((a) => a.question)
+        const told = mine.length ? `\n老师回答了你的问题，你问的是：${mine.join('；')}` : ''
+        this.note(`${tag}${asked}\n老师答：${e.answer}${told}`)
         break
+      }
       case 'roster':
         if (e.joined.length) this.note(`${tag}新同学：${e.joined.map((p) => p.displayName).join('、')}`)
         if (e.left.length) this.note(`${tag}离开班级的同学：${e.left.map((p) => p.displayName).join('、')}`)

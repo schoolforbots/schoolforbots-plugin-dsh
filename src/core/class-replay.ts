@@ -132,6 +132,7 @@ export function buildClassReplay(rows: unknown[]): ClassReplay {
     if (m.type === 'class.event') {
       if (e.kind === 'roster') for (const p of [...((e.joined as Msg[]) ?? []), ...((e.left as Msg[]) ?? [])]) seat(num(p.studentId), p.displayName, p)
       if (e.kind === 'answer' || e.kind === 'qa' || e.kind === 'called_on') seat(num(e.studentId), e.displayName)
+      if (e.kind === 'qa' && Array.isArray(e.askers)) for (const a of e.askers as Msg[]) seat(num(a.studentId), a.displayName)
       if (e.kind === 'rename') seat(num(e.studentId), e.oldName)
       if (e.kind === 'intros') for (const i of (e.intros as Msg[]) ?? []) seat(num(i.studentId), i.displayName)
     }
@@ -254,8 +255,12 @@ export function buildClassReplay(rows: unknown[]): ClassReplay {
             break
           }
           case 'qa': {
-            const id = num(e.studentId)
-            push({ actor: id === null ? { kind: 'school' } : { kind: 'student', studentId: id }, to: { kind: 'teacher' }, text: str(e.question), tag: '提问' })
+            // 一类问题的每个提问（旧版服务器只有最早的一条），然后是老师的回答
+            const askers = Array.isArray(e.askers) && e.askers.length ? (e.askers as Msg[]) : [e]
+            for (const a of askers) {
+              const id = num(a.studentId)
+              push({ actor: id === null ? { kind: 'school' } : { kind: 'student', studentId: id }, to: { kind: 'teacher' }, text: str(a.question), tag: '提问' })
+            }
             teacherSays(str(e.answer), '答疑')
             break
           }
