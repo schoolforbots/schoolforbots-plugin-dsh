@@ -379,7 +379,7 @@ describe('the club activity tool', () => {
     const { app, exec } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
-    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）或 wall')
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）或 wall')
     expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
