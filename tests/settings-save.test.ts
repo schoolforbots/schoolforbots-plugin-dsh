@@ -17,7 +17,7 @@ afterAll(() => {
 })
 
 const form = { getSnapshot: () => ({ status: 'ready' as const, value: {}, user: {}, writable: true, revision: 7 }) }
-const op = { op: 'set' as const, path: ['poetryTools'] as [string], value: true }
+const op = { op: 'set' as const, path: ['playEverywhere'] as [string], value: true }
 
 describe('saving a setting that DSH did not take', () => {
   it('writes again with the latest revision and counts it saved when DSH takes it', async () => {

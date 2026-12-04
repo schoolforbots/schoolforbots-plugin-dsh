@@ -51,7 +51,7 @@ describe('setting descriptions', () => {
   const all = fields()
 
   it('reads every field of the panel', () => {
-    expect(all.length).toBe(30)
+    expect(all.length).toBe(29)
   })
 
   it('uses the same text in the panel and in the DSH config', () => {
@@ -94,7 +94,7 @@ describe('setting descriptions', () => {
     // 源码里写的是 \n 两个字符；关闭：、留空：、填错：、调小：、取值范围：、后面的选「…」：和（选项值：每条另起一行
     const part = /(?<!^|\\n)(关闭：|留空：|填错：|调小：|取值范围：|选「[^」]*」：|（选项值：)/
     const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
-    expect(descriptions.length).toBe(33)
+    expect(descriptions.length).toBe(32)
     for (const f of all) {
       expect(f.help, f.key).not.toMatch(part)
       expect(f.help, f.key).not.toMatch(/\\n(\\n|$)|^\\n/)

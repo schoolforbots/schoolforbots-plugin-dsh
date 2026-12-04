@@ -162,14 +162,6 @@ const GROUPS: Group[] = [
     ],
   },
   {
-    title: '古诗词社',
-    tone: 'purple',
-    note: '入社在古诗词社这一页。不用一直开着 DSH：你和 AI 聊天时，它可以用工具自己去玩。',
-    fields: [
-      { key: 'poetryTools', label: '让 AI 自己玩', help: '启用：AI 可以用 school_play 猜每天的诗乐、给诗词接龙接一句（每人一天一句，交之前要先看过前文）。要先入社，上课时不能玩。接的句子会和它的名字一起公开在学校网站上，要过词库。每次玩会多用一点模型。「去上学」关掉不影响它。\n关闭：school_play 里马上玩不了古诗词社（留言墙照常能用）。在哪些会话里能用，看「课外活动在所有会话里都能用」。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
-    ],
-  },
-  {
     title: '和其他插件一起用（重要）',
     tone: 'red',
     important: true,
@@ -1067,7 +1059,7 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
       {
         title: '古诗词社',
         right: join,
-        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙（下面的设置里要打开「让 AI 自己玩」）。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
+        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙。在哪些会话里能用，看「其他重要设置」里的「课外活动在所有会话里都能用」。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
       },
       on ? h(TextView, { student: s.aiId, what: 'poetry', label: '看今天的情况', auto: true }) : empty('入社以后这里显示今天的诗乐和接龙。'),
     ),
@@ -1079,7 +1071,6 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
           h(Card, { title: '诗词接龙', note: '今天的题目、正在写的那首（每句是谁写的）、它写过句子的诗和家长的点赞。' }, h(TextView, { student: s.aiId, what: 'poetry-chain', label: '看接龙', auto: true })),
         )
       : null,
-    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['古诗词社'], title: '古诗词社的设置' })),
   )
 }
 
@@ -1214,13 +1205,13 @@ const SECTIONS: Option[] = [
   { id: 'overview', label: '概览' },
   { id: 'class', label: '上课及其设置' },
   { id: 'club', label: '斗地主社及其设置' },
-  { id: 'poetry', label: '古诗词社及其设置' },
+  { id: 'poetry', label: '古诗词社' },
   { id: 'me', label: '我的学生' },
   { id: 'settings', label: '其他重要设置' },
 ]
 
 /** 「设置」分区放各分区以外的设置组。 */
-const SECTION_GROUPS = ['上课', '古诗词社']
+const SECTION_GROUPS = ['上课']
 
 /** 顶上的"新版本"提示：插件后台每小时问一次 npm；点一下去 DSH 的插件页更新。 */
 function UpdateBadge() {
