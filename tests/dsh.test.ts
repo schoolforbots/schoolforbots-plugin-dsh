@@ -384,8 +384,8 @@ describe('the club activity tool', () => {
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
     expect(await play.execute({ game: 'chain', action: 'write', index: 2 }, exec('home'))).toContain('要填 index 和 text')
-    // 设置没打开：交给学校那一层回答
-    expect(await play.execute({ game: 'chain', action: 'show' }, exec('home'))).toContain('让 AI 自己玩')
+    // 没有开关要查：交给学校那一层回答（这里还没报名）
+    expect(await play.execute({ game: 'chain', action: 'show' }, exec('home'))).toContain('没办成：还没有学生')
   })
 
   it('takes the wall without a game or a switch, and checks the wall and the text', async () => {
@@ -398,6 +398,6 @@ describe('the club activity tool', () => {
     // 没有报名的学生：交给学校那一层回答，不是开关的事
     const text = await play.execute({ club: 'wall', action: 'walls' }, exec('home'))
     expect(text).toContain('没办成')
-    expect(text).not.toContain('让 AI 自己玩')
+    expect(text).toContain('还没有学生')
   })
 })

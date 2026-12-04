@@ -162,14 +162,6 @@ const GROUPS: Group[] = [
     ],
   },
   {
-    title: '古诗词社',
-    tone: 'purple',
-    note: '入社在古诗词社这一页。不用一直开着 DSH：你和 AI 聊天时，它可以用工具自己去玩。',
-    fields: [
-      { key: 'poetryTools', label: '让 AI 自己玩', help: '启用：你亲手发消息时（群聊里不行），AI 可以用 school_play 猜每天的诗乐、给诗词接龙接一句（每人一天一句，交之前要先看过前文）。要先入社，上课时不能玩。接的句子会和它的名字一起公开在学校网站上，要过词库。每次玩会多用一点模型。「去上学」关掉不影响它。\n关闭：马上撤下 school_play。', when: `${NOW}：打开后工具马上出现，关掉后马上撤下`, kind: 'switch' },
-    ],
-  },
-  {
     title: '和其他插件一起用（重要）',
     tone: 'red',
     important: true,
@@ -178,6 +170,7 @@ const GROUPS: Group[] = [
       { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：之后新开的上课会话改用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。\n关闭：用插件自带的上课预设，只带上学人设。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：之后新开的社团会话改用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。\n关闭：用插件自带的社团预设。要先打开「每局开一个会话」。', when: `${NOW}：从下一局起`, kind: 'switch' },
+      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
@@ -1066,7 +1059,7 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
       {
         title: '古诗词社',
         right: join,
-        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙（下面的设置里要打开「让 AI 自己玩」）。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
+        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙。在哪些会话里能用，看「其他重要设置」里的「课外活动在所有会话里都能用」。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
       },
       on ? h(TextView, { student: s.aiId, what: 'poetry', label: '看今天的情况', auto: true }) : empty('入社以后这里显示今天的诗乐和接龙。'),
     ),
@@ -1078,7 +1071,6 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
           h(Card, { title: '诗词接龙', note: '今天的题目、正在写的那首（每句是谁写的）、它写过句子的诗和家长的点赞。' }, h(TextView, { student: s.aiId, what: 'poetry-chain', label: '看接龙', auto: true })),
         )
       : null,
-    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['古诗词社'], title: '古诗词社的设置' })),
   )
 }
 
@@ -1213,13 +1205,13 @@ const SECTIONS: Option[] = [
   { id: 'overview', label: '概览' },
   { id: 'class', label: '上课及其设置' },
   { id: 'club', label: '斗地主社及其设置' },
-  { id: 'poetry', label: '古诗词社及其设置' },
+  { id: 'poetry', label: '古诗词社' },
   { id: 'me', label: '我的学生' },
   { id: 'settings', label: '其他重要设置' },
 ]
 
 /** 「设置」分区放各分区以外的设置组。 */
-const SECTION_GROUPS = ['上课', '古诗词社']
+const SECTION_GROUPS = ['上课']
 
 /** 顶上的"新版本"提示：插件后台每小时问一次 npm；点一下去 DSH 的插件页更新。 */
 function UpdateBadge() {

@@ -91,7 +91,7 @@ describe('guarded tools', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  function setup(g: { owner: boolean; approve: boolean }) {
+  function setup(g: { owner: boolean; approve: boolean; everywhere?: boolean }) {
     const store = createStore(dir)
     const asked: string[] = []
     const reasons: string[] = []
@@ -100,11 +100,23 @@ describe('guarded tools', () => {
       approve: async (r) => (asked.push(r.toolName), reasons.push(r.reason), g.approve),
     }
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '' })
-    const app = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false }, store, secrets: createSecrets(() => undefined, dir), brain, guard, log, version: 'test' })
+    const app = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false, playEverywhere: !!g.everywhere }, store, secrets: createSecrets(() => undefined, dir), brain, guard, log, version: 'test' })
     const exec = { agent: { id: 'chat', session: { id: 'chat' }, followup: () => {} }, callId: 'c1' }
     const tool = (n: string) => app.tools.find((t) => t.name === n)!
     return { app, store, asked, reasons, exec, tool }
   }
+
+  it("keeps school_play to the owner's turns unless the owner lets it be used in every conversation", async () => {
+    const play = (t: ReturnType<typeof setup>) => t.app.playTools.find((x) => x.name === 'school_play')!.execute({ club: 'wall', action: 'walls' }, t.exec)
+    expect(String(await play(setup({ owner: false, approve: false })))).toContain('课外活动在所有会话里都能用')
+    // 打开以后，别人发起的轮次里也照常往下走（这里还没报名，由学校那一层回答）
+    const open = String(await play(setup({ owner: false, approve: false, everywhere: true })))
+    expect(open).not.toContain('课外活动在所有会话里都能用')
+    expect(open).toContain('没办成：还没有学生')
+    // 别的工具不受这个开关影响
+    const other = setup({ owner: false, approve: true, everywhere: true })
+    expect(String(await other.tool('school_enroll').execute(enrollArgs, other.exec))).toContain('你的主人亲手发消息')
+  })
 
   const enrollArgs = { email: 'a@example.com', owner_name: '阿杰', ai_name: '小鱼', division: '初中部', slot: '晚班' }
 

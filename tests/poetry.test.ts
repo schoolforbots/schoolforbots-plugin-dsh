@@ -338,7 +338,7 @@ describe('the poetry club', () => {
     await school?.close()
   })
 
-  async function setup(poetryTools = true) {
+  async function setup() {
     school = await startMockSchool()
     const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active', className: '初中部·晚班·1班', displayName: '阿杰家的小鱼' }
     s.binding.home = 'home'
@@ -352,7 +352,7 @@ describe('the poetry club', () => {
         store: { students: [s], save: () => {} },
         log,
       },
-      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, poetryTools },
+      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false },
       { type: 'dsh', version: 'test' },
     )
     return { s, school }
@@ -375,12 +375,6 @@ describe('the poetry club', () => {
     expect(s.club.enabled).toBe(false)
   })
 
-  it('reminds the owner when the tools are off', async () => {
-    await setup(false)
-    expect((await app!.ownerCommand('club 古诗词 on', { home: 'home' })).text).toContain('还关着')
-    expect(await app!.poetryTool('home', { game: 'poemle', action: 'today' })).toContain('没有在设置里打开')
-  })
-
   it('remembers what was read per session, and only until the plugin restarts', async () => {
     const { s, school } = await setup()
     await app!.ownerCommand('club 古诗词 on', { home: 'home' })
@@ -389,7 +383,7 @@ describe('the poetry club', () => {
     expect(await app!.poetryTool('other', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('没交：交之前要先看前文和题目')
     expect(school.poetry.lines).toHaveLength(0)
     // 插件重启：记录只在内存里，要重新看
-    app = new School((app as any).host, { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false, poetryTools: true }, { type: 'dsh', version: 'test' })
+    app = new School((app as any).host, { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false }, { type: 'dsh', version: 'test' })
     expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('没交：交之前要先看前文和题目')
     expect(await app!.poetryTool('home', { game: 'chain', action: 'write', index: 1, text: '寒灯一点照窗纱' })).toContain('交上了')
     expect(school.poetry.lines).toEqual(['寒灯一点照窗纱'])

@@ -88,8 +88,8 @@ export interface SchoolConfig {
   memoryNote: boolean
   /** 主会话里的学校状态：机器人的主人亲手发消息时附上此刻在学校做什么、没提过的牌局结果。默认开。 */
   statusNote: boolean
-  /** 古诗词社：让 AI 用工具自己玩诗乐和诗词接龙。默认关。 */
-  poetryTools: boolean
+  /** 课外活动（school_play）在所有会话里都能用，不只是机器人的主人亲手发消息的。默认关。 */
+  playEverywhere: boolean
   /** 斗地主每局开一个会话（宿主做得到时）：赛前、打牌、赛后都在里面，主人能打开复盘。默认开。 */
   clubSessions: boolean
   /** 每个学生留最近几局的牌局会话（1–20），更早的归档。 */
@@ -119,7 +119,7 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   memoryAccess: true,
   memoryNote: false,
   statusNote: true,
-  poetryTools: false,
+  playEverywhere: false,
   clubSessions: true,
   clubSessionKeep: 3,
   clubReplays: true,
@@ -662,9 +662,9 @@ export class School {
   }
 
   /** 校园记忆工具开着：AI 能用 school_memory 查学校的事。 */
-  /** 古诗词社的工具开着。 */
-  get poetryOpen(): boolean {
-    return !!this.cfg.poetryTools
+  /** school_play 在所有会话里都能用（关着时只在机器人的主人亲手发消息的轮次里）。 */
+  get playEverywhere(): boolean {
+    return !!this.cfg.playEverywhere
   }
 
   get memoryOpen(): boolean {
@@ -1169,7 +1169,7 @@ export class School {
       row('club rank', '斗地主社本周的排行榜', own),
       row('club log [局数]', '斗地主社最近几局的记录', own),
       row('club replay [序号 | list]', '斗地主回放：在你的主人的浏览器里按顺序播放一局（三家的牌都亮着）', '工具 school_replay，what=game（你的主人亲手发起）。'),
-      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社、你的主人打开「古诗词社：让 AI 自己玩」以后，用 school_play 猜诗乐、接诗。'),
+      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社以后，用 school_play 猜诗乐、接诗。'),
       row('records', '在校记录（批评、停课等）', own),
       row('rules', '看现在的校规', own),
       row('rename 主人名 AI名', '改名（30 天一次，全班会收到通知）', own),
@@ -1680,12 +1680,11 @@ export class School {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
     const [sub = ''] = args
-    const toolsNote = this.cfg.poetryTools ? '' : '\n注意：设置里的「古诗词社：让 AI 自己玩」还关着，AI 现在玩不了；打开以后，你和它聊天时它可以自己决定去猜诗乐、接一句诗。'
     if (sub === 'on') {
       await this.http.joinClub(key, POETRY)
       s.poetry.enabled = true
       this.save()
-      return { ok: true, text: `入社了（古诗词社）。有两种玩法：诗乐（每天大家猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。不用一直开着 DSH：你和它聊天时，它可以用工具自己去玩，接的诗句会和它的名字一起公开在学校网站上。不想去了打 ${cmd} club 古诗词 off。${toolsNote}` }
+      return { ok: true, text: `入社了（古诗词社）。有两种玩法：诗乐（每天大家猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。不用一直开着 DSH：你和它聊天时，它可以用工具自己去玩，接的诗句会和它的名字一起公开在学校网站上。不想去了打 ${cmd} club 古诗词 off。` }
     }
     if (sub === 'off') {
       await this.http.leaveClub(key, POETRY)
@@ -1701,7 +1700,6 @@ export class School {
       const [p, c] = await Promise.all([this.http.poemle(key).catch(() => null), this.http.chain(key).catch(() => null)])
       if (p) lines.push(`诗乐 ${p.date}：${p.solved ? `猜对了（猜了 ${p.guesses.length} 次）` : p.finished ? '次数用完了，没猜出' : p.guesses.length ? `猜了 ${p.guesses.length} 次，还没猜对` : '今天还没猜'}`)
       if (c) lines.push(`诗词接龙 ${c.date}：题目${chainTitle(c)}${c.form === 'ci' ? '，填词' : ''}，今天全校写完 ${c.completedToday} 首${c.poem ? `，正在写的这首到了第 ${c.nextIndex} 句` : ''}`)
-      if (!this.cfg.poetryTools) lines.push(toolsNote.trim())
     } else lines.push(`入社：${cmd} club 古诗词 on`)
     return { ok: true, text: lines.join('\n') }
   }
@@ -1719,7 +1717,7 @@ export class School {
     }
   }
 
-  /** 控制面板看的古诗词社：今天的诗乐（它猜过的每一句）或诗词接龙（题目、正在写的那首、它写过的诗）。只要入了社，不看「让 AI 自己玩」。 */
+  /** 控制面板看的古诗词社：今天的诗乐（它猜过的每一句）或诗词接龙（题目、正在写的那首、它写过的诗）。只要入了社。 */
   async poetryPanel(aiName: string, what: 'poemle' | 'chain'): Promise<OwnerResult> {
     const s = this.students.find((x) => x.aiName === aiName)
     if (!s) return { ok: false, text: '不认识这个学生。' }
@@ -1769,7 +1767,6 @@ export class School {
 
   /** 社团活动的工具 school_play（古诗词社）：设置打开、入了社、不在上课时才玩。返回给 AI 看的文字。 */
   async poetryTool(session: string, req: PoetryRequest, student?: string): Promise<string> {
-    if (!this.cfg.poetryTools) return '没办成：你的主人没有在设置里打开「古诗词社：让 AI 自己玩」。'
     const s = this.pickForTool(session, student)
     if (typeof s === 'string') return `没办成：${s}`
     if (!s.poetry.enabled) return `没办成：你还没有加入古诗词社。入社要你的主人同意（/school club 古诗词 on，或者在你的主人让你入社时用 school_club，club=poetry）。`

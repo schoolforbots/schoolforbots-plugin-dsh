@@ -115,7 +115,7 @@ describe('setting descriptions', () => {
 
   it('marks the important settings, and says so in the name too', () => {
     const marked = all.filter((f) => f.important).map((f) => f.key).sort()
-    expect(marked).toEqual(['classOpenPrompt', 'classOpenTools', 'classTools', 'clubOpenPrompt', 'clubOpenTools', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring'].sort())
+    expect(marked).toEqual(['classOpenPrompt', 'classOpenTools', 'classTools', 'clubOpenPrompt', 'clubOpenTools', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring', 'playEverywhere'].sort())
     for (const f of all.filter((x) => x.important && !x.label.startsWith('└'))) expect(f.label, f.key).toContain('（重要）')
     expect(client).toMatch(/title: '和其他插件一起用（重要）',\s+tone: 'red',\s+important: true,/)
   })
