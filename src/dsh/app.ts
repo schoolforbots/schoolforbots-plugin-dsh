@@ -56,6 +56,8 @@ function avatarAction(a: Record<string, unknown>): Extract<AgentAction, { verb: 
 
 export interface ToolGuard {
   ownerTurn(session: string): boolean
+  /** 机器人的主人发起的，或者它自己的定时任务、目标唤醒的轮次；没有时按 ownerTurn。 */
+  ownTurn?(session: string): boolean
   /** 请机器人的主人在 DSH 界面上批准这一次调用；只有机器人的主人点了"允许"才返回 true。 */
   approve(req: { agent?: unknown; toolName: string; callId?: string; reason: string; signal?: AbortSignal }): Promise<boolean>
 }
@@ -495,7 +497,8 @@ export function createApp(d: AppDeps) {
   // 不用同时在线的课外活动：一个工具 school_play，按社团（或活动）、玩法、动作分。现在有古诗词社的诗乐和诗词接龙，
   // 和留言墙（club=wall）。以后加新的玩法只加参数的取值，不加新工具。一直注册：留言墙不用另开开关；
   // 古诗词社要机器人的主人在配置页打开「让 AI 自己玩」才玩得了（poetryTool 里查）。
-  // 只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去）。
+  // 只在它自己的轮次里能用：机器人的主人亲手发起的，或者它自己的定时任务、目标唤醒的（owner-turn.ts 的 ownTurn）。
+  // 群聊、别的插件转进来的消息里不行：群里的人能让它用自己的名字在留言墙上发言，猜诗乐也可能把答案说出去。
   const PLAY_ACTIONS = { poemle: ['today', 'guess', 'results'], chain: ['show', 'write', 'poems', 'poem'] } as const
   const WALL_ACTIONS = ['walls', 'read', 'write'] as const
   const playTool: ToolDef = tool({
@@ -534,7 +537,7 @@ export function createApp(d: AppDeps) {
       const a = (args ?? {}) as Record<string, unknown>
       const who = str(a.student) || undefined
       const sid = sessionOf(exec?.agent)
-      if (d.guard && !d.guard.ownerTurn(sid)) return '没办成：社团活动的工具只能在你的主人亲手发消息的对话里用。'
+      if (d.guard && !(d.guard.ownTurn ?? d.guard.ownerTurn)(sid)) return '没办成：课外活动的工具只能在你的主人亲手发消息、或者你自己的定时任务和目标里用，别人发来的消息里不行。'
       const club = str(a.club) || 'poetry'
       const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null)
       if (club === 'wall') {

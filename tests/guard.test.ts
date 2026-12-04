@@ -39,6 +39,43 @@ describe('owner turns', () => {
   })
 })
 
+describe("the student's own turns (for school_play)", () => {
+  const schedule = { kind: 'schedule' }
+  const goal = { kind: 'goal', goalId: 'g1', revision: 1, round: 1 }
+  const webhook = { kind: 'webhook', provider: 'github', form: 'notice', summary: '…' }
+  const otherPlugin = { kind: 'schedule', plugin: 'someone-else' }
+
+  it("counts the owner's turns and the ones its own schedules and goals start, not anyone else's", () => {
+    const t = createOwnerTurns()
+    expect(t.ownTurn('s')).toBe(false)
+    t.observe('s', [{ source: owner }])
+    expect([t.ownerTurn('s'), t.ownTurn('s')]).toEqual([true, true])
+    t.observe('s', [{ source: schedule }, { source: runtime }])
+    expect([t.ownerTurn('s'), t.ownTurn('s')]).toEqual([false, true])
+    t.observe('s', [{ source: goal }])
+    expect([t.ownerTurn('s'), t.ownTurn('s')]).toEqual([false, true])
+    for (const other of [bridged, webhook, otherPlugin]) {
+      t.observe('s', [{ source: other }])
+      expect(t.ownTurn('s')).toBe(false)
+    }
+    // 自己的定时任务和群里的话一起进来：不算
+    t.observe('s', [{ source: schedule }, { source: bridged }])
+    expect(t.ownTurn('s')).toBe(false)
+  })
+
+  it("decides it when the turn starts, as the owner's turns are", () => {
+    const t = createOwnerTurns()
+    const spliced = (...sources: object[]) => ({ type: 'agent/inbox/spliced', data: { inserted: sources.map((source) => ({ role: 'user', content: [], source })) } })
+    t.onSessionEvent('s', spliced(schedule))
+    expect(t.ownTurn('s')).toBe(false)
+    t.onSessionEvent('s', { type: 'turn/start', data: { turn: 1 } })
+    expect(t.ownTurn('s')).toBe(true)
+    // 一轮开始时没有人发的输入：不算
+    t.onSessionEvent('s', { type: 'turn/start', data: { turn: 2 } })
+    expect(t.ownTurn('s')).toBe(false)
+  })
+})
+
 describe('owner turns from session events', () => {
   const spliced = (...sources: object[]) => ({ type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, inserted: sources.map((source) => ({ role: 'user', content: [], source })) } })
   const consumed = { type: 'agent/inbox/spliced', data: { target: 'next-turn', start: 0, removedCount: 1, inserted: [] } }
