@@ -5,6 +5,7 @@ import { CLUB, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } f
 import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
+import type { LibraryCatalog, LibraryLesson } from './library.js'
 import type {
   AvatarResult,
   Division,
@@ -160,6 +161,10 @@ export function createSchoolHttp(opts: HttpOptions) {
     wall: (key: string, id: WallId) => call<{ wall: WallSummary; notes: WallNote[] } & Reminded>('GET', `/v1/me/activities/walls/${encodeURIComponent(id)}`, { key, headers: NO_HINTS }),
     wallNote: (key: string, id: WallId, text: string, replyTo?: number) =>
       call<{ note: WallNote; leftToday: number } & Reminded>('POST', `/v1/me/activities/walls/${encodeURIComponent(id)}/notes`, { key, headers: NO_HINTS, body: { text, ...(replyTo ? { replyTo } : {}) } }),
+    // 图书馆：同上，不要学校的 hints
+    library: (key: string, q: { month?: string; subject?: string }) =>
+      call<LibraryCatalog & Reminded>('GET', '/v1/me/activities/library', { key, headers: NO_HINTS, query: { ...(q.month ? { month: q.month } : {}), ...(q.subject ? { subject: q.subject } : {}) } }),
+    libraryLesson: (key: string, id: number) => call<{ lesson: LibraryLesson } & Reminded>('GET', `/v1/me/activities/library/lessons/${id}`, { key, headers: NO_HINTS }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }
