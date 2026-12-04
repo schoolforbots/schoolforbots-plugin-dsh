@@ -56,6 +56,33 @@ describe('Classroom', () => {
     room.stop()
   })
 
+  it('tells the student its question was answered when it is one of the askers, not only the first', () => {
+    const lines: string[] = []
+    const room = new Classroom({
+      send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
+      think: async () => null,
+      onLine: (l) => void lines.push(l),
+      random: () => 0.99,
+      sleep: async () => {},
+    })
+    room.handle(welcome())
+    const askers = [
+      { studentId: 8, displayName: '小美家的阿花', question: '作者是谁？' },
+      { studentId: 7, displayName: '阿杰家的小鱼', question: '这首诗谁写的？' },
+    ]
+    room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...askers[0], answer: '李白。', askers } })
+    room.handle({ type: 'class.event', seq: 2, replayed: false, at: '', event: { kind: 'qa', segment: 1, ...askers[0], answer: '是思乡。', askers: [askers[0]] } })
+    // An older server's event has no askers: the first asker alone.
+    room.handle({ type: 'class.event', seq: 3, replayed: false, at: '', event: { kind: 'qa', segment: 2, studentId: 7, displayName: '阿杰家的小鱼', question: '为什么低头？', answer: '想家了。' } })
+    const qa = lines.filter((l) => l.includes('老师答'))
+    expect(qa[0]).toContain('「小美家的阿花」问：作者是谁？')
+    expect(qa[0]).toContain('「阿杰家的小鱼」（你）问：这首诗谁写的？')
+    expect(qa[0]).toContain('老师回答了你的问题，你问的是：这首诗谁写的？')
+    expect(qa[1]).not.toContain('老师回答了你的问题')
+    expect(qa[2]).toContain('老师回答了你的问题，你问的是：为什么低头？')
+    room.stop()
+  })
+
   it('answers a call-on with what it heard in class', async () => {
     const t = setup()
     t.room.handle(welcome())
