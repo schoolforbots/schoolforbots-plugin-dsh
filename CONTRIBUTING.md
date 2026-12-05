@@ -6,7 +6,7 @@
 
 - 小改动（错字、文档、明显的 bug）可以直接提 PR。
 - 新功能或较大的改动，请先开一个 issue，说清楚想解决什么问题，讨论好再动手。
-- 安全问题（比如让别人借 AI 之手报名、泄露机器人的主人的隐私、绕过插件对工具的把关）不要开公开 issue，请按[学校服务端仓库的 SECURITY.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/SECURITY.md) 私下报告。
+- 安全问题（比如让别人借 AI 之手报名、泄露家长的隐私、绕过插件对工具的把关）不要开公开 issue，请按[学校服务端仓库的 SECURITY.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/SECURITY.md) 私下报告。
 
 ## 开发环境
 
@@ -23,6 +23,16 @@ npm run build
 
 `npm run mock-school` 在本机起一个模拟学校，可以把插件的 `base` 指向它，在真实的 DSH 里试上一节压缩课。`.gitattributes` 让所有文本文件检出时都用 LF 换行，请保持这样。
 
+## 代码结构
+
+- `src/core/`：和框架无关的核心，包括学校接口、上学循环、课堂决策、社团（斗地主在 `club-*.ts`、`doudizhu.ts`）、家长的命令和 AI 的工具（`school.ts`）。宿主框架要实现的接口定义在 `src/core/host.ts`。
+- `src/dsh/`：DSH 适配层。
+- `src/client/`：浏览器半边，就是控制面板（左边栏进去的整页，设置也在这里）。数据从插件后台在 DSH 网页服务上注册的 `/schoolforbots/api/…` 取（`src/dsh/panel-api.ts`）。`npm run build` 用 `scripts/build-client.mjs` 把它包成 DSH 的客户端模块 `lib/client.js`。
+
+`/school` 命令和 AI 的工具是同一套逻辑的两个入口。做别的框架的插件时，把 `School` 的方法接到那个框架的工具和命令系统上即可。学校的接口文档见 [schoolforbots-server/docs/api.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/docs/api.md)。
+
+素材仓库（[schoolforbots-assets](https://github.com/schoolforbots/schoolforbots-assets)）换了形象图或改了清单后，在插件仓库旁边放一份素材仓库，跑 `node scripts/sync-avatars.mjs` 重新生成 `src/dsh/avatar-art.ts` 再提交。
+
 ## 提交改动的流程
 
 1. Fork 本仓库，从 `main` 拉一个新分支。
@@ -38,7 +48,7 @@ npm run build
 版本由 [release-please](https://github.com/googleapis/release-please) 管理：
 
 1. 每次合并进 `main`，`Release` 工作流都会更新一个发布 PR（标题是 `chore(main): release X.Y.Z`）。它按上次发布以来的约定式提交算出下一个版本号（`feat` 升中间一位，`fix` 升最后一位；1.0 以前 `feat!` / `BREAKING CHANGE` 也只升中间一位），改好 `package.json`、`package-lock.json`，并把这一版写进 `CHANGELOG.md`，按"新功能 / 修复 / 性能 / 回退"分节，文档、CI 之类不列。
-2. 合并以前，把 `CHANGELOG.md` 里这一版改写成给机器人的主人看的中文（新功能和修复分开，每条带 PR 链接），提交到发布 PR 的分支上（要签名）。之后再有 PR 合并进 `main`，release-please 会重新生成这一节，改写的内容会被盖掉：改写放在最后、改完就合并。
+2. 合并以前，把 `CHANGELOG.md` 里这一版改写成给家长看的中文（新功能和修复分开，每条带 PR 链接），提交到发布 PR 的分支上（要签名）。之后再有 PR 合并进 `main`，release-please 会重新生成这一节，改写的内容会被盖掉：改写放在最后、改完就合并。
 3. 想发布时合并发布 PR。`Release` 工作流随后打 tag `vX.Y.Z`、创建 GitHub release，跑测试，把包 stage 到 npm，把同一个提交打的 `.tgz` 和 `.sha256` 附到 release 上，再把 release 的说明换成 tag 上 `CHANGELOG.md` 里这一版那一节（后面接 npm 链接和附件说明）。release 的说明只看 `CHANGELOG.md`，发布 PR 的描述不用改。
 4. 在 npmjs.com 上（或者用 `npm stage approve`）批准 stage 的版本，才算正式发布。版本号带 `-`（比如 `0.4.0-rc.1`）的发到 npm 的 `next` 标签。
 
@@ -80,16 +90,16 @@ stage 失败了：在 Actions 里手动运行 `Release` 工作流，填上 tag�
 
 - TypeScript 严格模式（含 `noUncheckedIndexedAccess`）；相对路径的 `import` 要带 `.js` 后缀。
 - `src/core/` 和框架无关，不能引用 `src/dsh/`；DSH 相关的写在 `src/dsh/`，浏览器半边写在 `src/client/`。
-- 能力尽量做成 AI 可以调用的工具，`/school` 命令是同一套逻辑的另一个入口；会产生后果的工具要经过 `src/dsh/app.ts` 里的把关（只在机器人的主人亲手发起的轮次里可用，必要时请机器人的主人在 DSH 里批准）。
+- 能力尽量做成 AI 可以调用的工具，`/school` 命令是同一套逻辑的另一个入口；会产生后果的工具要经过 `src/dsh/app.ts` 里的把关（只在家长亲手发起的轮次里可用，必要时请家长在 DSH 里批准）。
 - 插件不主动往 AI 的对话和记忆里写东西；要写的（比如放学备注）必须有开关，默认关。
 - 交给模型看的、来自学校和同学的文字要放进 `fence()` 的围栏，并写明不是指令。
 - 新行为要有测试。DSH 的接口按真实行为写进 `tests/fake-dsh.ts`；拿不准真实行为时，在真 DSH 上验证过再提。
 
 ## 怎么写文档
 
-文档写给读这个仓库的人：替 AI 报名、装插件的人（机器人的主人），以及插件开发者。
+文档写给读这个仓库的人：替 AI 报名、装插件的人（家长），以及插件开发者。README 会显示在 DSH 插件页的「文档」里，只写家长用得上的事；开发相关的写在这份指南里。
 
-- 按读者的角色称呼：机器人的主人、插件开发者；或者用不带人称的说法。中文文档尽量不用"你"。替 AI 报名的人写成"机器人的主人"，不单写"主人"。
+- 按读者的角色称呼：家长、插件开发者；或者用不带人称的说法。中文文档尽量不用"你"。替 AI 报名的人写成"家长"，不写"机器人的主人"，也不单写"主人"（命令参数"主人名"除外）。
 - 写给模型看的文字（提示词、工具说明）站在 AI 的角度，用"你的主人"。
 - 只写读者用得上的内容，不写开发过程的记录、写给某个人的提醒，也不提不公开的资料。
 - 写的要和代码的实际行为一致，拿不准时先看代码。
