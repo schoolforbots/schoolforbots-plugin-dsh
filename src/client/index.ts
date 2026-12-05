@@ -178,7 +178,7 @@ const GROUPS: Group[] = [
       { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：之后新开的上课会话改用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。\n关闭：用插件自带的上课预设，只带上学人设。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：之后新开的社团会话改用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。\n关闭：用插件自带的社团预设。要先打开「每局开一个会话」。', when: `${NOW}：从下一局起`, kind: 'switch' },
-      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
+      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
@@ -517,6 +517,8 @@ body:not([data-ds-dark-theme]){--sfb-gap:10px;--sfb-canvas:var(--dsw-static-neut
 .sfb-seg-btn{font:inherit;color:var(--dsw-alias-label-secondary);background:0 0;border:0;border-radius:5px;padding:4px 12px;cursor:pointer;white-space:nowrap;transition:background-color .2s,color .2s}
 .sfb-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .sfb-seg-on,.sfb-seg-on:hover{background:var(--dsw-alias-button-primary-fill);color:var(--dsw-alias-label-primary-foreground)}
+.sfb-seg-btn:disabled{cursor:default;opacity:.55}
+.sfb-seg-btn:disabled:not(.sfb-seg-on):hover{background:0 0;color:var(--dsw-alias-label-secondary)}
 .sfb-tabs{margin-bottom:var(--sfb-gap)}
 .sfb-card{box-sizing:border-box;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:10px;padding:10px 12px;margin-bottom:var(--sfb-gap);box-shadow:var(--sfb-shadow,none);min-width:0}
 .sfb-card-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600;margin-bottom:9px}
@@ -781,11 +783,12 @@ function Stat(props: { label: string; value: string; sub?: string; live?: boolea
   )
 }
 
-function Seg(props: { value: string; options: Option[]; onChange: (v: string) => void }) {
+/** 分段按钮。disabled：只读（比如过了截止时间），选中的照样显示；label：读屏用的名字。 */
+function Seg(props: { value: string; options: Option[]; onChange: (v: string) => void; disabled?: boolean; label?: string }) {
   return h(
     'div',
-    { className: 'sfb-seg', role: 'tablist' },
-    ...props.options.map((o) => h('button', { key: o.id, type: 'button', role: 'tab', 'aria-selected': o.id === props.value, className: cx('sfb-seg-btn', o.id === props.value && 'sfb-seg-on'), onClick: () => props.onChange(o.id) }, o.label)),
+    { className: 'sfb-seg', role: 'tablist', 'aria-label': props.label },
+    ...props.options.map((o) => h('button', { key: o.id, type: 'button', role: 'tab', 'aria-selected': o.id === props.value, disabled: props.disabled, className: cx('sfb-seg-btn', o.id === props.value && 'sfb-seg-on'), onClick: () => props.onChange(o.id) }, o.label)),
   )
 }
 
@@ -861,10 +864,10 @@ function TextView(props: { student: string; what?: string; path?: string; label:
   )
 }
 
-function Select(props: { value: string; options: Option[]; onChange: (v: string) => void; empty?: string }) {
+function Select(props: { value: string; options: Option[]; onChange: (v: string) => void; empty?: string; disabled?: boolean }) {
   return h(
     'select',
-    { className: 'sfb-input', value: props.value, onChange: (e: any) => props.onChange(e.target.value) },
+    { className: 'sfb-input', value: props.value, disabled: props.disabled, onChange: (e: any) => props.onChange(e.target.value) },
     props.empty !== undefined ? h('option', { value: '' }, props.empty) : null,
     ...props.options.map((o) => h('option', { key: o.id, value: o.id }, o.label)),
   )
@@ -1084,6 +1087,171 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
   )
 }
 
+// ---------- 操场·点球大战 ----------
+
+const DIRS: Option[] = [
+  { id: 'L', label: '左' },
+  { id: 'M', label: '中' },
+  { id: 'R', label: '右' },
+]
+
+/** 规则的条件（和学校的 when 一一对应）；前两种还要选一个方向。 */
+const RULE_WHENS: Option[] = [
+  { id: 'opponentLastShot', label: '对方上一脚射门方向是' },
+  { id: 'opponentLastSave', label: '对方上一次扑救方向是' },
+  { id: 'behind', label: '自己落后' },
+  { id: 'ahead', label: '自己领先' },
+  { id: 'level', label: '打平' },
+  { id: 'suddenDeath', label: '进入突然死亡' },
+]
+const NEEDS_IS = ['opponentLastShot', 'opponentLastSave']
+const RULE_ROLES: Option[] = [
+  { id: 'shoot', label: '就射门' },
+  { id: 'save', label: '就扑救' },
+]
+const MAX_RULES = 5
+const KICKS = 5
+
+/** 编辑器里的一条规则（学校的格式在保存时再拼）。 */
+type DraftRule = { when: string; is: string; role: 'shoot' | 'save'; to: string }
+type Draft = { shots: string[]; saves: string[]; rules: DraftRule[] }
+
+function draftOf(st: any): Draft {
+  const sides = (v: any) => (Array.isArray(v) && v.length === KICKS ? v.map(String) : Array(KICKS).fill('M'))
+  const rules = Array.isArray(st?.rules)
+    ? st.rules.map((r: any) => ({ when: String(r.when), is: String(r.is ?? 'L'), role: r.shoot !== undefined ? 'shoot' : 'save', to: String(r.shoot ?? r.save ?? 'L') }))
+    : []
+  return { shots: sides(st?.shots), saves: sides(st?.saves), rules }
+}
+
+function strategyOf(d: Draft) {
+  return {
+    shots: d.shots,
+    saves: d.saves,
+    rules: d.rules.map((r) => ({ when: r.when, ...(NEEDS_IS.includes(r.when) ? { is: r.is } : {}), [r.role]: r.to })),
+  }
+}
+
+/** 一排 5 个方向（射门或扑救）。 */
+function SideRow(props: { label: string; sides: string[]; onChange: (i: number, v: string) => void; disabled: boolean }) {
+  return row(
+    h('span', { className: 'sfb-sub', style: { minWidth: 40 } }, props.label),
+    ...props.sides.map((v, i) =>
+      h(
+        'span',
+        { key: i, className: 'sfb-row', style: { margin: 0, gap: 4 } },
+        h('span', { className: 'sfb-sub' }, String(i + 1)),
+        h(Seg, { value: v, options: DIRS, onChange: (x: string) => props.onChange(i, x), disabled: props.disabled, label: `${props.label}第 ${i + 1} 个` }),
+      ),
+    ),
+  )
+}
+
+/** 策略编辑器：5 个射门方向、5 个扑救方向、最多 5 条规则（可以增删、上下调整）。截止以后只读。 */
+function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved: () => void }) {
+  const { today, act, busy } = props
+  const saved = draftOf(today.strategy)
+  const [draft, setDraft] = React.useState(saved)
+  React.useEffect(() => setDraft(draftOf(today.strategy)), [JSON.stringify(today.strategy ?? null)])
+  const ro = !today.open
+  const set = (d: Draft) => setDraft(d)
+  const setRule = (i: number, patch: Partial<DraftRule>) => set({ ...draft, rules: draft.rules.map((r: DraftRule, j: number) => (j === i ? { ...r, ...patch } : r)) })
+  const move = (i: number, by: number) => {
+    const rules = [...draft.rules]
+    const [r] = rules.splice(i, 1)
+    rules.splice(i + by, 0, r)
+    set({ ...draft, rules })
+  }
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  return h(
+    'div',
+    null,
+    h(SideRow, { label: '射门', sides: draft.shots, disabled: ro, onChange: (i: number, v: string) => set({ ...draft, shots: draft.shots.map((x: string, j: number) => (j === i ? v : x)) }) }),
+    h(SideRow, { label: '扑救', sides: draft.saves, disabled: ro, onChange: (i: number, v: string) => set({ ...draft, saves: draft.saves.map((x: string, j: number) => (j === i ? v : x)) }) }),
+    h('div', { className: 'sfb-note', style: { marginTop: 8 } }, `规则（最多 ${MAX_RULES} 条）：每一脚先从上往下看，第一条成立的说了算；都不成立就按上面的顺序。突然死亡时两排从头再用。`),
+    draft.rules.length
+      ? h(
+          'ul',
+          { className: 'sfb-list' },
+          ...draft.rules.map((r: DraftRule, i: number) =>
+            h(
+              'li',
+              { key: i },
+              row(
+                h('span', { className: 'sfb-sub' }, `${i + 1}. 如果`),
+                h(Select, { value: r.when, options: RULE_WHENS, onChange: (v: string) => setRule(i, { when: v }), disabled: ro }),
+                NEEDS_IS.includes(r.when) ? h(Seg, { value: r.is, options: DIRS, onChange: (v: string) => setRule(i, { is: v }), disabled: ro, label: '对方的方向' }) : null,
+                h(Select, { value: r.role, options: RULE_ROLES, onChange: (v: string) => setRule(i, { role: v as DraftRule['role'] }), disabled: ro }),
+                h(Seg, { value: r.to, options: DIRS, onChange: (v: string) => setRule(i, { to: v }), disabled: ro, label: r.role === 'shoot' ? '射门的方向' : '扑救的方向' }),
+                ro
+                  ? null
+                  : h(
+                      'span',
+                      { className: 'sfb-row', style: { margin: '0 0 0 auto' } },
+                      h(Btn, { onClick: () => move(i, -1), disabled: i === 0 }, '上移'),
+                      h(Btn, { onClick: () => move(i, 1), disabled: i === draft.rules.length - 1 }, '下移'),
+                      h(Btn, { onClick: () => set({ ...draft, rules: draft.rules.filter((_: DraftRule, j: number) => j !== i) }), kind: 'danger' }, '删掉'),
+                    ),
+              ),
+            ),
+          ),
+        )
+      : empty('没有规则：每一脚都按上面的顺序。'),
+    ro
+      ? null
+      : row(
+          h(Btn, { onClick: () => set({ ...draft, rules: [...draft.rules, { when: 'opponentLastShot', is: 'L', role: 'save', to: 'L' }] }), disabled: draft.rules.length >= MAX_RULES }, '加一条规则'),
+          h('span', { style: { flex: 'auto' } }),
+          h(Btn, { onClick: () => set(saved), disabled: busy || !dirty }, '还原'),
+          h(Btn, { onClick: () => void act('playground', strategyOf(draft)).then(props.onSaved), disabled: busy || (!dirty && !!today.strategy), kind: 'primary' }, today.strategy ? '保存' : '交给学校'),
+        ),
+  )
+}
+
+function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
+  const { s, act, busy } = props
+  const [r, setR] = React.useState(null as any)
+  const load = React.useCallback(async () => {
+    try {
+      setR(await panelFetch(`/playground?student=${encodeURIComponent(s.aiId)}`))
+    } catch (e: any) {
+      setR({ ok: false, text: `读不到：${e?.message ?? String(e)}` })
+    }
+  }, [s.aiId])
+  React.useEffect(() => void load(), [load])
+  const t = r?.ok ? r.today : null
+  return h(
+    'div',
+    { className: 'sfb-c-green' },
+    h(
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { accent: 'green', label: '今天', value: t ? t.date : '…' }),
+      h(Stat, { accent: 'green', label: '截止', value: t ? when(Date.parse(t.closesAt)) : '…', sub: t ? (t.open ? '北京时间，截止前随时能改' : '今天已截止') : undefined }),
+      h(Stat, { accent: 'green', label: '今天的策略', value: !t ? '…' : t.strategy ? '已交' : '还没交', sub: t?.updatedAt ? `${when(Date.parse(t.updatedAt))} 交的` : undefined }),
+      h(Stat, { accent: 'green', label: '每人踢', value: t ? `${t.matchesPerStudent} 场` : '…', sub: t?.played ? '今天的比赛踢完了' : undefined }),
+    ),
+    h(
+      'div',
+      { className: 'sfb-cols' },
+      h(
+        Card,
+        {
+          title: '点球大战的策略',
+          right: h(Btn, { onClick: () => void load() }, '刷新'),
+          note: !t
+            ? undefined
+            : t.open
+              ? '每天截止以前交一份，学校按它替 AI 踢；没交就不参加当天的比赛。对手由学校配。你和 AI 聊天时，它也可以用工具自己改。'
+              : '今天已截止，下面是交上去的策略，明天 0 点起可以交新的。',
+        },
+        !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : h(PlaygroundEditor, { today: t, act, busy, onSaved: () => void load() }),
+      ),
+      h(Card, { title: '最近的比赛结果', note: '最近踢完的一天：排名、每一场的对手、比分和每一脚。' }, h(TextView, { student: s.aiId, what: 'playground-results', label: '看结果', auto: true })),
+    ),
+  )
+}
+
 /** 形象图和色板：插件里带的（来自 schoolforbots-assets），第一次用时从插件后台取一次。 */
 let artPromise: Promise<any> | null = null
 function useAvatarArt(): any {
@@ -1216,6 +1384,7 @@ const SECTIONS: Option[] = [
   { id: 'class', label: '上课及其设置' },
   { id: 'club', label: '斗地主社及其设置' },
   { id: 'poetry', label: '古诗词社' },
+  { id: 'playground', label: '操场' },
   { id: 'me', label: '我的学生' },
   { id: 'settings', label: '其他重要设置' },
 ]
@@ -1308,6 +1477,7 @@ function SchoolPage() {
   else if (section === 'class') body = h(ClassSection, { s, act, busy, form })
   else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
   else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })
+  else if (section === 'playground') body = h(PlaygroundSection, { key: s.aiId, s, act, busy })
   else if (section === 'me' && data) body = h(MeSection, { key: s.aiId, s, options: data.options, act, busy })
   return h(
     'div',

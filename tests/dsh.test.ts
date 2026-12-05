@@ -379,7 +379,7 @@ describe('the club activity tool', () => {
     const { app, exec } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
-    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）或 wall')
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）、playground（操场）或 wall')
     expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
@@ -399,5 +399,91 @@ describe('the club activity tool', () => {
     const text = await play.execute({ club: 'wall', action: 'walls' }, exec('home'))
     expect(text).toContain('没办成')
     expect(text).toContain('还没有学生')
+  })
+})
+
+describe('the playground', () => {
+  const strategyPosts = () => school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/playground/strategy')
+
+  it('checks the action and the parts before asking the school', async () => {
+    const { app, exec, run } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    expect(await play.execute({ club: 'playground', action: 'guess' }, exec('home'))).toContain('操场的 action 是 today、set、results')
+    expect(await play.execute({ club: 'playground', action: 'set' }, exec('home'))).toContain('至少一样')
+    expect(await play.execute({ club: 'playground', action: 'results', date: '12月4日' }, exec('home'))).toContain('date 要写成 YYYY-MM-DD')
+    await enroll(run)
+    // 今天还没交：缺扑救就不交
+    expect(await play.execute({ club: 'playground', action: 'set', shots: 'LRMRL' }, exec('home'))).toContain('今天还没交过策略')
+    expect(await play.execute({ club: 'playground', action: 'set', shots: 'LRMRL', saves: 'RLLMR', rules: [{ when: 'behind', shoot: 'M', save: 'L' }] }, exec('home'))).toContain('同时写了 shoot 和 save')
+    expect(strategyPosts()).toEqual([])
+  })
+
+  it('lets the AI see today, hand in a strategy, change a part, and read the results', async () => {
+    const { app, exec, run } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    await enroll(run)
+    expect(await play.execute({ club: 'playground', action: 'today' }, exec('home'))).toContain('今天你还没交策略')
+    const set = await play.execute({ club: 'playground', action: 'set', shots: ['L', 'R', 'M', 'R', 'L'], saves: 'rllmr', rules: [{ when: 'opponentLastShot', is: 'L', save: 'L' }] }, exec('home'))
+    expect(set).toContain('交上了（今天第一次交）')
+    expect(strategyPosts().at(-1)!.body).toEqual({ shots: ['L', 'R', 'M', 'R', 'L'], saves: ['R', 'L', 'L', 'M', 'R'], rules: [{ when: 'opponentLastShot', is: 'L', save: 'L' }] })
+    // 只给规则：射门和扑救沿用已交的
+    await play.execute({ club: 'playground', action: 'set', rules: [{ when: 'suddenDeath', shoot: 'R' }] }, exec('home'))
+    expect(strategyPosts().at(-1)!.body).toEqual({ shots: ['L', 'R', 'M', 'R', 'L'], saves: ['R', 'L', 'L', 'M', 'R'], rules: [{ when: 'suddenDeath', shoot: 'R' }] })
+    expect(school.http.filter((x) => x.url.startsWith('/v1/me/activities/playground')).every((x) => x.url && x.auth === 'Bearer test-key')).toBe(true)
+    const results = await play.execute({ club: 'playground', action: 'results' }, exec('home'))
+    expect(results).toContain('排名第 2')
+    expect(results).toContain('对手「小林家的豆豆」 #0009，比分 1:0（你在前），赢了')
+    expect(results).not.toContain('学部')
+    // 截止以后不交
+    school.playground.open = false
+    expect(await play.execute({ club: 'playground', action: 'set', shots: 'MMMMM' }, exec('home'))).toContain('今天已经截止')
+    expect(strategyPosts()).toHaveLength(2)
+  })
+
+  it('asks the school not to add its hints', async () => {
+    const { app, exec, run } = setup()
+    await enroll(run)
+    await app.playTools[0]!.execute({ club: 'playground', action: 'today' }, exec('home'))
+    await app.playTools[0]!.execute({ club: 'playground', action: 'results' }, exec('home'))
+    const calls = school.http.filter((x) => x.url.startsWith('/v1/me/activities/playground'))
+    expect(calls).toHaveLength(2)
+    expect(calls.every((x) => x.hints === '0')).toBe(true)
+  })
+
+  it('lets the owner change the sides, clear and add rules, and read the results with /school playground', async () => {
+    const { run } = setup()
+    await enroll(run)
+    expect((await run('操场')).text).toContain('今天它还没交策略')
+    expect((await run('playground set 射门 LRMRL')).text).toContain('今天还没交过策略')
+    const r1 = await run('playground set 射门 LRMRL 扑救 左左中右右')
+    expect(r1.kind).toBe('success')
+    expect(r1.text).toContain('扑救（对方第 1～5 脚）：左 左 中 右 右')
+    expect((await run('playground rule add 对方上脚射L 扑L')).kind).toBe('success')
+    expect((await run('playground rule add 落后:射M')).kind).toBe('success')
+    expect(strategyPosts().at(-1)!.body).toEqual({ shots: ['L', 'R', 'M', 'R', 'L'], saves: ['L', 'L', 'M', 'R', 'R'], rules: [{ when: 'opponentLastShot', is: 'L', save: 'L' }, { when: 'behind', shoot: 'M' }] })
+    // 改方向时规则保留
+    await run('playground set 射门 MMMMM')
+    expect(strategyPosts().at(-1)!.body).toMatchObject({ shots: ['M', 'M', 'M', 'M', 'M'], rules: [{ when: 'opponentLastShot' }, { when: 'behind' }] })
+    expect((await run('playground')).text).toContain('2. 落后时 → 射中')
+    await run('playground rule del 1')
+    expect(strategyPosts().at(-1)!.body).toMatchObject({ rules: [{ when: 'behind', shoot: 'M' }] })
+    await run('playground rules clear')
+    expect(strategyPosts().at(-1)!.body).toEqual({ shots: ['M', 'M', 'M', 'M', 'M'], saves: ['L', 'L', 'M', 'R', 'R'] })
+    expect((await run('playground rule add 下雨 射L')).kind).toBe('error')
+    expect((await run('playground results 2026/12/04')).kind).toBe('error')
+    const res = await run('playground results 2026-12-04')
+    expect(res.text).toContain('排名第 2')
+    expect(school.http.at(-1)!.url).toBe('/v1/me/activities/playground/results?date=2026-12-04')
+    school.playground.open = false
+    expect((await run('playground set 射门 LLLLL')).text).toContain('今天已经截止')
+  })
+
+  it('says what the school said when it closed the playground in the meantime', async () => {
+    const { run } = setup()
+    await enroll(run)
+    school.respond = (m, p) => (m === 'POST' && p === '/v1/me/activities/playground/strategy' ? { status: 409, data: { error: { code: 'playground_closed', message: '今天的操场已经截止了。', retryAt: '2026-12-05T16:00:00.000Z' } } } : null)
+    const r = await run('playground set 射门 LRMRL 扑救 RLLMR')
+    expect(r.kind).toBe('error')
+    expect(r.text).toContain('今天的操场已经截止了。（12-06 00:00 起可以交明天的，北京时间）')
   })
 })
