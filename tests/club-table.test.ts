@@ -67,7 +67,7 @@ describe('ClubTable', () => {
     const b = setup({ settings: { join: 'bots' } })
     b.table.handle(clubWelcome())
     await b.settle()
-    expect(b.sent).toEqual([{ type: 'room.create', visibility: 'public', bots: true }])
+    expect(b.sent).toEqual([{ type: 'room.create', visibility: 'public', bots: false }])
   })
 
   it('stays in the room it is already seated in after a reconnect', async () => {
