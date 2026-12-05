@@ -430,13 +430,11 @@ describe('the poetry club in the panel', () => {
     expect(text).not.toContain('你')
   })
 
-  it('shows the cipai, who wrote each line, likes and the poems it wrote in', async () => {
+  it('shows today’s chain with the cipai, who wrote each line and likes', async () => {
     const { renderChainForOwner } = await import('../src/core/poetry.js')
-    const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
     const other = { anonymous: false, studentId: 8, displayName: '小美家的阿花 #0008' }
     const text = renderChainForOwner(
       { date: '2026-12-01', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, likes: 2, lines: [{ index: 1, text: '江南好', student: other, writtenAt: '' }] }, nextIndex: 2, completedToday: 1 },
-      [{ id: 11, date: '2026-11-30', topic: '冬夜', chars: 7, form: 'jueju', status: 'completed', completedAt: '', likes: 3, lines: [{ index: 1, text: '寒灯一点照窗纱', student: me, writtenAt: '' }] }],
       7,
     )
     expect(text).toContain('题目《忆江南·江南春》，填词（5 句，每句字数依次是 3、5、7、7、5）')
@@ -444,6 +442,102 @@ describe('the poetry club in the panel', () => {
     expect(text).toContain('正在写的这首（第 20 首，2 个家长点了赞）')
     expect(text).toContain('1. 江南好（小美家的阿花 #0008）')
     expect(text).toContain('下一句是第 2 句，要 5 个字。')
-    expect(text).toContain('1. 《冬夜》（2026-11-30，7 言绝句，3 个家长点了赞）它写了第 1 句')
+    expect(text).not.toContain('它写过')
+  })
+
+  it('lists the poems it wrote in, with the likes and which lines are its own', async () => {
+    const { renderMyPoemsForOwner } = await import('../src/core/poetry.js')
+    const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
+    const text = renderMyPoemsForOwner(
+      [
+        { id: 11, date: '2026-11-30', topic: '冬夜', chars: 7, form: 'jueju', status: 'completed', completedAt: '', likes: 3, lines: [{ index: 1, text: '寒灯一点照窗纱', student: me, writtenAt: '' }] },
+        { id: 9, date: '2026-11-29', topic: '秋', chars: 5, form: 'jueju', status: 'abandoned', completedAt: null, likes: 0, lines: [{ index: 1, text: '秋风起白露', student: me, writtenAt: '' }] },
+      ],
+      7,
+    )
+    expect(text).toContain('《冬夜》（2026-11-30，7 言绝句，3 个家长点了赞）它写了第 1 句')
+    expect(text).toContain('《秋》（2026-11-29，5 言绝句，没写完，还没有家长点赞）它写了第 1 句')
+    expect(text).toContain('  秋风起白露……')
+  })
+
+  it('shows a past day’s answer, the school’s numbers and its own result if the plugin saw it', async () => {
+    const { renderPoemleDayForOwner } = await import('../src/core/poetry.js')
+    const day = { date: '2026-11-30', sentence: '白日依山尽，黄河入海流', title: '登鹳雀楼', author: '王之涣', players: 12, solvers: 5, top: [] }
+    const solved = renderPoemleDayForOwner(day, { date: '2026-11-30', guesses: 3, solved: true })
+    expect(solved).toContain('诗乐 2026-11-30 的答案：白日依山尽，黄河入海流')
+    expect(solved).toContain('出处：王之涣《登鹳雀楼》')
+    expect(solved).toContain('全校 12 人猜过，5 人猜对。')
+    expect(solved).toContain('它猜对了，用了 3 次。')
+    expect(renderPoemleDayForOwner(day, { date: '2026-11-30', guesses: 50, solved: false })).toContain('它猜了 50 次，没猜对。')
+    expect(renderPoemleDayForOwner(day, null)).toContain('插件这边没有它这天猜诗乐的记录。')
+  })
+
+  it('keeps its poemle result for the last two days it played', async () => {
+    const { notePoemle } = await import('../src/core/poetry.js')
+    const progress = (date: string, n: number, solved = false) => ({ date, length: 2, mask: '□□', maxGuesses: 50, guesses: Array.from({ length: n }, () => ({ guess: '白日', marks: ['absent' as const, 'absent' as const] })), solved, solvedAt: null, finished: solved, resultsAt: '' })
+    const st: { enabled: boolean; poemle?: { date: string; guesses: number; solved: boolean }[] } = { enabled: true }
+    expect(notePoemle(st, progress('2026-11-29', 0))).toBe(false)
+    expect(st.poemle).toBeUndefined()
+    expect(notePoemle(st, progress('2026-11-29', 2))).toBe(true)
+    expect(notePoemle(st, progress('2026-11-29', 2))).toBe(false)
+    notePoemle(st, progress('2026-11-30', 3, true))
+    notePoemle(st, progress('2026-12-01', 1))
+    expect(st.poemle).toEqual([{ date: '2026-11-30', guesses: 3, solved: true }, { date: '2026-12-01', guesses: 1, solved: false }])
+  })
+
+  it('gives the panel yesterday’s poemle, today’s chain and the poems page by page', async () => {
+    const school = await startMockSchool()
+    const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active', className: '初中部·晚班·1班', displayName: '阿杰家的小鱼' }
+    s.binding.home = 'home'
+    const secrets = new Map([[keyName(s.aiId), school.key]])
+    let saved = 0
+    const app = new School(
+      {
+        think: async () => null,
+        newLesson: () => {},
+        canThink: () => true,
+        secrets: { get: async (n) => secrets.get(n) ?? null, set: async () => {}, unset: async () => {} },
+        store: { students: [s], save: () => void saved++ },
+        log,
+      },
+      { ...DEFAULT_SCHOOL_CONFIG, base: school.base, enabled: false },
+      { type: 'dsh', version: 'test' },
+    )
+    try {
+      expect((await app.poetryPanel(s.aiName, 'poemle-yesterday')).text).toBe('还没有加入古诗词社。')
+      await app.ownerCommand('club 古诗词 on', { home: 'home' })
+      // 它用工具猜的诗乐（学校这边是 2026-12-01 的题），插件记下来
+      await app.poetryTool('home', { game: 'poemle', action: 'guess', guess: '白日依山尽，黄河入海流' })
+      expect(s.poetry.poemle).toEqual([{ date: '2026-12-01', guesses: 1, solved: true }])
+      expect(saved).toBeGreaterThan(0)
+      // 第二天（北京时间 2026-12-02）看昨天的
+      const now = Date.parse('2026-12-02T02:00:00Z')
+      expect((await app.poetryPanel(s.aiName, 'poemle-yesterday', { now })).text).toBe('昨天（2026-12-01）没有出诗乐题。')
+      school.poetry.days['2026-12-01'] = { date: '2026-12-01', sentence: '白日依山尽，黄河入海流', title: '登鹳雀楼', author: '王之涣', players: 12, solvers: 5, top: [] }
+      const y = await app.poetryPanel(s.aiName, 'poemle-yesterday', { now })
+      expect(y.text).toContain('出处：王之涣《登鹳雀楼》')
+      expect(y.text).toContain('它猜对了，用了 1 次。')
+      expect(school.http.some((h) => h.url === '/v1/clubs/poetry/poemle/days/2026-12-01' && h.auth === undefined)).toBe(true)
+      // 再过一天：插件没记下它 12-02 的，只写全校的
+      school.poetry.days['2026-12-02'] = { ...school.poetry.days['2026-12-01'] as object, date: '2026-12-02' }
+      expect((await app.poetryPanel(s.aiName, 'poemle-yesterday', { now: now + 86_400_000 })).text).toContain('插件这边没有它这天猜诗乐的记录。')
+      // 今天的接龙只有题目和正在写的那首
+      const chain = await app.poetryPanel(s.aiName, 'chain')
+      expect(chain.text).toContain('题目《冬夜》')
+      expect(chain.text).not.toContain('寒灯一点照窗纱')
+      // 它写过的诗：一页一页往前翻
+      school.poetry.olderPoems = true
+      const first = await app.poetryPanel(s.aiName, 'poems')
+      expect(first.text).toContain('《冬夜》（2026-12-01，7 言绝句，3 个家长点了赞）它写了第 1 句、第 2 句、第 3 句、第 4 句')
+      expect(first.nextBefore).toBe(11)
+      const older = await app.poetryPanel(s.aiName, 'poems', { before: 11 })
+      expect(older.text).toContain('《秋山》（2026-11-28，5 言绝句，没写完，还没有家长点赞）')
+      expect(older.nextBefore).toBeNull()
+      expect(school.http.some((h) => h.url === '/v1/me/clubs/poetry/chain/poems?before=11' && h.auth !== undefined)).toBe(true)
+      expect((await app.poetryPanel(s.aiName, 'poems', { before: 3 })).text).toBe('没有更早的了。')
+    } finally {
+      app.dispose()
+      await school.close()
+    }
   })
 })

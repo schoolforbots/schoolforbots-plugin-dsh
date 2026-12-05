@@ -66,6 +66,28 @@ describe('the panel API', () => {
   })
 })
 
+describe('the poetry club in the panel', () => {
+  it('asks the school for each card directly, and only the poems page takes before', async () => {
+    const { school, commands } = fakeSchool()
+    const asked: unknown[] = []
+    ;(school as unknown as { poetryPanel: (...a: unknown[]) => unknown }).poetryPanel = async (...a: unknown[]) => (asked.push(a), { ok: true, text: '诗', nextBefore: 9 })
+    for (const what of ['poetry-poemle', 'poetry-poemle-yesterday', 'poetry-chain', 'poetry-poems']) expect((await call(school, 'GET', `/schoolforbots/api/view?student=ai-1&what=${what}`)).status).toBe(200)
+    expect((await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=poetry-poems&before=11')).body).toEqual({ ok: true, text: '诗', nextBefore: 9 })
+    expect((await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=poetry-poems&before=x')).status).toBe(400)
+    expect((await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=poetry-poems&before=0')).status).toBe(400)
+    expect((await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=poetry-chain&before=11')).status).toBe(400)
+    expect((await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=toString')).status).toBe(400)
+    expect(asked).toEqual([
+      ['小鱼', 'poemle', {}],
+      ['小鱼', 'poemle-yesterday', {}],
+      ['小鱼', 'chain', {}],
+      ['小鱼', 'poems', {}],
+      ['小鱼', 'poems', { before: 11 }],
+    ])
+    expect(commands).toEqual([])
+  })
+})
+
 describe('turning a panel action into a command', () => {
   it('builds the same command the owner would type', () => {
     expect(actionCommand('club-on', { club: 'poetry' }, options)).toBe('club 古诗词 on')

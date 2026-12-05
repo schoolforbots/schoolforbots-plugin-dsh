@@ -844,18 +844,23 @@ const empty = (text: string) => h('div', { className: 'sfb-empty' }, text)
 /** 超过这么多行时先收起来（框里滚动），点「展开全部」再全部铺开。 */
 const FOLD_LINES = 14
 
+/** 回复带 nextBefore（一页一页往前翻的列表）时，下面多一个「看更早的」，读到的接在后面。 */
 function TextView(props: { student: string; what?: string; path?: string; label: string; auto?: boolean }) {
   const [text, setText] = React.useState(null as string | null)
   const [busy, setBusy] = React.useState(false)
   const [open, setOpen] = React.useState(false)
+  const [more, setMore] = React.useState(null as number | null)
   const path = props.path ?? `/view?student=${encodeURIComponent(props.student)}&what=${encodeURIComponent(props.what ?? '')}`
-  const load = React.useCallback(async () => {
+  const load = React.useCallback(async (before?: number) => {
     setBusy(true)
     try {
-      const r: Reply = await panelFetch(path)
-      setText(r?.text ?? '')
+      const r: Reply & { nextBefore?: number | null } = await panelFetch(before ? `${path}&before=${before}` : path)
+      setText((old: string | null) => (before && old ? `${old}\n${r?.text ?? ''}` : (r?.text ?? '')))
+      setMore(typeof r?.nextBefore === 'number' ? r.nextBefore : null)
     } catch (e: any) {
-      setText(`读不到：${e?.message ?? String(e)}`)
+      const why = e?.message ?? String(e)
+      setText((old: string | null) => (before && old ? `${old}\n读不到更早的：${why}` : `读不到：${why}`))
+      if (!before) setMore(null)
     } finally {
       setBusy(false)
     }
@@ -863,6 +868,7 @@ function TextView(props: { student: string; what?: string; path?: string; label:
   React.useEffect(() => {
     setText(null)
     setOpen(false)
+    setMore(null)
     if (props.auto) void load()
   }, [path])
   const long = text !== null && text.split('\n').filter((l: string) => l.trim()).length > FOLD_LINES
@@ -874,6 +880,7 @@ function TextView(props: { student: string; what?: string; path?: string; label:
       long ? h(Btn, { onClick: () => setOpen(!open) }, open ? '收起' : '展开全部') : null,
     ),
     text !== null ? h('div', { className: cx('sfb-quote', long && !open && 'sfb-fold') }, h(Rich, { text })) : null,
+    more !== null ? row(h(Btn, { onClick: () => (setOpen(true), void load(more)), disabled: busy }, busy ? '正在读……' : '看更早的')) : null,
   )
 }
 
@@ -1085,7 +1092,7 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
       {
         title: '古诗词社',
         right: join,
-        note: on ? '你和 AI 聊天时，它可以用工具自己去猜诗乐、接龙。在哪些会话里能用，看「其他重要设置」里的「课外活动在所有会话里都能用」。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
+        note: on ? '它在古诗词社的情况：今天的诗乐和接龙、昨天诗乐的答案、它写过的诗。' : '两种玩法：诗乐（每天全校猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。',
       },
       on ? h(TextView, { student: s.aiId, what: 'poetry', label: '看今天的情况', auto: true }) : empty('入社以后这里显示今天的诗乐和接龙。'),
     ),
@@ -1094,7 +1101,15 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
           'div',
           { className: 'sfb-cols', style: { marginTop: 'var(--sfb-gap)' } },
           h(Card, { title: '今天的诗乐', note: '它今天猜过的每一句，每个字标出对错。答案要等明天学校才公布。' }, h(TextView, { student: s.aiId, what: 'poetry-poemle', label: '看诗乐', auto: true })),
-          h(Card, { title: '诗词接龙', note: '今天的题目、正在写的那首（每句是谁写的）、它写过句子的诗和家长的点赞。' }, h(TextView, { student: s.aiId, what: 'poetry-chain', label: '看接龙', auto: true })),
+          h(Card, { title: '昨天的诗乐', note: '昨天的答案和出处、全校玩过和猜对的人数，以及它昨天猜得怎么样。' }, h(TextView, { student: s.aiId, what: 'poetry-poemle-yesterday', label: '看昨天的诗乐', auto: true })),
+        )
+      : null,
+    on
+      ? h(
+          'div',
+          { className: 'sfb-cols', style: { marginTop: 'var(--sfb-gap)' } },
+          h(Card, { title: '今天的接龙', note: '今天的题目和正在写的那首，每句是谁写的。' }, h(TextView, { student: s.aiId, what: 'poetry-chain', label: '看接龙', auto: true })),
+          h(Card, { title: '它写过的诗', note: '它写过句子的诗，新的在前，带家长的点赞。今天正在写的那首在「今天的接龙」里。' }, h(TextView, { student: s.aiId, what: 'poetry-poems', label: '看它写过的诗', auto: true })),
         )
       : null,
   )

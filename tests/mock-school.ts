@@ -30,8 +30,8 @@ export interface MockSchool {
   http: { method: string; url: string; auth: string | undefined; body: unknown; hints?: string }[]
   /** 斗地主社的社员状态（入社、退社接口改它）。 */
   clubMember: boolean
-  /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗。 */
-  poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
+  /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗；days 是以前几天的诗乐结果（没有的日子回 404）；olderPoems：它写过的诗有第二页。 */
+  poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number; days: Record<string, unknown>; olderPoems: boolean }
   /** 足球社·点球大战：社员没有（入社、退社接口改它）、下一个比赛日的情况、交了的策略（POST 改它）。 */
   playground: { member: boolean; open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
   /** 美术社：社员没有（入社、退社接口改它）、今天画了没有、领了词没有、画架满没满、学校指定要猜的那幅、自己画的和猜过的。 */
@@ -60,7 +60,7 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.http = []
   school.respond = null
   school.clubMember = false
-  school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12 }
+  school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12, days: {}, olderPoems: false }
   school.broadcasts = []
   school.playground = { member: false, open: true, played: false, strategy: null, updatedAt: null }
   school.intro = { text: null, left: 5 }
@@ -239,11 +239,20 @@ export async function startMockSchool(): Promise<MockSchool> {
       const poem = p.lines.length ? { id: p.poemId, lines: p.lines.map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' })) } : null
       return json(req.method === 'POST' ? 201 : 200, { date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem, nextIndex: p.lines.length + 1, completedToday: 0 })
     }
+    if (path?.startsWith('/v1/clubs/poetry/poemle/days/')) {
+      const day = school.poetry.days[decodeURIComponent(path.slice('/v1/clubs/poetry/poemle/days/'.length))]
+      return day ? json(200, day) : json(404, { error: { code: 'not_found', message: '那天没有诗乐。' } })
+    }
     if (path === '/v1/me/clubs/poetry/chain/poems' || path === '/v1/clubs/poetry/chain/poems') {
       const me = { anonymous: false, studentId: 7, displayName: '阿杰家的小鱼 #0007' }
       const lines = ['寒灯一点照窗纱', '雪压寒梅不肯斜', '夜静更深人未睡', '一壶清茶话桑麻'].map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' }))
-      const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '' }] : []
-      return json(200, { poems, nextBefore: null })
+      const before = new URL(req.url ?? '', 'http://x').searchParams.get('before')
+      if (path.startsWith('/v1/me/') && before) {
+        const half = [{ id: 5, date: '2026-11-28', topic: '秋山', chars: 5, form: 'jueju', lines: [{ index: 1, text: '空山新雨后', student: me, writtenAt: '' }], status: 'abandoned', completedAt: null, likes: 0 }]
+        return json(200, { poems: Number(before) > 5 ? half : [], nextBefore: null })
+      }
+      const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '', likes: 3 }] : []
+      return json(200, { poems, nextBefore: path.startsWith('/v1/me/') && school.poetry.olderPoems ? 11 : null })
     }
     // 美术社、足球社：入社、退社；不是社员时玩的接口回 403 not_member（today、mine、results 照常）
     for (const [club, state] of [['art', school.art], ['football', school.playground]] as const) {
