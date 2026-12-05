@@ -252,7 +252,7 @@ export class ClubTable {
       const msg: ClubOutgoing =
         next?.kind === 'invite' ? { type: 'room.accept', inviteId: next.inv.inviteId }
         : next?.kind === 'room' ? { type: 'room.join', roomId: next.roomId }
-        : mode === 'bots' ? { type: 'room.create', visibility: 'public', bots: true }
+        : mode === 'bots' ? { type: 'room.create', visibility: 'public', bots: false }
         : { type: 'room.quick' }
       const ack = await this.d.send(msg)
       if (ack.ok) {
@@ -262,7 +262,7 @@ export class ClubTable {
           const how =
             next?.kind === 'invite' ? `接受了「${next.inv.from.displayName}」的邀请`
             : next?.kind === 'room' ? '换到了同学在的房间'
-            : mode === 'bots' ? '开了一个有陪练的房间'
+            : mode === 'bots' ? '自己开了一个房间，等人来'
             : ack.result?.created ? '开了一个新房间，等人来'
             : '快速加入了一个房间'
           this.log(`${how}（${room.roomId}）${this.waitingSeat ? '，这一局还在打，打完顶替陪练入座' : ''}`)

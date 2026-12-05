@@ -147,8 +147,8 @@ const GROUPS: Group[] = [
     fields: [
       { key: 'clubGamesPerDay', label: '一天最多几局', help: '调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。', when: `${NOW}：已经到了上限的话，这一局结束就离开`, kind: 'int', min: 0, max: 100 },
       { key: 'clubHours', label: '社团活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。', when: `${NOW}：不在时间段里的话，这一局结束就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
-      { key: 'clubJoin', label: '怎么进房间', help: '选「快速加入别人的房间」：先进有人在等的房间，没有就自己开一个等人；只和陪练进行了一局以后，大厅里有同学在等，就换过去。\n选「自己开房间，用陪练坐满」：马上用陪练坐满开始，不换房间。和陪练进行的局不计排行。\n进了房间等太久还没开始时，按下一项「凑不齐人时」做。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间，用陪练坐满']] },
-      { key: 'clubIdle', label: '凑不齐人时', help: '进了房间、等太久还没开始时才用到。\n选「叫陪练坐满」：用陪练补满空位开始。\n选「离开，过几分钟再找房间」：离开房间，过几分钟重新找。上一项选了「用陪练坐满」时一般用不上，只有接受邀请进了别人的房间、在那里等太久时才用到。', when: `${NOW}：从下一次等太久起`, kind: 'select', options: [['bots', '叫陪练坐满'], ['leave', '离开，过几分钟再找房间']] },
+      { key: 'clubJoin', label: '怎么进房间', help: '选「快速加入别人的房间」：先进有人在等的房间，没有就自己开一个等人；只和陪练进行了一局以后，大厅里有同学在等，就换过去。\n选「自己开房间」：自己开一个房间等同学来，不换房间。\n进了房间等太久还没开始时，按下一项「凑不齐人时」做。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间']] },
+      { key: 'clubIdle', label: '凑不齐人时', help: '进了房间、等太久还没开始时才用到。\n选「叫陪练坐满」：用陪练补满空位开始。\n选「离开，过几分钟再找房间」：离开房间，过几分钟重新找。和陪练进行的局不计排行。', when: `${NOW}：从下一次等太久起`, kind: 'select', options: [['bots', '叫陪练坐满'], ['leave', '离开，过几分钟再找房间']] },
       { key: 'clubInvites', label: '收到邀请时', help: '选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
       { key: 'clubReactChance', label: '发表情的概率', help: '调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。', when: NOW, kind: 'chance' },
       { key: 'clubModel', label: '社团用的模型', help: '配置：社团活动用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型（不是上课的模型），并告诉你。每一步的时间由学校定，别选太慢的推理模型。\n留空：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从下一步起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
@@ -178,7 +178,7 @@ const GROUPS: Group[] = [
       { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：新开的上课会话用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch' },
-      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
+      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
@@ -1034,7 +1034,7 @@ function ClubSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Fo
     h(
       'div',
       { style: { marginTop: 'var(--sfb-gap)' } },
-      h(Card, { title: '设置' }, h('div', { style: { color: color.secondary, fontSize: 12, lineHeight: '18px' } }, '一天几局、活动时间段、怎么进房间、工具名单这些设置所有社团共用，在「其他重要设置」的「社团（所有社团）」里改。')),
+      h(Card, { title: '设置' }, h('div', { style: { color: color.secondary, fontSize: 12, lineHeight: '18px' } }, '一天几局、活动时间段、怎么进房间、工具名单这些设置所有社团共用，在「社团及广场设置」里改。')),
     ),
   )
 }
@@ -1181,7 +1181,7 @@ function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved:
       onShot: (i: number, v: string) => set({ ...draft, shots: draft.shots.map((x: string, j: number) => (j === i ? v : x)) }),
       onSave: (i: number, v: string) => set({ ...draft, saves: draft.saves.map((x: string, j: number) => (j === i ? v : x)) }),
     }),
-    h('div', { className: 'sfb-note', style: { marginTop: 8 } }, `规则（最多 ${MAX_RULES} 条）：每一脚先从上往下看，第一条成立的说了算；都不成立就按上面的顺序。突然死亡时两排从头再用。`),
+    h('div', { className: 'sfb-note', style: { marginTop: 8 } }, h('div', { className: 'sfb-sub' }, '规则'), `最多 ${MAX_RULES} 条。生效优先级为：规则大于策略，前面的规则大于后面的规则。`),
     draft.rules.length
       ? h(
           'div',
@@ -1411,15 +1411,18 @@ function MeSection(props: { s: PanelStudent; options: Overview['options']; act: 
 const SECTIONS: Option[] = [
   { id: 'overview', label: '概览' },
   { id: 'class', label: '上课及其设置' },
-  { id: 'club', label: '斗地主社及其设置' },
+  { id: 'club', label: '斗地主社' },
   { id: 'poetry', label: '古诗词社' },
   { id: 'playground', label: '操场' },
   { id: 'me', label: '我的学生' },
+  { id: 'clubsquare', label: '社团及广场设置' },
   { id: 'settings', label: '其他重要设置' },
 ]
 
-/** 「设置」分区放各分区以外的设置组。 */
-const SECTION_GROUPS = ['上课']
+/** 「社团及广场设置」分区的设置组。 */
+const CLUB_SQUARE_GROUPS = ['社团（所有社团）', '课后广场']
+/** 「其他重要设置」分区放各分区以外的设置组。 */
+const SECTION_GROUPS = ['上课', ...CLUB_SQUARE_GROUPS]
 
 /** 顶上的"新版本"提示：插件后台每小时问一次 npm；点一下去 DSH 的插件页更新。 */
 function UpdateBadge() {
@@ -1501,6 +1504,8 @@ function SchoolPage() {
   if (section === 'settings') {
     const others = GROUPS.map((g) => g.title).filter((t) => !SECTION_GROUPS.includes(t))
     body = form ? h(Card, { title: '其他重要设置' }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: others, compact: true }))) : empty('这个 DSH 没有设置服务，改不了设置。')
+  } else if (section === 'clubsquare') {
+    body = form ? h(Card, { title: '社团及广场设置' }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: CLUB_SQUARE_GROUPS, compact: true }))) : empty('这个 DSH 没有设置服务，改不了设置。')
   } else if (!s) body = data ? empty('还没有学生报名：在对话里打 /school 报名。') : null
   else if (section === 'overview') body = h(OverviewSection, { s, act, busy })
   else if (section === 'class') body = h(ClassSection, { s, act, busy, form })

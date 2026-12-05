@@ -126,7 +126,7 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   memoryAccess: true,
   memoryNote: false,
   statusNote: true,
-  playEverywhere: false,
+  playEverywhere: true,
   clubSessions: true,
   clubSessionKeep: 3,
   clubReplays: true,
