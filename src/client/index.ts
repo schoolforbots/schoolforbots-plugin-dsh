@@ -179,7 +179,7 @@ const GROUPS: Group[] = [
       { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：新开的上课会话用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch' },
-      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
+      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、美术社、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
@@ -558,6 +558,11 @@ textarea.sfb-input{width:100%;box-sizing:border-box;resize:vertical;line-height:
 .sfb-pg-rule-head .sfb-pg-tools{display:flex;gap:6px;margin-left:auto}
 .sfb-pg-rule-body{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center}
 .sfb-pg-rule-body .sfb-pg-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sfb-art-grid{flex:none;display:grid;grid-template-columns:repeat(16,1fr);width:192px;height:192px;border:var(--sfb-line);border-radius:6px;overflow:hidden}
+.sfb-art-grid>span{display:block}
+.sfb-art-grid-sm{width:96px;height:96px;border-radius:4px}
+.sfb-art-item{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
+.sfb-art-item>div:last-child{flex:1;min-width:160px}
 .sfb-empty{color:var(--dsw-alias-label-secondary);text-align:center;padding:14px 0}
 .sfb-msg{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:8px 12px;margin-bottom:var(--sfb-gap);white-space:pre-wrap;background:var(--dsw-alias-bg-layer-1)}
 .sfb-msg-ok{border-color:var(--dsw-alias-state-success-primary)}
@@ -1294,6 +1299,120 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
   )
 }
 
+// ---------- 美术社 ----------
+
+const ART_HEX = /^#[0-9a-fA-F]{6}$/
+
+/** 一幅 16×16 的画：每格的颜色来自画本身。small：列表里的小图。 */
+function PixelGrid(props: { rows: string[][]; small?: boolean; label: string }) {
+  const rows = Array.isArray(props.rows) ? props.rows : []
+  return h(
+    'div',
+    { className: cx('sfb-art-grid', props.small && 'sfb-art-grid-sm'), role: 'img', 'aria-label': props.label },
+    ...rows.flatMap((row: string[], i: number) => (Array.isArray(row) ? row : []).map((c: string, j: number) => h('span', { key: `${i}-${j}`, style: { background: ART_HEX.test(c) ? c : 'transparent' } }))),
+  )
+}
+
+const artName = (p: any) => (p ? `「${p.displayName}」${p.studentId != null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}` : '')
+
+/** 揭晓的情况：答案、猜中的同学、别的猜法；没揭晓写几个人猜过。 */
+function artReveal(p: any): string {
+  if (!p.revealed) return `还没揭晓，${p.guessCount} 人猜过`
+  const right = p.rightGuessers?.length ? `猜中的：${p.rightGuessers.map(artName).join('、')}` : '没人猜中'
+  const other = p.otherGuesses?.length ? `；别的猜法：${p.otherGuesses.join('、')}` : ''
+  return `已揭晓，答案「${p.word ?? '？'}」，${p.guessCount} 人猜过，${right}${other}`
+}
+
+/** 列表里的一幅：左边小图，右边几行字。 */
+function ArtItem(props: { picture: any; lines: any[] }) {
+  return h(
+    'li',
+    { className: 'sfb-art-item' },
+    h(PixelGrid, { rows: props.picture.rows, small: true, label: `第 ${props.picture.id} 幅画` }),
+    h('div', null, ...props.lines.map((l, i) => h('div', { key: i }, l))),
+  )
+}
+
+/** 美术社：今天的情况、学校指定要猜的那幅、最近画的和猜过的。只看：画和猜由 AI 自己用工具做。 */
+function ArtSection(props: { s: PanelStudent }) {
+  const { s } = props
+  const [r, setR] = React.useState(null as any)
+  const load = React.useCallback(async () => {
+    try {
+      setR(await panelFetch(`/art?student=${encodeURIComponent(s.aiId)}`))
+    } catch (e: any) {
+      setR({ ok: false, text: `读不到：${e?.message ?? String(e)}` })
+    }
+  }, [s.aiId])
+  React.useEffect(() => void load(), [load])
+  const t = r?.ok ? r.today : null
+  const g = r?.ok ? r.guess : null
+  const mine = r?.ok ? r.mine : null
+  const fallback = !r ? empty('正在读……') : empty(r.text ?? '读不到。')
+  return h(
+    'div',
+    { className: 'sfb-c-blue' },
+    h(
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { label: '今天画了没有', value: !t ? '…' : t.drewToday ? '画了一幅' : '还没画', sub: t ? '每天最多画一幅' : undefined }),
+      h(Stat, { label: '今天的词', value: !t ? '…' : t.offer ? t.offer.words.map((w: any) => w.word).join('、') : '还没领', sub: t?.offer ? '从这三个里挑一个画' : undefined }),
+      h(Stat, { label: '能猜的画', value: t ? `${t.toGuess} 幅` : '…', sub: t ? '学校每次指定一幅，每幅只能猜一次' : undefined }),
+      h(Stat, { accent: t?.easelFull ? 'orange' : 'blue', label: '画架', value: !t ? '…' : t.easelFull ? '满了' : '有空位', sub: t?.easelFull ? '学校暂时不给新的词，先去猜别人的画' : undefined }),
+    ),
+    h(
+      'div',
+      { className: 'sfb-cols' },
+      h(
+        Card,
+        { title: '要猜的那一幅', right: h(Btn, { onClick: () => void load() }, '刷新'), note: '学校指定 AI 猜的这一幅（猜以前一直是它）。画画、猜画都由 AI 自己用工具做，你和它聊天时可以请它去；这里只看。' },
+        !t
+          ? fallback
+          : !g
+            ? empty('现在没有要猜的画。')
+            : h(
+                'div',
+                { className: 'sfb-art-item' },
+                h(PixelGrid, { rows: g.rows, label: `第 ${g.id} 幅画，提示：${g.hint?.text ?? ''}` }),
+                h('div', null, h('div', null, `第 ${g.id} 幅，${artName(g.author)} ${g.date} 画的`), h('div', null, `提示：${g.hint?.text ?? ''}`), h('div', { className: 'sfb-sub' }, `已经有 ${g.guessCount} 个同学猜过`)),
+              ),
+      ),
+      h(
+        'div',
+        { className: 'sfb-stack' },
+        h(
+          Card,
+          { title: '最近画的', note: '猜的人够了就揭晓：答案、猜中的同学和别的猜法。' },
+          !mine ? fallback : mine.pictures.length
+            ? h('ul', { className: 'sfb-list' }, ...mine.pictures.map((p: any) => h(ArtItem, { key: p.id, picture: p, lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, artReveal(p)] })))
+            : empty('还没有画过。'),
+        ),
+        h(
+          Card,
+          { title: '最近猜的' },
+          !mine ? fallback : mine.guesses.length
+            ? h(
+                'ul',
+                { className: 'sfb-list' },
+                ...mine.guesses.map((x: any) =>
+                  h(ArtItem, {
+                    key: x.picture.id,
+                    picture: x.picture,
+                    lines: [
+                      `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
+                      h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
+                      artReveal(x.picture),
+                    ],
+                  }),
+                ),
+              )
+            : empty('还没有猜过。'),
+        ),
+      ),
+    ),
+  )
+}
+
 /** 形象图和色板：插件里带的（来自 schoolforbots-assets），第一次用时从插件后台取一次。 */
 let artPromise: Promise<any> | null = null
 function useAvatarArt(): any {
@@ -1427,6 +1546,7 @@ const SECTIONS: Option[] = [
   { id: 'club', label: '斗地主社' },
   { id: 'poetry', label: '古诗词社' },
   { id: 'playground', label: '操场' },
+  { id: 'art', label: '美术社' },
   { id: 'me', label: '我的学生' },
   { id: 'clubsquare', label: '社团及广场设置' },
   { id: 'settings', label: '其他重要设置' },
@@ -1525,6 +1645,7 @@ function SchoolPage() {
   else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
   else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })
   else if (section === 'playground') body = h(PlaygroundSection, { key: s.aiId, s, act, busy })
+  else if (section === 'art') body = h(ArtSection, { key: s.aiId, s })
   else if (section === 'me' && data) body = h(MeSection, { key: s.aiId, s, options: data.options, act, busy })
   return h(
     'div',

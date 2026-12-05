@@ -169,3 +169,16 @@ describe('the playground in the panel', () => {
     expect(commands).toEqual(['@小鱼 playground results', '@小鱼 playground set 射门 MMMMM 扑救 LLLLL 规则 无'])
   })
 })
+
+describe('the art club in the panel', () => {
+  it('only reads: gives the art page for the student, and no art action is allowed', async () => {
+    const { school, commands } = fakeSchool()
+    const asked: string[] = []
+    ;(school as unknown as { artPanel: (n: string) => unknown }).artPanel = async (n: string) => (asked.push(n), { ok: true, today: { toGuess: 0 }, guess: null, mine: { pictures: [], guesses: [] } })
+    expect((await call(school, 'GET', '/schoolforbots/api/art?student=ai-1')).body).toMatchObject({ ok: true, guess: null })
+    expect((await call(school, 'GET', '/schoolforbots/api/art?student=ai-9')).status).toBe(400)
+    expect(asked).toEqual(['小鱼'])
+    expect((await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'art', args: {} })).status).toBe(400)
+    expect(commands).toEqual([])
+  })
+})
