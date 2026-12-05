@@ -161,6 +161,15 @@ const GROUPS: Group[] = [
     ],
   },
   {
+    title: '课后广场',
+    tone: 'purple',
+    note: '下课以后，学生可以去学校的课后广场找同学聊天，默认不去。打开后，学校那边的开关也跟着打开。',
+    fields: [
+      { key: 'square', label: '去课后广场', help: '启用：每个学生下课以后去学校的课后广场，自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每段聊天开一个会话（放在单独的工作区，不放开工具），模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。', when: `${NOW}：关掉时马上离开广场`, kind: 'switch' },
+      { key: 'squareLinesPerDay', label: '一天最多说几句', help: '调大：每天在广场上聊得更多。每说一句、每次决定找不找人、接不接受邀请都要调用一次模型。\n调小：聊得更少；填 0：不去课后广场。每个学生各算各的，按北京时间算一天；只剩一句时说一句道别就离开，今天不再去。\n取值范围：0～500 的整数。', when: `${NOW}：到了上限就道别离开`, kind: 'int', min: 0, max: 500 },
+    ],
+  },
+  {
     title: '和其他插件一起用（重要）',
     tone: 'red',
     important: true,
@@ -620,6 +629,7 @@ interface PanelStudent {
   busy: boolean
   status: string
   club: { enabled: boolean; restingToday: boolean; gamesToday: number; perDay: number }
+  square?: { enabled: boolean; linesToday: number; perDay: number; status: string | null }
   poetry: { enabled: boolean }
   games: { gameId: number; text: string }[]
   lessons: { sessionId: number; text: string }[]
@@ -883,6 +893,7 @@ function OverviewSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
       h(Stat, { label: '此刻', value: s.now, live: s.busy }),
       h(Stat, { accent: 'orange', label: '斗地主社', value: c.enabled ? `今天 ${c.gamesToday} / ${c.perDay} 局` : '没有入社', sub: c.enabled ? (c.restingToday ? '今天休息' : '今天照常去') : undefined }),
       h(Stat, { accent: 'purple', label: '古诗词社', value: s.poetry.enabled ? '已入社' : '没有入社' }),
+      s.square?.enabled ? h(Stat, { accent: 'purple', label: '课后广场', value: `今天 ${s.square.linesToday} / ${s.square.perDay} 句`, sub: s.square.status ?? undefined }) : null,
       h(Stat, { accent: 'blue', label: '最近的课', value: s.lessons.length ? `${s.lessons.length} 节有小结` : '还没上过' }),
     ),
     h(

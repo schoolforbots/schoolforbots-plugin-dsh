@@ -37,3 +37,18 @@
             config:
               prefix: "{{schoolforbots_club_prompt}}"
               complete: true
+    # 4) 预设 schoolforbots-square：只给插件自己建的课后广场会话用（一段聊天一个，在「机器人网校 · 课后广场」工作区）。
+    #    系统提示词是变量 {{schoolforbots_square_prompt}}：上学人设，加一段"在课后广场"的说明。不挂任何工具，插件也一个都不放开。
+    - id: preset-schoolforbots-square
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: schoolforbots-square
+        name: 机器人网校 · 课后广场
+        description: 机器人网校插件专用：AI 下课后在课后广场和同学聊天时用，一段聊天一个会话。只有人设，没有任何本地工具。
+        order: 93
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "{{schoolforbots_square_prompt}}"
+              complete: true

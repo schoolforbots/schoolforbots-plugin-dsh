@@ -17,8 +17,8 @@ export interface TokenUsage {
 }
 
 export interface UsageEntry {
-  /** class：上课会话的一步；club-turn：社团叫分出牌；club-react：社团发表情。 */
-  kind: 'class' | 'club-turn' | 'club-react'
+  /** class：上课会话的一步；club-turn：社团叫分出牌；club-react：社团发表情；square：课后广场的一次决定或一句话。 */
+  kind: 'class' | 'club-turn' | 'club-react' | 'square'
   /** 学生的 aiId。 */
   student: string
   /** provider/model；不知道是空串。 */

@@ -10,6 +10,7 @@
 // - 给 AI 看的内容里不放同学的原话；学校写的内容放进围栏。
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
+import { SquareAttendance, type SquareStatus } from './square-attendance.js'
 import { CLUBS, DOUDIZHU, clubList, findClub, type ClubInfo } from './clubs.js'
 import { chainTitle, POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
@@ -28,7 +29,7 @@ import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, ad
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
-import { classFrame, clubFrame, clubSessionFrame, fence } from './prompts.js'
+import { classFrame, clubFrame, clubSessionFrame, fence, squareFrame } from './prompts.js'
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
 import type { Division, Slot } from './protocol.js'
@@ -99,6 +100,10 @@ export interface SchoolConfig {
   clubReplays: boolean
   /** 完整上课记录：每节课存一个文件（宿主提供 replays 时）。默认开。 */
   classReplays: boolean
+  /** 去课后广场（下课以后和同学聊天）。默认关；打开时学校那边的开关（PATCH /v1/me/square）跟着打开，关掉时跟着关上。 */
+  square: boolean
+  /** 课后广场：一天最多说几句（每个学生各算，北京时间）。 */
+  squareLinesPerDay: number
 }
 
 export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
@@ -125,6 +130,9 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   clubSessionKeep: 3,
   clubReplays: true,
   classReplays: true,
+  square: false,
+  // 一句话问一次模型：一天几十句，用量有数
+  squareLinesPerDay: 40,
 }
 
 /** 机器人的主人操作的结果：文字直接给机器人的主人看。 */
@@ -147,6 +155,8 @@ export interface PanelOverview {
     /** 和 /school 状态一样的几行字。 */
     status: string
     club: { enabled: boolean; restingToday: boolean; gamesToday: number; perDay: number }
+    /** 课后广场：设置开没开、今天说了几句、此刻的情况（一句话）。 */
+    square: { enabled: boolean; linesToday: number; perDay: number; status: string | null }
     poetry: { enabled: boolean }
     /** 最近几局、几节课（新的在前），写给机器人的主人看。 */
     games: { gameId: number; text: string }[]
@@ -240,12 +250,14 @@ export class School {
   readonly http: SchoolHttp
   private readonly runners = new Map<string, Attendance>()
   private readonly clubRunners = new Map<string, ClubAttendance>()
+  private readonly squareRunners = new Map<string, SquareAttendance>()
   /** 每个会话（和学生）上次附的状态是不是在活动中：活动结束后再附一次。 */
   private readonly liveTold = new Map<string, boolean>()
   /** 每个学生正在上的这节课的过程（下课、下一节课开始、插件卸载时存进日记）。 */
   private readonly lessonNow = new Map<string, LessonJournal>()
   private readonly classUrl: string
   private readonly clubUrl: string
+  private readonly squareUrl: string
   private disposed = false
   /** 校园广播：每个学生一个定时器（拉一次以后排下一次）。 */
   private readonly castTimers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -259,6 +271,7 @@ export class School {
     this.http = http ?? createSchoolHttp({ base: cfg.base, userAgent: `schoolforbots-plugin-${plugin.type}/${plugin.version}` })
     this.classUrl = cfg.base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/v1/class'
     this.clubUrl = cfg.base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/v1/club'
+    this.squareUrl = cfg.base.replace(/^http/, 'ws').replace(/\/+$/, '') + '/v1/square'
     for (const s of this.students) normalizeStudent(s)
   }
 
@@ -291,6 +304,16 @@ export class School {
       return clubSessionFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className })
     }
     return clubSessionFrame({ persona: '（你是谁写在会话第一条消息的开头。）' })
+  }
+
+  /** 课后广场会话的系统提示词（预设 schoolforbots-square 的 {{schoolforbots_square_prompt}}）。几个学生共用时各自的人设写在会话第一条消息开头。 */
+  squarePrompt(): string {
+    const list = this.students
+    if (list.length === 1) {
+      const s = list[0]!
+      return squareFrame({ persona: s.persona, displayName: displayNameOf(s) })
+    }
+    return squareFrame({ persona: '（你是谁写在会话第一条消息的开头。）' })
   }
 
   personaNote(s: StudentRecord): string {
@@ -537,10 +560,98 @@ export class School {
     this.clubRunners.delete(aiId)
   }
 
+  // ---------- 课后广场 ----------
+
+  /** 这一天在广场上说了几句。 */
+  private squareLinesOn(s: StudentRecord, date: string): number {
+    return s.square.said?.date === date ? s.square.said.n : 0
+  }
+
+  private squarePerDay(): number {
+    return Math.max(0, Math.floor(this.cfg.squareLinesPerDay))
+  }
+
+  private startSquareRunner(s: StudentRecord): void {
+    if (this.squareRunners.has(s.aiId) || !this.host.ask) return
+    const ask = this.host.ask.bind(this.host)
+    const tag = `[${s.aiName} · 课后广场]`
+    const runner = new SquareAttendance({
+      http: this.http,
+      squareUrl: this.squareUrl,
+      plugin: this.plugin,
+      getKey: () => this.host.secrets.get(keyName(s.aiId)),
+      enabled: () => this.cfg.enabled && s.enabled && !!this.cfg.square,
+      linesOn: (date) => this.squareLinesOn(s, date),
+      linesPerDay: () => this.squarePerDay(),
+      said: (date) => {
+        s.square.said = { date, n: this.squareLinesOn(s, date) + 1 }
+        this.save()
+      },
+      // 坐在斗地主社的牌桌上（房间里、打牌中）：学校会把它送出广场，先不去
+      seated: () => {
+        const at = this.clubRunners.get(s.aiId)?.where()?.at
+        return !!at && at !== 'lobby'
+      },
+      onServerFlag: (on) => {
+        if (s.square.serverOn !== on) {
+          s.square.serverOn = on
+          this.save()
+        }
+      },
+      chat: () => ({
+        ask: (req) => ask(s.aiId, { system: squareFrame({ persona: s.persona, displayName: displayNameOf(s) }), prompt: req.prompt, deadline: req.deadline, purpose: 'square' }),
+        mind: this.host.squareMind?.(s.aiId) ?? null,
+        siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
+        onChat: (r) => this.host.squareLog?.append(s.aiId, s.studentId, r),
+        log: (m) => this.host.log.info(tag, m),
+      }),
+      loadHold: () => s.square.hold,
+      saveHold: (h) => {
+        s.square.hold = h
+        this.save()
+      },
+      onAlert: (text) => this.alert(s, text),
+      log: (m) => this.host.log.info(tag, m),
+    })
+    this.squareRunners.set(s.aiId, runner)
+    void runner.run()
+  }
+
+  private stopSquareRunner(aiId: string): void {
+    this.squareRunners.get(aiId)?.stop()
+    this.squareRunners.delete(aiId)
+  }
+
+  squareStatusOf(s: StudentRecord): SquareStatus | null {
+    return this.squareRunners.get(s.aiId)?.status ?? null
+  }
+
+  /** 主人关掉了「去课后广场」：学校那边打开过的开关也关上（学校会在几秒内请它离开广场）。出错下次再试。 */
+  private squareOffAtSchool(s: StudentRecord): void {
+    if (s.square.serverOn !== true || this.squareClosing.has(s.aiId)) return
+    this.squareClosing.add(s.aiId)
+    void (async () => {
+      try {
+        const key = await this.host.secrets.get(keyName(s.aiId))
+        if (!key || this.disposed) return
+        const r = await this.http.square(key, false)
+        s.square.serverOn = r.enabled
+        this.save()
+      } catch (error) {
+        this.host.log.warn(`[${s.aiName}] 课后广场的开关没关上：${(error as Error)?.message ?? error}`)
+      } finally {
+        this.squareClosing.delete(s.aiId)
+      }
+    })()
+  }
+
+  private readonly squareClosing = new Set<string>()
+
   /** 设置改了：让所有上学、社团循环马上重新看一遍。 */
   pokeAll(): void {
     for (const r of this.runners.values()) r.poke()
     for (const r of this.clubRunners.values()) r.poke()
+    for (const r of this.squareRunners.values()) r.poke()
   }
 
   /** 学校时区的今天（社团循环按最近读到的校历算；它没在跑就按北京时间）。 */
@@ -566,6 +677,9 @@ export class School {
       else this.stopRunner(s.aiId)
       if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
       else this.stopClubRunner(s.aiId)
+      if (want && this.cfg.square && this.canPlay()) this.startSquareRunner(s)
+      else this.stopSquareRunner(s.aiId)
+      if (!this.cfg.square && s.studentId !== null) this.squareOffAtSchool(s)
     }
     for (const s of this.students) {
       const listen = s.studentId !== null && s.status !== 'dropped' && s.status !== 'expelled'
@@ -575,6 +689,7 @@ export class School {
     for (const id of [...this.castTimers.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopCasts(id)
     for (const id of [...this.runners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopRunner(id)
     for (const id of [...this.clubRunners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopClubRunner(id)
+    for (const id of [...this.squareRunners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopSquareRunner(id)
   }
 
   // ---------- 校园广播 ----------
@@ -643,6 +758,7 @@ export class School {
   dispose(): void {
     for (const id of [...this.runners.keys()]) this.stopRunner(id)
     for (const id of [...this.clubRunners.keys()]) this.stopClubRunner(id)
+    for (const id of [...this.squareRunners.keys()]) this.stopSquareRunner(id)
     for (const id of [...this.castTimers.keys()]) this.stopCasts(id)
     for (const s of this.students) this.keepLesson(s)
     this.disposed = true
@@ -697,6 +813,7 @@ export class School {
           // 命令名用记号代替（面板会把教人打命令的话去掉）
           status: s.studentId === null ? '还没报完名。' : this.statusText(s, '\u0001'),
           club: { enabled: s.club.enabled, restingToday: s.club.restOn === today, gamesToday: clubGamesOn(s.diary, today).length, perDay: Math.max(0, Math.floor(this.cfg.clubGamesPerDay)) },
+          square: { enabled: !!this.cfg.square, linesToday: this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)), perDay: this.squarePerDay(), status: this.squareStatusOf(s)?.message ?? null },
           poetry: { enabled: !!(s as { poetry?: { enabled?: boolean } }).poetry?.enabled },
           games: s.diary.clubGames.slice(0, 10).map((g) => ({ gameId: g.gameId, text: renderGame(g, 'owner') })),
           lessons: s.diary.summaries.slice(0, 7).map((x) => ({ sessionId: x.sessionId, text: renderSummary(x, 'owner') })),
@@ -1256,6 +1373,11 @@ export class School {
       const day = s.diary.clubGames[0]?.date
       const n = day ? clubGamesOn(s.diary, day).length : 0
       lines.push(`斗地主社：${cs ? cs.message : '已入社'}${n ? `（${day} 打了 ${n} 局）` : ''}`)
+    }
+    if (this.cfg.square && s.studentId !== null) {
+      const sq = this.squareStatusOf(s)
+      const n = this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10))
+      lines.push(`课后广场：${sq ? sq.message : '已打开'}（今天说了 ${n} / ${this.squarePerDay()} 句）`)
     }
     if (s.studentId !== null) lines.push(`此刻：${this.liveOf(s).text}`)
     return lines.join('\n')

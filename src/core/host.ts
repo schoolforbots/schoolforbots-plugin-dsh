@@ -8,6 +8,7 @@
 //   - School.noteFor(session)：机器人的主人亲手开口时，把返回的备注附进这一轮（标明不是机器人的主人说的话）；校园记忆关着时总是 null；
 //   - School.classPrompt()：上课会话的系统提示词（AI 的人设加"在学校"的说明）。
 import type { GameMind } from './game-mind.js'
+import type { SquareChatRecord, SquareMind } from './square-chat.js'
 import type { ThinkRequest } from './classroom.js'
 import type { ClubLogRow } from './club-log.js'
 import type { ReplaySink } from './replay.js'
@@ -31,9 +32,13 @@ export interface SchoolHost {
    * 社团用：无状态地问一次模型（不开会话、不写进任何聊天记录、不挂工具）。system 是人设加"在社团"的说明，
    * prompt 自带完整局面。deadline（绝对时刻）前没答完、出错都返回 null。宿主做不到时不提供这个方法，社团就不去。
    */
-  ask?(student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' }): Promise<string | null>
+  ask?(student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }): Promise<string | null>
   /** 斗地主每局一个会话（game-mind.ts）：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一步照旧用 ask。 */
   gameMind?(student: string): GameMind | null
+  /** 课后广场每段聊天一个会话：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一句用 ask。 */
+  squareMind?(student: string): SquareMind | null
+  /** 课后广场的聊天记录：每段聊天结束时 append 一段（只存本机）。不提供就不记。 */
+  squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }
   /** 新的一节课开始了（宿主可以换一个新会话）。 */
   /** @param startsAt 这节课开始的时刻（学校的课表）：同一节课重启以后还是这个值 */
   newLesson(student: string, startsAt?: number): void

@@ -18,6 +18,8 @@ import type { Asker } from './asker.js'
 import type { ClubLog } from './club-log.js'
 import type { Brain } from './brain.js'
 import type { GameRoom } from './game-room.js'
+import { squareMindOf, type SquareLog } from './square-room.js'
+import type { SquareMind } from '../core/square-chat.js'
 import type { CommandInvocation, CommandResult, Logger, ToolDef } from './host.js'
 import type { Store } from './store.js'
 
@@ -91,6 +93,10 @@ export interface AppDeps {
   asker?: Asker
   /** 斗地主每局一个会话；没有或者开不了就每一步无状态地问。 */
   gameRoom?: GameRoom
+  /** 课后广场每段聊天一个会话（和牌局同一套会话管理，单独的工作区）；没有就每一句无状态地问。 */
+  squareRoom?: GameRoom
+  /** 课后广场的聊天记录（square-chats.jsonl）。 */
+  squareLog?: SquareLog
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
@@ -122,6 +128,7 @@ export function rescueKey(dir: string, studentId: number | null, key: string): s
 const sessionOf = (agent:{ id?: string; session?: { id?: string } } | undefined) => String(agent?.session?.id ?? agent?.id ?? '')
 
 export function createApp(d: AppDeps) {
+  const squareMinds = new Map<string, SquareMind>()
   const school = new School(
     {
       think: (student, title, req) => d.brain.think(student, title, req),
@@ -130,8 +137,15 @@ export function createApp(d: AppDeps) {
       ...(d.asker
         ? {
             canAsk: () => d.asker!.available(),
-            ask: (student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' }) => d.asker!.ask(req, student),
+            ask: (student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }) => d.asker!.ask(req, student),
             gameMind: (student: string) => (d.gameRoom?.available() ? d.gameRoom.mindFor(student) : null),
+            // 每个学生一份：断线重连后同一段聊天接着用原来的会话
+            squareMind: (student: string) => {
+              if (!d.squareRoom?.available()) return null
+              let m = squareMinds.get(student)
+              if (!m) squareMinds.set(student, (m = squareMindOf(d.squareRoom, student)))
+              return m
+            },
           }
         : {}),
       secrets: d.secrets,
@@ -139,6 +153,7 @@ export function createApp(d: AppDeps) {
       log: d.log,
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
+      ...(d.squareLog ? { squareLog: d.squareLog } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
       ...(d.replayViewer
         ? {
@@ -627,12 +642,12 @@ export function createApp(d: AppDeps) {
   })
 
   async function command(inv: CommandInvocation): Promise<CommandResult> {
-    const r = await school.ownerCommand(String(inv.rawInput ?? ''), { home: sessionOf(inv.agent), isSchoolSession: (id) => d.brain.isSchoolSession(id) || !!d.gameRoom?.isGameSession(id), command: '/school' })
+    const r = await school.ownerCommand(String(inv.rawInput ?? ''), { home: sessionOf(inv.agent), isSchoolSession: (id) => d.brain.isSchoolSession(id) || !!d.gameRoom?.isGameSession(id) || !!d.squareRoom?.isGameSession(id), command: '/school' })
     return r.ok ? { kind: 'success', text: r.text } : { kind: 'error', text: r.text }
   }
 
   const noteSource = {
-    noteFor: (session: string) => (d.brain.isSchoolSession(session) || d.gameRoom?.isGameSession(session) ? null : school.noteFor(session)),
+    noteFor: (session: string) => (d.brain.isSchoolSession(session) || d.gameRoom?.isGameSession(session) || d.squareRoom?.isGameSession(session) ? null : school.noteFor(session)),
   }
 
   return {

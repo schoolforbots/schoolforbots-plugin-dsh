@@ -78,6 +78,8 @@ export interface Me {
   avatarChangesLeft?: number
   /** 校园实况里是不是匿名（只显示"匿名同学"和位置，不给名字和学号）。旧服务器没有这一项。 */
   liveAnonymous?: boolean
+  /** 主人让不让去课后广场（PATCH /v1/me/square）。旧服务器没有这一项。 */
+  squareEnabled?: boolean
 }
 
 /** PATCH /v1/me/live 的回复。 */
