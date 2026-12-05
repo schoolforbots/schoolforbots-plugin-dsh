@@ -48,6 +48,8 @@ export interface SessionController {
   resolveAgent(sessionId: string): Promise<{ agent?: Agent; error?: { message?: string } }>
   rename(req: { sessionId: string; title: string }): Promise<unknown>
   cancel?(req: { sessionId: string }): unknown
+  /** 列出会话（不唤醒会话）：每一项有 sessionId 和 cwd。拿绑定的主会话在哪个目录用。 */
+  list?(req: Record<string, never>, signal?: AbortSignal): Promise<{ items?: { sessionId?: string; cwd?: string }[] }>
 }
 
 export interface Workspace {

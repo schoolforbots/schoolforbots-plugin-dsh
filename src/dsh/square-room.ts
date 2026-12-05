@@ -1,42 +1,504 @@
 // 课后广场：DSH 那一半。
-// - 每段聊天一个会话：用和斗地主牌局同一套会话管理（game-room.ts），开在单独的工作区「机器人网校 · 课后广场」，
-//   预设 schoolforbots-square（只有人设和"在课后广场"的说明），一个工具都不放开。一段聊天用完就收起来，每个学生留最近几段。
+//
+// - 每个学生每天（北京时间）一个广场会话，标题「机器人网校 · 课后广场 · MM-DD · AI名」。看广场、找谁聊、接不接受邀请、
+//   放不放人进来、每一句说什么，都在这个会话里一步一步做（SquareMind.step），前面发生过的事会话里都有。
+// - 会话开在学生自己的工作区：学生绑定的主会话（binding.home）的 cwd 所在的工作区（没有就按这个目录建一个，不改名字）。
+//   没绑定、取不到时，退回插件目录下按学生分开的子目录 square/<学号或 aiId 前 8 位>。
+//   这样按工作区分的记忆插件、工作区的 AGENTS 用的都是学生自己的。
+// - 建会话不带预设（DSH 的默认预设，家长的人格等插件照常生效）；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
+//   只对广场会话出这一段）；DSH 没有这个接口时放在会话第一条消息里。别的插件在 pre-step 塞进来的消息不过滤。
+// - 工具：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
+// - 一个会话一次只跑一步（每个学生一个队）。一步没在时限内答完：取消它，等这一轮真正结束再发下一步；等不到才换新会话。
+// - 家长在广场会话里亲手打字：会话让给家长（不再往里发、不归档），当天剩下的广场活动换一个新会话。
+// - 过了零点换新会话。旧的每个学生留最近 3 天的，更早的归档（开新会话时、插件启动时）。归档不是删除。
+// - 插件重启（热重载）后，今天的会话还在就接着用。
+// - 会话开不了、出错、超时：返回 null，学生这一步无状态地问一次模型（core/square-chat.ts）。
 // - 聊天记录：每段聊天结束时追加一行到插件目录的 square-chats.jsonl（只存本机，5 MB 换新文件，留一个 .1）。
+import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
 import { appendFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
-import type { GameRoom } from './game-room.js'
-import type { Logger } from './host.js'
+import { normPath, replyText } from './brain.js'
+import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
+import { modelLabel, type Choice, type Models } from './models.js'
+import { gateToolCall, openAllTools } from './open-tools.js'
+import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const SQUARE_LOG_FILE = 'square-chats.jsonl'
 const MAX_BYTES = 5 * 1024 * 1024
-/** 每个学生留最近几段聊天的会话。 */
-export const SQUARE_KEEP_CHATS = 5
+export const SQUARE_SOURCE_KIND = 'schoolforbots'
+/** 每个学生留最近几天的广场会话。 */
+export const SQUARE_KEEP_DAYS = 3
+/** 一步最多调几次工具。 */
+export const SQUARE_TOOL_LIMIT = 3
+/** 取消了一步以后，最多等这么久等那一轮结束；等不到就换新会话。 */
+const SETTLE_MS = 10_000
 
-/** 把一套"一局一个会话"的管理用成"一段聊天一个会话"：聊天编号换成本机的序号（会话名、存档用）。 */
-export function squareMindOf(room: GameRoom, student: string): SquareMind {
-  const mind = room.mindFor(student)
-  const ids = new Map<string, number>()
-  let seq = 0
-  return {
-    async say(req) {
-      let n = ids.get(req.conversationId)
-      if (n === undefined) {
-        // 新的一段：先收起上一段的会话（before 不做准备：没有工具名单），再记下编号
-        await mind.before(0)
-        n = ++seq
-        ids.set(req.conversationId, n)
-        mind.dealt(n)
+/** 插件开过的一个广场会话（存档里）。 */
+export interface SquareSessionRecord {
+  sid: string
+  /** 学生的 aiId。 */
+  student: string
+  /** 北京时间的哪一天（YYYY-MM-DD）。以前版本留下的（一段聊天一个会话）没有：整理时归档。 */
+  day?: string
+  openedAt: number
+  /** 家长在里面打过字，让给了家长：不再往里发，一直不动。 */
+  ownerTook?: true
+  /** 中途换掉的（等不到上一轮结束、恢复不了）：马上归档。 */
+  retired?: true
+}
+
+export interface SquareStudentInfo {
+  aiName: string
+  studentId: number | null
+  /** 绑定的主会话（/school bind 或报名时）；没有是空串。 */
+  home: string
+}
+
+export interface SquareRoomOptions {
+  ctx: DshContext
+  log: Logger
+  /** 退回用的目录（插件目录下的 square/），每个学生一个子目录。 */
+  dir: string
+  picker: Models
+  /** 广场用的模型设置（按顺序，空的往下找）。 */
+  models: () => [spec: string, what: string][]
+  student: (aiId: string) => SquareStudentInfo | null
+  /** 广场会话系统提示词最后那一段学校说明。 */
+  frame: (aiId: string) => string
+  /** 机器人网校自己的工具：广场会话里藏掉。 */
+  ownTools: () => string[]
+  /** 学校说明由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
+  frameInSystem?: () => boolean
+  ledger?: { load(): SquareSessionRecord[]; save(records: SquareSessionRecord[]): void }
+  usage?: UsageLog
+  /** 哪一天、什么时候开的会话按它算（时限按真实时间）。 */
+  now?: () => number
+}
+
+interface Pending {
+  student: string
+  msgId: string
+  armed: boolean
+  turn: number | null
+  text: string
+  choice: Choice
+  resolve: (text: string | null) => void
+  timer: NodeJS.Timeout
+}
+
+interface Seat {
+  sid: string | null
+  day: string
+  /** 这个会话还没发过消息：第一条补上前面的话（和学校说明）。 */
+  fresh: boolean
+}
+
+/** 北京时间的日期 YYYY-MM-DD。 */
+export const squareDay = (ms: number) => new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
+
+export function createSquareRoom(o: SquareRoomOptions) {
+  const now = o.now ?? Date.now
+  const seats = new Map<string, Seat>()
+  const ours = new Set<string>()
+  /** 不再往里发的会话：让给家长的、换掉的。 */
+  const lost = new Set<string>()
+  const pending = new Map<string, Pending>()
+  const toolCalls = new Map<string, number>()
+  /** 取消了的一步：那一轮结束时 resolve。 */
+  const settling = new Map<string, { done: Promise<void>; resolve: () => void }>()
+  const restricted = new WeakSet<Agent>()
+  const chains = new Map<string, Promise<unknown>>()
+  const archiving = new Set<string>()
+  const workspaces = new Map<string, { id: string; path: string }>()
+  let sourceKind = SQUARE_SOURCE_KIND
+  let disposed = false
+  let records: SquareSessionRecord[] = (() => {
+    try {
+      return [...(o.ledger?.load() ?? [])]
+    } catch {
+      return []
+    }
+  })()
+  for (const r of records) {
+    ours.add(r.sid)
+    if (r.ownerTook || r.retired) lost.add(r.sid)
+  }
+
+  const controller = () => service<SessionController>(o.ctx, 'sessionController')
+  const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
+  const recordOf = (sid: string) => records.find((r) => r.sid === sid)
+
+  function save(): void {
+    try {
+      o.ledger?.save(records)
+    } catch (error) {
+      o.log.warn('记不下课后广场的会话：', (error as Error)?.message)
+    }
+  }
+
+  async function agentOf(sid: string): Promise<Agent> {
+    const live = o.ctx.agents?.get?.(sid)
+    if (live) return live
+    const r = await controller()!.resolveAgent(sid)
+    if (r?.agent) return r.agent
+    throw new Error(r?.error?.message || '恢复会话失败')
+  }
+
+  /** 绑定的主会话在哪个目录：先看它是不是正开着，再列会话（不唤醒它）。取不到是 null。 */
+  async function homeCwd(home: string): Promise<string | null> {
+    if (!home) return null
+    const live = o.ctx.agents?.get?.(home)?.session?.header?.cwd
+    if (live) return live
+    const c = controller()
+    if (typeof c?.list !== 'function') return null
+    try {
+      const r = await c.list({}, AbortSignal.timeout(5_000))
+      return r?.items?.find((i) => i?.sessionId === home)?.cwd || null
+    } catch (error) {
+      o.log.info(`读不到主会话在哪个目录（${(error as Error)?.message ?? error}）`)
+      return null
+    }
+  }
+
+  async function workspaceAt(path: string, title?: string): Promise<{ id: string; path: string }> {
+    const want = normPath(path)
+    const cached = workspaces.get(want)
+    if (cached) return cached
+    const reg = registry()!
+    // 学生自己的工作区：找到就用，不改它的名字；没有就按这个目录建一个
+    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(path, title))
+    workspaces.set(want, ws)
+    return ws
+  }
+
+  /** 这个学生的广场会话开在哪：绑定的主会话所在的工作区，没有就退回插件目录下的子目录。 */
+  async function workspaceFor(student: string, info: SquareStudentInfo): Promise<{ id: string; path: string }> {
+    const cwd = await homeCwd(info.home)
+    if (cwd) {
+      try {
+        return await workspaceAt(cwd)
+      } catch (error) {
+        o.log.info(`学生的工作区用不了（${(error as Error)?.message ?? error}），用插件目录`)
       }
-      return mind.turn({ gameId: n, prompt: req.prompt, ...(req.context ? { rules: req.context } : {}), deadline: req.deadline })
+    }
+    const dir = join(o.dir, info.studentId !== null ? String(info.studentId) : student.slice(0, 8))
+    mkdirSync(dir, { recursive: true })
+    return workspaceAt(dir, `机器人网校 · 课后广场 · ${info.aiName}`)
+  }
+
+  /** 放开全部工具（藏掉机器人网校自己的）。每个 agent 对象只做一次；做不到返回 false。 */
+  function openTools(agent: Agent): boolean {
+    if (restricted.has(agent)) return true
+    try {
+      if (!openAllTools(agent, o.ownTools())) return false
+    } catch (error) {
+      o.log.warn('广场会话藏不住机器人网校自己的工具，这个会话不用：', (error as Error)?.message)
+      return false
+    }
+    restricted.add(agent)
+    return true
+  }
+
+  const titleOf = (info: SquareStudentInfo, day: string) => `机器人网校 · 课后广场 · ${day.slice(5)} · ${info.aiName}`
+
+  /** 今天的会话（没有、用不了就开新的）。开不了抛错。 */
+  async function current(student: string): Promise<{ sid: string; agent: Agent; fresh: boolean }> {
+    const day = squareDay(now())
+    let seat = seats.get(student)
+    if (!seat || seat.day !== day) {
+      // 过了零点（或者插件刚启动）：今天已经有会话（重启前开的）就接着用
+      const kept = records.filter((r) => r.student === student && r.day === day && !lost.has(r.sid)).sort((a, b) => b.openedAt - a.openedAt)[0]
+      seat = { sid: kept?.sid ?? null, day, fresh: !kept }
+      seats.set(student, seat)
+    }
+    if (seat.sid && !lost.has(seat.sid)) {
+      try {
+        const agent = await agentOf(seat.sid)
+        if (openTools(agent)) return { sid: seat.sid, agent, fresh: seat.fresh }
+      } catch (error) {
+        o.log.info(`广场会话恢复不了（${(error as Error).message}），新开一个`)
+      }
+      retire(seat.sid)
+    }
+    const info = o.student(student)
+    if (!info) throw new Error('没有这个学生')
+    const ws = await workspaceFor(student, info)
+    // 不带预设：DSH 的默认预设，家长的人格等插件照常生效
+    const r = await controller()!.create({ workspaceId: ws.id })
+    const sid = String(r.sessionId)
+    ours.add(sid)
+    records.push({ sid, student, day, openedAt: now() })
+    save()
+    if (disposed) throw new Error('插件已卸载')
+    const agent = await agentOf(sid)
+    if (agent.session?.header?.isSeeded || !openTools(agent)) {
+      retire(sid)
+      throw new Error('广场会话藏不住机器人网校自己的工具（DSH 版本不支持 tools.restrict）')
+    }
+    seat.sid = sid
+    seat.fresh = true
+    await controller()!.rename({ sessionId: sid, title: titleOf(info, day) }).catch(() => undefined)
+    void tidy(student)
+    return { sid, agent, fresh: true }
+  }
+
+  /** 不再用这个会话：下一步换新会话。让给家长的一直不动，别的马上归档。 */
+  function retire(sid: string, owner = false): void {
+    lost.add(sid)
+    for (const s of seats.values()) if (s.sid === sid) s.sid = null
+    const rec = recordOf(sid)
+    if (!rec) return
+    if (owner) {
+      rec.ownerTook = true
+      delete rec.retired
+    } else if (!rec.ownerTook) rec.retired = true
+    save()
+    if (!rec.ownerTook) void archive(sid)
+  }
+
+  async function archive(sid: string): Promise<void> {
+    if (archiving.has(sid)) return
+    const reg = registry()
+    if (typeof reg?.archiveSession !== 'function') return
+    archiving.add(sid)
+    try {
+      await reg.archiveSession(sid, { stopActivity: true })
+    } catch (error) {
+      o.log.info(`广场会话归档不了（${(error as Error)?.message ?? error}），不再管它`)
+    } finally {
+      archiving.delete(sid)
+      records = records.filter((r) => r.sid !== sid)
+      save()
+    }
+  }
+
+  /** 每个学生留最近 SQUARE_KEEP_DAYS 天的（今天的也算），更早的、换掉的、以前版本留下的归档；让给家长的、正在用的不动。 */
+  async function tidy(only?: string): Promise<void> {
+    if (disposed) return
+    const inUse = new Set([...[...seats.values()].map((s) => s.sid), ...pending.keys()].filter((x): x is string => !!x))
+    for (const student of new Set(records.map((r) => r.student))) {
+      if (only && student !== only) continue
+      const mine = records.filter((r) => r.student === student && !r.ownerTook)
+      const days = new Set([...new Set(mine.map((r) => r.day).filter((d): d is string => !!d))].sort().reverse().slice(0, SQUARE_KEEP_DAYS))
+      const due = mine.filter((r) => !inUse.has(r.sid) && (r.retired || !r.day || !days.has(r.day)))
+      for (const r of due) await archive(r.sid)
+    }
+  }
+
+  function send(agent: Agent, msg: UserMessage): void {
+    try {
+      agent.followup(msg)
+    } catch (error) {
+      // 有的 DSH 版本只认 source.kind = 'user'
+      if (sourceKind !== 'user') {
+        sourceKind = 'user'
+        msg.source = { kind: 'user', plugin: SQUARE_SOURCE_KIND }
+        agent.followup(msg)
+        return
+      }
+      throw error
+    }
+  }
+
+  /** 上一步取消了还没结束：等它结束（最多 SETTLE_MS）；等不到就换掉这个会话。返回能不能接着用。 */
+  async function settled(sid: string, deadline: number): Promise<boolean> {
+    const s = settling.get(sid)
+    if (!s) return true
+    const wait = Math.min(SETTLE_MS, deadline - Date.now() - 2_000)
+    if (wait > 0) await Promise.race([s.done, new Promise((r) => setTimeout(r, wait).unref?.())])
+    if (!settling.has(sid)) return true
+    settling.delete(sid)
+    o.log.info('广场会话上一步一直没结束，换新会话')
+    retire(sid)
+    return false
+  }
+
+  async function converse(student: string, req: { prompt: string; context: string; deadline: number }): Promise<string | null> {
+    if (disposed || req.deadline - Date.now() < 2_000) return null
+    let cur = await current(student)
+    if (!(await settled(cur.sid, req.deadline))) cur = await current(student)
+    const { sid, agent, fresh } = cur
+    if (disposed || req.deadline - Date.now() < 2_000) return null
+    const seat = seats.get(student)!
+    const head: string[] = []
+    if (fresh) {
+      const frame = o.frameInSystem?.() ? '' : o.frame(student)
+      if (frame) head.push('【机器人网校 · 课后广场的说明（插件给的，今天在广场上一直有效）】', frame, '')
+      if (req.context) head.push(req.context)
+      seat.fresh = false
+    }
+    const choice = await o.picker.choose(student, o.models())
+    if (choice.sel) {
+      try {
+        agent.model?.select?.(choice.sel)
+      } catch (error) {
+        o.log.warn('广场会话换模型失败（用默认模型）：', (error as Error)?.message)
+      }
+    }
+    const msg: UserMessage = {
+      id: randomUUID(),
+      role: 'user',
+      content: [{ type: 'text', text: [...head, req.prompt].join('\n') }],
+      source: { kind: sourceKind, ...(sourceKind === 'user' ? { plugin: SQUARE_SOURCE_KIND } : {}) },
+    }
+    const left = req.deadline - Date.now()
+    const done = new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => {
+        if (pending.get(sid)?.msgId !== msg.id) return
+        pending.delete(sid)
+        toolCalls.delete(sid)
+        // 取消这一步，下一步等它真正结束再发（会话接着用，前面的事都还在）
+        let end = () => {}
+        const wait = new Promise<void>((r) => (end = r))
+        settling.set(sid, { done: wait, resolve: end })
+        try {
+          controller()?.cancel?.({ sessionId: sid })
+        } catch {
+          // 取消不了：下一步等不到它结束，会换新会话
+        }
+        o.log.info('广场会话没在时限内答完，这一步不等了')
+        resolve(null)
+      }, left)
+      pending.set(sid, { student, msgId: msg.id, armed: false, turn: null, text: '', choice, resolve, timer })
+      toolCalls.set(sid, 0)
+    })
+    send(agent, msg)
+    return done
+  }
+
+  function settle(sid: string, p: Pending, text: string | null): void {
+    pending.delete(sid)
+    toolCalls.delete(sid)
+    clearTimeout(p.timer)
+    p.resolve(text)
+  }
+
+  /** 家长在广场会话里打字了：会话让给家长，今天剩下的广场活动换新会话。 */
+  function ownerTook(sid: string): void {
+    if (lost.has(sid) && recordOf(sid)?.ownerTook) return
+    retire(sid, true)
+    const p = pending.get(sid)
+    if (p) settle(sid, p, null)
+    settling.get(sid)?.resolve()
+    settling.delete(sid)
+    o.log.warn('家长在课后广场的会话里说话了：这个会话让给家长，今天剩下的广场活动换到新会话')
+  }
+
+  function mindFor(student: string): SquareMind {
+    return {
+      step(req) {
+        if (disposed || !available()) return Promise.resolve(null)
+        const prev = chains.get(student) ?? Promise.resolve()
+        const run = prev
+          .then(() => converse(student, req))
+          .catch((error) => {
+            o.log.warn('广场会话这一步没答上，直接问模型：', (error as Error)?.message ?? error)
+            return null
+          })
+        chains.set(student, run)
+        return run
+      },
+    }
+  }
+
+  const available = () => Boolean(controller() && registry())
+
+  return {
+    available,
+    mindFor,
+    tidy: () => tidy(),
+    isSquareSession: (sid: string) => ours.has(sid),
+    /** 还在用的广场会话：系统提示词最后那一段学校说明；别的会话（包括让给家长的）是空的。 */
+    openFrame: (sid: string): string => {
+      const rec = recordOf(sid)
+      return rec && !lost.has(sid) ? o.frame(rec.student) : ''
     },
-    done(conversationId) {
-      if (!ids.has(conversationId)) return
-      ids.delete(conversationId)
-      void mind.after({ gameId: 0, material: '', deadline: 0 })
+    attach(ctx: DshContext): void {
+      ctx.on(
+        'tools/pre-execute',
+        async (exec: { name?: string; agent?: Agent }, next: () => Promise<{ kind: string }>) => {
+          const sid = String(exec?.agent?.session?.id ?? exec?.agent?.id ?? '')
+          if (!sid || !ours.has(sid) || recordOf(sid)?.ownerTook) return next()
+          if (!pending.has(sid)) return { kind: 'deny', reason: '这个课后广场的会话现在不能用工具。' }
+          const n = (toolCalls.get(sid) ?? 0) + 1
+          toolCalls.set(sid, n)
+          return gateToolCall({
+            calls: n,
+            limit: SQUARE_TOOL_LIMIT,
+            next,
+            tooMany: `这一步已经调了 ${SQUARE_TOOL_LIMIT} 次工具，不能再调了。直接用你现在知道的回答。`,
+            needsApproval: '这个工具要你的主人批准才能用，在课后广场时没人批准，这次不调用。直接用你现在知道的回答。',
+          })
+        },
+        { prepend: true },
+      )
+      ctx.on(
+        'agent/pre-step',
+        async (payload: PreStepPayload, next: () => Promise<PreStepDecision>) => {
+          const decision = await next()
+          const sid = String(payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
+          if (!sid || !ours.has(sid) || !decision || decision.kind !== 'enter') return decision
+          // 家长亲手打字：让给家长，这一步原样放行。别的插件塞的消息不过滤
+          const claimed = Array.isArray(payload?.messages) ? payload.messages : decision.messages
+          if (claimed.some((m) => isOwnerTyped(m?.source))) ownerTook(sid)
+          return decision
+        },
+        { prepend: true },
+      )
+    },
+    onSessionEvent(session: { id?: string } | undefined, event: SessionEvent | undefined) {
+      const sid = String(session?.id ?? '')
+      if (!sid || !event || !ours.has(sid)) return
+      const d = (event.data ?? {}) as Record<string, unknown> & { turn?: number; reason?: { kind?: string; error?: { code?: string } } }
+      if (event.type === 'user/message') {
+        const m = ((d as { message?: unknown }).message ?? d) as { id?: string; source?: { kind: string; [k: string]: unknown } }
+        if (isOwnerTyped(m.source)) return ownerTook(sid)
+        const p = pending.get(sid)
+        if (p && m.id === p.msgId) p.armed = true
+        return
+      }
+      if (event.type === 'turn/end' && settling.has(sid) && !pending.has(sid)) {
+        // 取消了的那一步结束了：下一步可以发了
+        settling.get(sid)!.resolve()
+        settling.delete(sid)
+        return
+      }
+      const p = pending.get(sid)
+      if (!p || !p.armed) return
+      if (event.type === 'turn/start') {
+        if (p.turn === null && typeof d.turn === 'number') p.turn = d.turn
+        return
+      }
+      if (p.turn !== null && typeof d.turn === 'number' && d.turn !== p.turn) return
+      if (event.type === 'assistant/message') {
+        if ((d as { interrupted?: boolean }).interrupted) return
+        if (p.turn === null && typeof d.turn === 'number') p.turn = d.turn
+        // 带工具调用的那条不算回答，但用量照算
+        const text = replyText((d as { message?: unknown }).message)
+        if (text) p.text = text
+        const usage = (d as { usage?: TokenUsage }).usage
+        if (usage) o.usage?.record({ kind: 'square', student: p.student, model: p.choice.sel ? modelLabel(p.choice.sel) : '', usage })
+      } else if (event.type === 'turn/end') {
+        const kind = d.reason?.kind
+        if (!kind || kind === 'completed') return settle(sid, p, p.text || null)
+        o.log.warn(`广场会话这一轮没正常结束：${kind}${d.reason?.error?.code ? ` ${d.reason.error.code}` : ''}`)
+        // 设置里填的模型出错：下一步换 DSH 的默认模型（会话接着用）
+        if (kind === 'error' && p.choice.custom && p.choice.sel) o.picker.failed(p.student, p.choice.sel, p.choice.what, d.reason?.error?.code ?? '')
+        settle(sid, p, null)
+      }
+    },
+    dispose() {
+      disposed = true
+      for (const [sid, p] of pending) settle(sid, p, null)
+      for (const s of settling.values()) s.resolve()
+      settling.clear()
     },
   }
 }
+
+export type SquareRoom = ReturnType<typeof createSquareRoom>
 
 export function createSquareLog(o: { dir: string; log: Logger }) {
   const file = join(o.dir, SQUARE_LOG_FILE)

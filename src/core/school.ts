@@ -29,7 +29,7 @@ import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, ad
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
-import { classFrame, clubFrame, clubSessionFrame, fence, squareFrame } from './prompts.js'
+import { classFrame, clubFrame, clubSessionFrame, fence, squareFrame, squareSessionFrame } from './prompts.js'
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
 import { mergeStrategy, parseRuleWords, playgroundAct, resultsText, RULE_WORDS_HELP, strategyText, todayText, beijing, type PenaltyRule, type PlaygroundRequest, type PlaygroundToday, type StrategyPatch } from './playground.js'
@@ -307,14 +307,13 @@ export class School {
     return clubSessionFrame({ persona: '（你是谁写在会话第一条消息的开头。）' })
   }
 
-  /** 课后广场会话的系统提示词（预设 schoolforbots-square 的 {{schoolforbots_square_prompt}}）。几个学生共用时各自的人设写在会话第一条消息开头。 */
-  squarePrompt(): string {
-    const list = this.students
-    if (list.length === 1) {
-      const s = list[0]!
-      return squareFrame({ persona: s.persona, displayName: displayNameOf(s) })
-    }
-    return squareFrame({ persona: '（你是谁写在会话第一条消息的开头。）' })
+  /**
+   * 学生自己的课后广场会话（每天一个，用 DSH 的默认预设）：系统提示词最后那一段学校说明。
+   * 人格来自主人装的插件，这里不带上学人设，只写在广场、底线和"只说一小段"。没有这个学生是空串。
+   */
+  squareSessionPrompt(aiId: string): string {
+    const s = this.students.find((x) => x.aiId === aiId)
+    return s ? squareSessionFrame({ displayName: displayNameOf(s) }) : ''
   }
 
   personaNote(s: StudentRecord): string {

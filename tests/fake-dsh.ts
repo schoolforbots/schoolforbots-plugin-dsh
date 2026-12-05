@@ -200,6 +200,8 @@ export function createFakeDsh(): FakeDsh {
         sessions.get(sessionId)!.title = title
       },
       cancel: ({ sessionId }) => running.get(sessionId)?.cancel(),
+      // 照真 DSH：列出会话不唤醒会话，每一项有 sessionId 和 cwd
+      list: async () => ({ items: [...sessions].map(([sessionId, s]) => ({ sessionId, cwd: workspaces.find((w) => w.id === s.workspaceId)?.path })) }),
     },
   }
 
