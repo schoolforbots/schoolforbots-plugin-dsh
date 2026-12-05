@@ -78,6 +78,11 @@ export interface BrainOptions {
   frameInSystem?: () => boolean
   /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /**
+   * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
+   * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
+   */
+  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
 }
 
 interface Pending {
@@ -105,6 +110,8 @@ export function createBrain(o: BrainOptions) {
   const ours = new Set<string>() // 插件建的会话
   /** 用 DSH 默认预设开的会话（允许别的插件注入）：sid -> 还没放学校说明。 */
   const openSessions = new Map<string, boolean>()
+  /** 系统提示词里放不进学校说明的会话（预设压掉了、核对不了）：说明放在第一条消息里。 */
+  const frameInMessage = new Set<string>()
   /** 连工具也放开的上课会话。 */
   const openToolSessions = new Set<string>()
   const lost = new Set<string>() // 机器人的主人说过话、超时取消过、藏不住工具的会话：以后不再用
@@ -265,6 +272,7 @@ export function createBrain(o: BrainOptions) {
       retire(sid)
       throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
     }
+    if (open && o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) frameInMessage.add(sid)
     sessions.set(student, sid)
     const fresh = started.has(student)
     started.add(student)
@@ -390,7 +398,7 @@ export function createBrain(o: BrainOptions) {
     // 用默认预设开的会话：第一条消息先放学校的说明
     const needsFrame = openSessions.get(sid) === true
     if (needsFrame) openSessions.set(sid, false)
-    const frame = needsFrame && !o.frameInSystem?.() ? o.frame?.() ?? '' : ''
+    const frame = needsFrame && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.() ?? '' : ''
     const text = frame ? `【机器人网校 · 上课的说明（插件给的，这节课里一直有效）】\n${frame}\n\n${body}` : body
     const msg: UserMessage = {
       id: randomUUID(),
@@ -458,7 +466,7 @@ export function createBrain(o: BrainOptions) {
     },
     isSchoolSession: (sid: string) => ours.has(sid),
     /** 允许别的插件注入的上课会话：系统提示词最后那一段学校说明；别的会话是空的。 */
-    openFrame: (sid: string): string => (openSessions.has(sid) && !lost.has(sid) ? o.frame?.() ?? '' : ''),
+    openFrame: (sid: string): string => (openSessions.has(sid) && !lost.has(sid) && !frameInMessage.has(sid) ? o.frame?.() ?? '' : ''),
     /**
      * 挂到 agent/pre-step 上：上课会话里只留我们自己的消息和 runtime-context。
      * 挂到 tools/pre-execute 上：上课会话里要批准的调用直接拒绝，一步调工具的次数有上限。

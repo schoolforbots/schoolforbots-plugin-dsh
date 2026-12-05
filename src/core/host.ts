@@ -39,6 +39,8 @@ export interface SchoolHost {
   squareMind?(student: string): SquareMind | null
   /** 课后广场的聊天记录：每段聊天结束时 append 一段（只存本机）。不提供就不记。 */
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }
+  /** 宿主自己的几行状态（比如 DSH 里会话用哪个预设）：写进 /school 状态和面板。不提供就没有。 */
+  statusLines?(student: string): string[]
   /** 新的一节课开始了（宿主可以换一个新会话）。 */
   /** @param startsAt 这节课开始的时刻（学校的课表）：同一节课重启以后还是这个值 */
   newLesson(student: string, startsAt?: number): void

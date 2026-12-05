@@ -12,7 +12,7 @@
 //   别的插件写进来、又不是快照的消息（比如转发插件的 plugin:qq-bridge）算"别人"。
 // - 一轮开始时没有可判定的输入：不是机器人的主人的轮次（默认拒绝，不沿用上一轮）。
 // 同一轮后面的步骤（模型调完工具再接着想）没有新的输入，沿用这一轮开头的判断。
-import { isOwnerTyped, type DshContext, type MessageSource, type PreStepDecision, type PreStepPayload } from './host.js'
+import { isOwnerTyped, type Agent, type DshContext, type MessageSource, type PreStepDecision, type PreStepPayload } from './host.js'
 
 /** 这条输入是不是"人"发的（机器人的主人或者别人），而不是插件附的上下文快照。 */
 export function fromPerson(src: MessageSource | undefined): boolean {
@@ -23,10 +23,22 @@ export function fromPerson(src: MessageSource | undefined): boolean {
   return true
 }
 
-export function createOwnerTurns() {
+export interface OwnerTurnOptions {
+  /** 家长亲手发起了一轮（会话 sid）：比如顺手读这个会话用的预设（student-preset.ts）。只是观察，出错不影响判断。 */
+  onOwner?: (sid: string, agent?: Agent) => void
+}
+
+export function createOwnerTurns(o: OwnerTurnOptions = {}) {
   const owner = new Map<string, boolean>()
   /** 排队等下一轮的输入是不是都是机器人的主人亲手打的。 */
   const pending = new Map<string, boolean>()
+  const told = (sid: string, agent?: Agent) => {
+    try {
+      o.onOwner?.(sid, agent)
+    } catch {
+      // 只是观察
+    }
+  }
   const judge = (inputs: readonly { source?: MessageSource }[]): boolean | null => {
     const people = inputs.filter((m) => fromPerson(m?.source))
     return people.length ? people.every((m) => isOwnerTyped(m.source)) : null
@@ -46,12 +58,14 @@ export function createOwnerTurns() {
         // 这一轮没有可判定的人类输入（比如只有插件塞进来的快照）：默认不是机器人的主人的轮次
         owner.set(sid, pending.get(sid) ?? false)
         pending.delete(sid)
+        if (owner.get(sid)) told(sid)
       }
     },
     /** 记下这一步的输入；没有人发的输入（同一轮的后续步骤）就不改。 */
-    observe(sid: string, inputs: readonly { source?: MessageSource }[]): void {
+    observe(sid: string, inputs: readonly { source?: MessageSource }[], agent?: Agent): void {
       const v = judge(inputs)
       if (v !== null) owner.set(sid, v)
+      if (v === true) told(sid, agent)
     },
     /** 这个会话现在这一轮是不是机器人的主人亲手发起的。 */
     ownerTurn(sid: string): boolean {
@@ -70,7 +84,7 @@ export function createOwnerTurns() {
         try {
           const sid = String(payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
           const inputs = Array.isArray(payload?.messages) ? payload.messages : decision && decision.kind === 'enter' ? decision.messages : []
-          if (sid) this.observe(sid, inputs)
+          if (sid) this.observe(sid, inputs, payload?.agent)
         } catch {
           // 只是观察，出错不影响这一步
         }
