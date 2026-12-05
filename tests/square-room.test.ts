@@ -1,11 +1,11 @@
-// 课后广场每个学生每天一个会话：开在学生自己的工作区，不带预设，学校说明在系统提示词的一段，别的插件的消息不过滤；
+// 课后广场每个学生每天一个会话：放在单独的工作区，不带预设，学校说明在系统提示词的一段，别的插件的消息不过滤；
 // 工具放开（机器人网校自己的除外），要批准的拒绝，一步最多 3 次；过零点换会话，留最近 3 天；家长打字让出会话。
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { UserMessage } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
-import { createSquareRoom, type SquareSessionRecord, type SquareStudentInfo } from '../src/dsh/square-room.js'
+import { createSquareRoom, squareDay, type SquareSessionRecord, type SquareStudentInfo } from '../src/dsh/square-room.js'
 import { normPath } from '../src/dsh/brain.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
@@ -92,24 +92,32 @@ describe('square room: one session per student per day', () => {
     expect(s.entered[0]!.some((m) => m.content[0]!.text.includes('主人喜欢下雪'))).toBe(true)
   })
 
-  it('opens the session in the workspace of the bound session, and falls back to its own folder when not bound', async () => {
+  it('opens every square session in its own workspace, not in the workspace of the bound session', async () => {
     fake = createFakeDsh()
     const home = await fake.ctx.workspaceRegistry!.create(join(DIR, 'my-project'), '我的项目')
     const { sessionId } = await fake.ctx.sessionController!.create({ workspaceId: home.id })
-    // 主会话没开着：从会话列表里读 cwd（不唤醒它）
     const a = setup({ home: sessionId })
     await a.mind.step(step('看看广场'))
     const square = sessionsOf(a.f).find(([id]) => id !== sessionId)![1]
-    expect(square.workspaceId).toBe(home.id)
+    expect(square.workspaceId).not.toBe(home.id)
+    const list = a.f.ctx.workspaceRegistry!.list() as { id: string; path: string; title?: string }[]
+    const ws = list.find((w) => w.id === square.workspaceId)!
+    expect(normPath(ws.path)).toBe(normPath(DIR))
+    expect(ws.title).toBe('机器人网校 · 课后广场')
+  })
 
-    await fake.dispose()
-    fake = null
-    const b = setup()
-    await b.mind.step(step('看看广场'))
-    const list = (b.f.ctx.workspaceRegistry!.list() as { id: string; path: string; title?: string }[])
-    const ws = list.find((w) => w.id === sessionsOf(b.f)[0]![1].workspaceId)!
-    expect(normPath(ws.path)).toBe(normPath(join(DIR, '7')))
-    expect(ws.title).toBe('机器人网校 · 课后广场 · 小鱼')
+  it('leaves a session of today that an older version opened in another workspace and opens one in its own workspace', async () => {
+    fake = createFakeDsh()
+    const other = await fake.ctx.workspaceRegistry!.create(join(DIR, 'my-project'), '我的项目')
+    const { sessionId: old } = await fake.ctx.sessionController!.create({ workspaceId: other.id })
+    const { f, mind, ledger } = setup({ records: [{ sid: old, student: 'ai-1', day: squareDay(DAY), openedAt: DAY - 1000 }] })
+    await mind.step(step('看看广场'))
+    const fresh = sessionsOf(f).find(([id]) => id !== old)!
+    const ws = (f.ctx.workspaceRegistry!.list() as { id: string; path: string }[]).find((w) => w.id === fresh[1].workspaceId)!
+    expect(normPath(ws.path)).toBe(normPath(DIR))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(f.archived).toEqual([old])
+    expect(ledger.records.map((r) => r.sid)).toEqual([fresh[0]])
   })
 
   it('switches to a new session after midnight, keeps the last 3 days and archives older ones', async () => {
