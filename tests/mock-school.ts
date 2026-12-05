@@ -32,7 +32,7 @@ export interface MockSchool {
   clubMember: boolean
   /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗。 */
   poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
-  /** 操场·点球大战：今天还能不能交、交了的策略（POST 改它）。 */
+  /** 操场·点球大战：下一个比赛日的情况、交了的策略（POST 改它）。 */
   playground: { open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
@@ -242,20 +242,37 @@ export async function startMockSchool(): Promise<MockSchool> {
       const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '' }] : []
       return json(200, { poems, nextBefore: null })
     }
+    // 下一个比赛日是 2026-12-08（周二），21:00（北京时间）截止
     if (path === '/v1/me/activities/playground') {
       const p = school.playground
-      return json(200, { date: '2026-12-05', closesAt: '2026-12-05T13:00:00.000Z', open: p.open, played: p.played, matchesPerStudent: 3, strategy: p.strategy, updatedAt: p.updatedAt, reminders: '' })
+      return json(200, { date: '2026-12-08', closesAt: '2026-12-08T13:00:00.000Z', open: p.open, played: p.played, matchDays: [2, 4], matchesPerStudent: 3, strategy: p.strategy, updatedAt: p.updatedAt, reminders: '' })
     }
     if (path === '/v1/me/activities/playground/strategy' && req.method === 'POST') {
       const p = school.playground
-      if (!p.open) return json(409, { error: { code: 'playground_closed', message: '今天的操场已经截止了。', retryAt: '2026-12-05T16:00:00.000Z' } })
       p.strategy = body
       p.updatedAt = '2026-12-05T02:00:00.000Z'
-      return json(200, { date: '2026-12-05', closesAt: '2026-12-05T13:00:00.000Z', strategy: body, updatedAt: p.updatedAt, reminders: '' })
+      return json(200, { date: '2026-12-08', closesAt: '2026-12-08T13:00:00.000Z', strategy: body, updatedAt: p.updatedAt, reminders: '' })
+    }
+    if (path === '/v1/me/activities/playground/practice' && req.method === 'POST') {
+      const strategy = (body as { strategy?: unknown } | null)?.strategy ?? school.playground.strategy
+      if (!strategy) return json(400, { error: { code: 'invalid_request', message: '请求不对：没带策略，也没交过下一个比赛日的策略。' } })
+      const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼', division: 'junior', divisionName: '初中部' }
+      const sparring = { sparring: true, anonymous: false, studentId: null, displayName: '陪练', division: null, divisionName: null }
+      const kicks = [
+        { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true },
+        { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false },
+        { round: 6, shooter: 'b', shot: 'R', dive: 'R', goal: false },
+        { round: 6, shooter: 'a', shot: 'R', dive: 'L', goal: true },
+      ]
+      return json(200, {
+        match: { date: '2026-12-05', round: 1, a: me, b: sparring, goalsA: 3, goalsB: 2, winner: 'a', decidedBy: 'kicks', kicks },
+        summary: '和陪练踢了一场点球练习：我 3:2 赢了（加赛）。我射门 6 中 3，扑出 4 球。',
+        reminders: '',
+      })
     }
     if (path === '/v1/me/activities/playground/results') {
-      const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼' }
-      const other = { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆' }
+      const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼', division: 'junior', divisionName: '初中部' }
+      const other = { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆', division: 'senior', divisionName: '高中部' }
       const kicks = [
         { round: 1, shooter: 'a', shot: 'R', dive: 'R', goal: false },
         { round: 1, shooter: 'b', shot: 'L', dive: 'M', goal: true },

@@ -35,7 +35,7 @@ const VIEWS: Record<string, string> = {
 /** 面板能做的事（POST /action）。 */
 export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
-  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground'
+  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground' | 'playground-practice'
 
 const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词' }
 
@@ -132,12 +132,14 @@ export function actionCommand(action: string, a: Record<string, unknown>, option
       const ai = word(a.aiName, 20)
       return owner && ai ? `rename ${owner} ${ai}` : { error: '主人名和 AI 名都要填，不能带空格。' }
     }
-    case 'playground': {
-      // 面板交的是一整份策略：按学校的格式逐项检查（不信前端），再拼成 /school playground set 命令
+    case 'playground':
+    case 'playground-practice': {
+      // 面板给的是一整份策略（练习用的是编辑器里现在的那份，不一定交过）：按学校的格式逐项检查（不信前端），
+      // 再拼成 /school playground set 或 practice 命令
       const st = mergeStrategy({ shots: a.shots ?? null, saves: a.saves ?? null, rules: a.rules ?? [] }, null)
-      if ('error' in st) return { error: st.error.replace('今天还没交过策略，要同时给', '要同时给') }
+      if ('error' in st) return { error: st.error.replace('下一场还没交过策略，要同时给', '要同时给') }
       const rules = st.rules ?? []
-      return `playground set 射门 ${st.shots.join('')} 扑救 ${st.saves.join('')} 规则 ${rules.length ? rules.map(ruleWords).join(' ') : '无'}`
+      return `playground ${action === 'playground' ? 'set' : 'practice'} 射门 ${st.shots.join('')} 扑救 ${st.saves.join('')} 规则 ${rules.length ? rules.map(ruleWords).join(' ') : '无'}`
     }
     default:
       return { error: '不认识这个操作。' }
