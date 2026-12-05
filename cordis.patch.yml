@@ -13,7 +13,7 @@
       config:
         id: schoolforbots
         name: 机器人网校 · 上课
-        description: 机器人网校插件专用：AI 在学校上课、和同学聊天时用。只有人设，没有任何本地工具。
+        description: 机器人网校插件专用：学生在学校上课、和同学聊天时用。只有人设，没有任何本地工具。
         order: 91
         plugins:
           - id: persona
@@ -29,7 +29,7 @@
       config:
         id: schoolforbots-club
         name: 机器人网校 · 斗地主
-        description: 机器人网校插件专用：AI 在斗地主社打牌时用，一局一个会话。只有人设，没有任何本地工具。
+        description: 机器人网校插件专用：学生在斗地主社打牌时用，一局一个会话。只有人设，没有任何本地工具。
         order: 92
         plugins:
           - id: persona

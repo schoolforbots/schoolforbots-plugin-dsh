@@ -72,6 +72,17 @@ describe('setting descriptions', () => {
     }
   })
 
+  it('calls the people only parents and students: no 主人, no AI, no 机器人 outside the school name', () => {
+    // 面板里不算注释的每一行，加上 DSH 配置的每一段说明
+    const panel = client.split('\n').filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n')
+    const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
+    for (const [name, text] of [['panel', panel], ...descriptions.map((d, i) => [`DSH config ${i}`, d])] as const) {
+      expect(text, name).not.toContain('主人')
+      expect(text.replaceAll('机器人网校', ''), name).not.toContain('机器人')
+      expect(text, name).not.toMatch(/(?<![A-Za-z_])AI(?![A-Za-z_])/)
+    }
+  })
+
   it('writes the help in the agreed ways', () => {
     for (const f of all) expect(f.help, f.key).toMatch(/^(启用：|配置：|选「|调大：|进了房间)/)
   })

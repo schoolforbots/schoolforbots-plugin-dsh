@@ -132,7 +132,7 @@ describe('opening the tools too', () => {
       await mind.before(Date.now() + 5_000) // 名单空着也做赛前
       const [gid, game] = [...dsh.sessions].at(-1)!
       expect(game.restricted).toEqual([{ deny: ['school_status'] }])
-      expect(game.messages[0]!.content[0]!.text).toContain('你能用你的主人在 DSH 里装的工具')
+      expect(game.messages[0]!.content[0]!.text).toContain('你能用你的家长在 DSH 里装的工具')
       mind.dealt(1)
       dsh.toolSteps = ['memory_search']
       const seen: string[] = []

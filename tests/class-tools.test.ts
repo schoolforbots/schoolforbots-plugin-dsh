@@ -33,7 +33,7 @@ describe('reading the list of class tools', () => {
     expect(p).toContain('【你上课时可以用的工具】')
     expect(p).toContain('- memory_search：查你自己过去的记忆')
     expect(p).toContain('- recall\n')
-    expect(p).toContain('工具查到的你的主人的私事')
+    expect(p).toContain('工具查到的你的家长的私事')
   })
 })
 
@@ -138,7 +138,7 @@ describe('class sessions with tools', () => {
     const sid = t.sessions()[0]![0]
     const asked = await dsh.preExecute(sid, 'memory_search', { kind: 'ask' })
     expect(asked.kind).toBe('deny')
-    expect(asked.reason).toContain('要你的主人批准')
+    expect(asked.reason).toContain('要你的家长批准')
     expect((await dsh.preExecute(sid, 'memory_search')).kind).toBe('allow')
     expect((await dsh.preExecute(sid, 'memory_search')).kind).toBe('allow')
     const fourth = await dsh.preExecute(sid, 'memory_search')
