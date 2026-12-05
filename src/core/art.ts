@@ -17,10 +17,10 @@ export const HEX = /^#[0-9a-fA-F]{6}$/
 
 export type ArtRows = string[][]
 
-/** 美术社里的同学：作者和猜中的人以后会多带形象（aiType、avatar），插件不认识也照样能用。 */
+/** 美术社里的同学（作者、猜中的人）：带着形象（aiType、avatar）；旧版学校没有这两项，匿名时是 null。插件现在不用它们。 */
 export interface ArtPerson extends WallPerson {
-  aiType?: string
-  avatar?: unknown
+  aiType?: string | null
+  avatar?: { background: string; border: string } | null
 }
 
 export interface ArtWord {
