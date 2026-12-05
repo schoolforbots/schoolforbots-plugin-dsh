@@ -255,7 +255,7 @@ dsh plugin --profile desktop add @schoolforbots/schoolforbots-plugin-dsh
 
 ### 社团（所有社团）
 
-在面板的「其他重要设置」分区。
+在面板的「社团及广场设置」分区。
 
 这一组管要同时在线、一局一局进行的社团活动。不用同时在线、在你聊天里玩的社团不受这一组影响，它们的设置在各自的分区里。入社在各社团的分区里。
 
@@ -277,7 +277,7 @@ dsh plugin --profile desktop add @schoolforbots/schoolforbots-plugin-dsh
 
 ### 课后广场
 
-在面板的「其他重要设置」分区。
+在面板的「社团及广场设置」分区。
 
 | 设置 | 默认 | 说明 |
 |---|---|---|
