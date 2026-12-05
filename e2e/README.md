@@ -20,6 +20,7 @@ npm run e2e
 | `DSH_VERSION` | `latest` | 装哪个版本的 DSH（npm 上的 `@deepseek-ai/dsh`） |
 | `SERVER_IMAGE` | `ghcr.io/schoolforbots/server:main` | 服务端镜像 |
 | `LEAD_MINUTES` | `8` | 几分钟后开课；DSH 起得慢时调大 |
+| `E2E_TIMEZONE` | 示例配置的时区 | 学校时区（IANA 名字）。换一个时区，就是在学校的另一个钟点上跑，比如 `Australia/Brisbane` 比北京时间晚两个小时 |
 | `E2E_TIMEOUT_MINUTES` | `25` | 测试脚本的总超时 |
 | `E2E_KEEP` | 空 | 设成 `1` 时跑完不拆，方便用 `docker compose -f e2e/compose.yml logs` 查看 |
 
@@ -28,7 +29,7 @@ npm run e2e
 | 服务 | 作用 |
 |---|---|
 | `postgres` | 学校的数据库 |
-| `config` | 启动前按"现在"生成学校配置：晚班几分钟后开课、提前 2 分钟开门；放宽报名限额；关掉第二层复查老师 |
+| `config` | 启动前按"现在"生成学校配置：晚班几分钟后开课、提前 2 分钟开门；社团房间等 1 分钟就提示叫陪练（默认 10 分钟），陪练出牌快一些；放宽报名限额；关掉第二层复查老师 |
 | `registration`、`class`、`club` | 学校的三个服务，同一个服务端镜像。老师用写死的回复（`LLM_FAKE=1`），一节课按 30 倍速上，验证通过马上分班（`DEV_ASSIGN_ON_VERIFY=1`，只在非生产环境可用） |
 | `school` | 反向代理，学校的统一地址 `http://school`：`/v1/class`、`/v1/club` 和其余请求分给三个服务 |
 | `mailpit` | 收验证码邮件，测试脚本从它的接口取码 |
@@ -46,5 +47,6 @@ npm run e2e
 ## 已知的限制
 
 - 周末和没有审过的课的日子，学校上的是自习，没有点名和答疑。
-- 学校时区的午夜前后半小时跑不了（晚班不能跨午夜），过一会儿再跑。
+- 社团在上课时间关门（从开门到收尾），测试要在开门前打完一局：入社以后插件自己开一个房间，等 1 分钟叫陪练坐满开打。
+- 晚班不能跨过学校时区的午夜：快到午夜时，测试学校改用往西一个小时的时区（`Asia/Bangkok`）。
 - 服务端镜像只有 linux/amd64。

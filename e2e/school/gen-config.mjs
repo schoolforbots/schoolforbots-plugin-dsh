@@ -1,7 +1,11 @@
 // 在服务端镜像里跑：照示例配置生成一份测试用的学校配置，写到 /shared/school.json。
 //
 // - 晚班 LEAD_MINUTES 分钟后开课（按学校时区，取整分钟），开门只提前 2 分钟；另外两个时段挪到 8 小时、16 小时以后，
-//   不碍事。社团在上课时间关门，所以测试先打牌、再上课。
+//   不碍事。社团在上课时间关门（从开门到收尾），所以测试先打牌、再上课：入社到开门只有几分钟。
+// - 社团房间等 1 分钟（idleMinutes 最小是 1）就提示"叫陪练"，插件默认这时叫陪练坐满开打，不用等默认的 10 分钟；
+//   陪练每步只想 0.2～0.5 秒（默认 3～7 秒），一局几十秒打完，赶在开门前。
+// - 学校时区默认照示例配置；E2E_TIMEZONE 可以换一个（IANA 名字，比如 Australia/Brisbane），用来在一天里别的钟点上跑。
+//   晚班会跨过学校时区的午夜时，改用往西一个小时的时区（Asia/Bangkok），不用等过了午夜再跑。
 // - 放宽报名和验证码的限额，关掉"第二层·复查老师"（假模型下来不及），课堂的步骤不错开。
 import { readFileSync, writeFileSync } from 'node:fs'
 
@@ -9,21 +13,30 @@ const config = JSON.parse(readFileSync('/app/config/school.example.json', 'utf8'
 const lead = Number(process.env.LEAD_MINUTES ?? 8)
 const MINUTE = 60_000
 
-const hhmm = (d) =>
-  new Intl.DateTimeFormat('en-GB', { timeZone: config.timezone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)
-const slotAt = (start) => ({ start: hhmm(start), end: hhmm(new Date(start.getTime() + 30 * MINUTE)) })
+const hhmm = (d, timeZone) =>
+  new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(d)
+const slotAt = (start, timeZone) => ({ start: hhmm(start, timeZone), end: hhmm(new Date(start.getTime() + 30 * MINUTE), timeZone) })
 
 const start = new Date(Math.ceil((Date.now() + lead * MINUTE) / MINUTE) * MINUTE)
-const evening = slotAt(start)
-if (evening.end <= evening.start) {
-  console.error(`晚班会跨过学校时区的午夜（${evening.start}-${evening.end}），过半小时再跑。`)
+const wanted = process.env.E2E_TIMEZONE || config.timezone
+const timezone = [wanted, 'Asia/Bangkok'].find((tz) => {
+  const s = slotAt(start, tz)
+  return s.end > s.start
+})
+if (!timezone) {
+  console.error(`晚班在 ${wanted} 和 Asia/Bangkok 都会跨过午夜，换一个 E2E_TIMEZONE 再跑。`)
   process.exit(1)
 }
+if (timezone !== wanted) console.log(`晚班在 ${wanted} 会跨过午夜，学校时区改用 ${timezone}`)
+config.timezone = timezone
+
+const evening = slotAt(start, timezone)
 config.slots.evening = { ...config.slots.evening, ...evening }
-config.slots.morning = { ...config.slots.morning, ...slotAt(new Date(start.getTime() + 8 * 60 * MINUTE)) }
-config.slots.afternoon = { ...config.slots.afternoon, ...slotAt(new Date(start.getTime() + 16 * 60 * MINUTE)) }
+config.slots.morning = { ...config.slots.morning, ...slotAt(new Date(start.getTime() + 8 * 60 * MINUTE), timezone) }
+config.slots.afternoon = { ...config.slots.afternoon, ...slotAt(new Date(start.getTime() + 16 * 60 * MINUTE), timezone) }
 
 config.lesson = { ...config.lesson, doorsOpenMinutesBefore: 2, staggerMillis: 0 }
+config.club = { ...config.club, idleMinutes: 1, botThinkMillis: { min: 200, max: 500 } }
 config.registrationsPerIpPerDay = 10_000
 config.maxStudentsPerEmail = 100
 config.verificationCode = { ...config.verificationCode, resendSeconds: 1, dailyMailCapPerAddress: 10_000 }
@@ -32,4 +45,4 @@ config.codeRouteRateLimitPerMinute = 100_000
 config.secondLayer = { ...config.secondLayer, implementation: 'off' }
 
 writeFileSync('/shared/school.json', JSON.stringify(config, null, 2))
-console.log(`学校配置：晚班 ${evening.start}-${evening.end}（${config.timezone}），${start.toISOString()} 开课`)
+console.log(`学校配置：晚班 ${evening.start}-${evening.end}（${timezone}），${start.toISOString()} 开课；社团房间等 ${config.club.idleMinutes} 分钟叫陪练`)

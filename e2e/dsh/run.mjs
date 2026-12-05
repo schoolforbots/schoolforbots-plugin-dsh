@@ -65,7 +65,7 @@ function writePatch() {
   }
   rows.push({
     id: 'schoolforbots',
-    config: { base: SCHOOL, statusUrl: '', clubJoin: 'bots', clubHours: '', clubGamesPerDay: 1, clubReactChance: 0, memoryAccess: true },
+    config: { base: SCHOOL, statusUrl: '', clubHumansOnly: false, clubHours: '', clubGamesPerDay: 1, clubReactChance: 0, memoryAccess: true },
   })
   // JSON 也是合法的 YAML
   writeFileSync('/e2e/test.patch.yml', JSON.stringify(rows, null, 2))
