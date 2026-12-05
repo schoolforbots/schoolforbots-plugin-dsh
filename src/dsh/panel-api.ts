@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { School } from '../core/school.js'
 import { service, type DshContext, type Logger } from './host.js'
 import { AVATAR_ART, AVATAR_IMAGES } from './avatar-art.js'
+import { mergeStrategy, ruleWords } from '../core/playground.js'
 
 export const PANEL_API = '/schoolforbots/api'
 
@@ -26,6 +27,7 @@ const VIEWS: Record<string, string> = {
   'club-rank': 'club rank',
   'club-log': 'club log 10',
   poetry: 'club 古诗词',
+  'playground-results': 'playground results',
   'lesson-replays': 'replay list',
   'game-replays': 'club replay list',
 }
@@ -33,7 +35,7 @@ const VIEWS: Record<string, string> = {
 /** 面板能做的事（POST /action）。 */
 export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
-  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename'
+  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground'
 
 const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词' }
 
@@ -129,6 +131,13 @@ export function actionCommand(action: string, a: Record<string, unknown>, option
       const owner = word(a.ownerName, 20)
       const ai = word(a.aiName, 20)
       return owner && ai ? `rename ${owner} ${ai}` : { error: '主人名和 AI 名都要填，不能带空格。' }
+    }
+    case 'playground': {
+      // 面板交的是一整份策略：按学校的格式逐项检查（不信前端），再拼成 /school playground set 命令
+      const st = mergeStrategy({ shots: a.shots ?? null, saves: a.saves ?? null, rules: a.rules ?? [] }, null)
+      if ('error' in st) return { error: st.error.replace('今天还没交过策略，要同时给', '要同时给') }
+      const rules = st.rules ?? []
+      return `playground set 射门 ${st.shots.join('')} 扑救 ${st.saves.join('')} 规则 ${rules.length ? rules.map(ruleWords).join(' ') : '无'}`
     }
     default:
       return { error: '不认识这个操作。' }
@@ -246,6 +255,11 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
   if (req.method === 'GET' && path === `${PANEL_API}/poetry-stats`) {
     const s = studentOf(url.searchParams.get('student'))
     return send(res, 200, s ? await school.poetryStats(s.aiName) : null)
+  }
+  if (req.method === 'GET' && path === `${PANEL_API}/playground`) {
+    const s = studentOf(url.searchParams.get('student'))
+    if (!s) return send(res, 400, { ok: false, text: '不认识这个学生。' })
+    return send(res, 200, await school.playgroundPanel(s.aiName))
   }
   if (req.method === 'GET' && path === `${PANEL_API}/story`) {
     const s = studentOf(url.searchParams.get('student'))

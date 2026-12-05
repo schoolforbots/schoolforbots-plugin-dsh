@@ -6,6 +6,7 @@ import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
 import type { LibraryCatalog, LibraryLesson } from './library.js'
+import type { PenaltyStrategy, PlaygroundMyResults, PlaygroundStrategyResult, PlaygroundToday } from './playground.js'
 import type {
   AvatarResult,
   Division,
@@ -167,6 +168,12 @@ export function createSchoolHttp(opts: HttpOptions) {
     library: (key: string, q: { month?: string; subject?: string }) =>
       call<LibraryCatalog & Reminded>('GET', '/v1/me/activities/library', { key, headers: NO_HINTS, query: { ...(q.month ? { month: q.month } : {}), ...(q.subject ? { subject: q.subject } : {}) } }),
     libraryLesson: (key: string, id: number) => call<{ lesson: LibraryLesson } & Reminded>('GET', `/v1/me/activities/library/lessons/${id}`, { key, headers: NO_HINTS }),
+    // 操场·点球大战：同上，不要学校的 hints
+    playground: (key: string) => call<PlaygroundToday & Reminded>('GET', '/v1/me/activities/playground', { key, headers: NO_HINTS }),
+    playgroundStrategy: (key: string, strategy: PenaltyStrategy) =>
+      call<PlaygroundStrategyResult & Reminded>('POST', '/v1/me/activities/playground/strategy', { key, headers: NO_HINTS, body: strategy }),
+    playgroundResults: (key: string, date?: string) =>
+      call<PlaygroundMyResults & Reminded>('GET', '/v1/me/activities/playground/results', { key, headers: NO_HINTS, query: date ? { date } : {} }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }

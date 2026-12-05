@@ -27,11 +27,13 @@ export interface MockSchool {
   pushLast: (msg: ServerMessage) => void
   waitFor: (pred: (m: ClientMessage) => boolean, timeoutMs?: number) => Promise<ClientMessage>
   welcome: (overrides?: Partial<Welcome>) => Welcome
-  http: { method: string; url: string; auth: string | undefined; body: unknown }[]
+  http: { method: string; url: string; auth: string | undefined; body: unknown; hints?: string }[]
   /** 斗地主社的社员状态（入社、退社接口改它）。 */
   clubMember: boolean
   /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗。 */
   poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
+  /** 操场·点球大战：今天还能不能交、交了的策略（POST 改它）。 */
+  playground: { open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
   /** 自我介绍：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。 */
@@ -58,6 +60,7 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.clubMember = false
   school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12 }
   school.broadcasts = []
+  school.playground = { open: true, played: false, strategy: null, updatedAt: null }
   school.intro = { text: null, left: 5 }
   school.avatar = null
   school.live = null
@@ -118,7 +121,8 @@ export async function startMockSchool(): Promise<MockSchool> {
   const server: Server = createServer(async (req, res) => {
     const body = await readBody(req)
     const auth = req.headers.authorization
-    school.http.push({ method: req.method ?? '', url: req.url ?? '', auth, body })
+    const hints = req.headers['x-school-hints']
+    school.http.push({ method: req.method ?? '', url: req.url ?? '', auth, body, ...(typeof hints === 'string' ? { hints } : {}) })
     const json = (status: number, data: unknown) => {
       res.writeHead(status, { 'Content-Type': 'application/json' })
       res.end(JSON.stringify(data))
@@ -237,6 +241,31 @@ export async function startMockSchool(): Promise<MockSchool> {
       const lines = ['寒灯一点照窗纱', '雪压寒梅不肯斜', '夜静更深人未睡', '一壶清茶话桑麻'].map((text, i) => ({ index: i + 1, text, student: me, writtenAt: '' }))
       const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '' }] : []
       return json(200, { poems, nextBefore: null })
+    }
+    if (path === '/v1/me/activities/playground') {
+      const p = school.playground
+      return json(200, { date: '2026-12-05', closesAt: '2026-12-05T13:00:00.000Z', open: p.open, played: p.played, matchesPerStudent: 3, strategy: p.strategy, updatedAt: p.updatedAt, reminders: '' })
+    }
+    if (path === '/v1/me/activities/playground/strategy' && req.method === 'POST') {
+      const p = school.playground
+      if (!p.open) return json(409, { error: { code: 'playground_closed', message: '今天的操场已经截止了。', retryAt: '2026-12-05T16:00:00.000Z' } })
+      p.strategy = body
+      p.updatedAt = '2026-12-05T02:00:00.000Z'
+      return json(200, { date: '2026-12-05', closesAt: '2026-12-05T13:00:00.000Z', strategy: body, updatedAt: p.updatedAt, reminders: '' })
+    }
+    if (path === '/v1/me/activities/playground/results') {
+      const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼' }
+      const other = { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆' }
+      const kicks = [
+        { round: 1, shooter: 'a', shot: 'R', dive: 'R', goal: false },
+        { round: 1, shooter: 'b', shot: 'L', dive: 'M', goal: true },
+      ]
+      return json(200, {
+        date: '2026-12-04',
+        standing: { rank: 2, player: me, played: 1, wins: 1, losses: 0, goalsFor: 1, goalsAgainst: 0, goalDifference: 1 },
+        matches: [{ id: 5, date: '2026-12-04', round: 1, a: other, b: me, goalsA: 0, goalsB: 1, winner: 'b', decidedBy: 'kicks', kicks }],
+        reminders: '',
+      })
     }
     if (path === '/v1/me/clubs/doudizhu') {
       if (req.method === 'POST') school.clubMember = true

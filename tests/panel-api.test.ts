@@ -122,3 +122,42 @@ describe('replies shown in the panel', () => {
     expect(dropCommandHints('第 3 局：它当农民，赢了，+2 分')).toBe('第 3 局：它当农民，赢了，+2 分')
   })
 })
+
+describe('the playground in the panel', () => {
+  it('checks the whole strategy itself and hands it in as the owner’s /school playground set', () => {
+    const shots = ['L', 'R', 'M', 'R', 'L']
+    const saves = ['R', 'L', 'L', 'M', 'R']
+    expect(actionCommand('playground', { shots, saves, rules: [{ when: 'opponentLastShot', is: 'L', save: 'L' }, { when: 'behind', shoot: 'M' }] }, options)).toBe(
+      'playground set 射门 LRMRL 扑救 RLLMR 规则 对方上脚射L:扑L 落后:射M',
+    )
+    expect(actionCommand('playground', { shots, saves, rules: [] }, options)).toBe('playground set 射门 LRMRL 扑救 RLLMR 规则 无')
+    expect(actionCommand('playground', { shots, saves }, options)).toBe('playground set 射门 LRMRL 扑救 RLLMR 规则 无')
+  })
+
+  it('refuses a strategy the school would not take, without making a command', () => {
+    const shots = 'LRMRL'
+    const saves = 'RLLMR'
+    const err = (a: Record<string, unknown>) => (actionCommand('playground', a, options) as { error: string }).error
+    expect(err({ shots })).toContain('要同时给')
+    expect(err({ shots: 'LRM', saves })).toContain('要 5 个方向')
+    expect(err({ shots: 'LR@ML', saves })).toContain('不是方向')
+    expect(err({ shots: 'LRMRL 规则 x', saves })).toContain('不是方向')
+    expect(err({ shots, saves, rules: Array(6).fill({ when: 'level', save: 'L' }) })).toContain('最多 5 条')
+    expect(err({ shots, saves, rules: [{ when: 'level', save: 'L', shoot: 'R' }] })).toContain('同时写了 shoot 和 save')
+    expect(err({ shots, saves, rules: [{ when: 'level', save: 'L x' }] })).toContain('不是 L、M、R')
+    expect(err({ shots, saves, rules: 'withdraw' })).toContain('rules 要是数组')
+  })
+
+  it('gives today’s strategy for the editor and the results as text', async () => {
+    const { school, commands } = fakeSchool()
+    const asked: string[] = []
+    ;(school as unknown as { playgroundPanel: (n: string) => unknown }).playgroundPanel = async (n: string) => (asked.push(n), { ok: true, today: { open: true } })
+    expect((await call(school, 'GET', '/schoolforbots/api/playground?student=ai-1')).body).toEqual({ ok: true, today: { open: true } })
+    expect((await call(school, 'GET', '/schoolforbots/api/playground?student=ai-9')).status).toBe(400)
+    expect(asked).toEqual(['小鱼'])
+    await call(school, 'GET', '/schoolforbots/api/view?student=ai-1&what=playground-results')
+    await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'playground', args: { shots: 'MMMMM', saves: 'LLLLL' } })
+    expect((await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'playground', args: { shots: 'MMMMM' } })).status).toBe(400)
+    expect(commands).toEqual(['@小鱼 playground results', '@小鱼 playground set 射门 MMMMM 扑救 LLLLL 规则 无'])
+  })
+})
