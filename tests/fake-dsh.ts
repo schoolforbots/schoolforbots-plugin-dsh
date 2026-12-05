@@ -6,6 +6,9 @@
 //   它原来要说的话也可能晚到（lateReply）。
 import type { Agent, CommandDef, ToolRegistrationOptions, DshContext, PreStepDecision, PreStepPayload, ToolDef, UserMessage } from '../src/dsh/host.js'
 
+/** personas 里 DSH 自带的人设（不按任何预设组装、预设没写自己的人设时用）。 */
+export const DSH_PERSONA_KEY = '(dsh)'
+
 export interface FakeSession {
   /** 建会话时指定的预设（没指定是 undefined）。 */
   preset?: string
@@ -62,6 +65,10 @@ export interface FakeDsh {
   noPresets: boolean
   /** 这些预设的人设是 complete: true（照真 DSH：组装好的系统提示词只剩人设那一段，别的段都被压掉）。 */
   completePresets: string[]
+  /** 每个预设 dsh-persona 的 prefix（deployment:persona-prefix 那一段）；没写的用 DSH 自带的人设。 */
+  personas: Record<string, string>
+  /** 别的插件（比如记忆插件）注册的全局系统提示词段，排在人设后面。 */
+  pluginSections: { name: string; text: string }[]
   /** 没有 systemPrompt.assemble（读不到组装好的系统提示词）。 */
   noAssemble: boolean
   /** 插件注册的系统提示词段（systemPrompt.section）。 */
@@ -192,15 +199,22 @@ export function createFakeDsh(): FakeDsh {
     systemPrompt: {
       variable: (name, fn) => (variables.set(name, fn), () => variables.delete(name)),
       section: (def) => (sections.set(def.name, { order: def.order, text: def.text }), () => sections.delete(def.name)),
-      // 照真 DSH 的 SystemPrompt.assemble：按 order 排好各段、按这次组装的会话求值；有 complete 的段时只剩那一段
+      // 照真 DSH 的 SystemPrompt.assemble：scope 是会话（agent）或者预设的 scope（acquireScope 的 key）；人设那一段按预设，
+      // 后面是别的插件的段和插件注册的段（按会话求值），变量放在 variables 里；有 complete 的人设时只剩那一段
       get assemble() {
         if (fake.noAssemble) return undefined
-        return async (c: { agent?: Agent }) => {
+        return async (c: { agent?: Agent; scope?: unknown }) => {
           const sid = String(c.agent?.session?.id ?? c.agent?.id ?? '')
-          const preset = sessions.get(sid)?.recordedPreset ?? null
-          if (preset && fake.completePresets.includes(preset)) return { sections: [{ name: 'deployment:persona-prefix', text: `${preset} 的人设` }] }
+          const leased = (c.scope as { preset?: string } | undefined)?.preset
+          const preset = leased ?? (sid ? sessions.get(sid)?.recordedPreset ?? null : null)
+          const persona = { name: 'deployment:persona-prefix', text: (preset && fake.personas[preset]) || fake.personas[DSH_PERSONA_KEY]! }
+          const vars = Object.fromEntries([...variables].map(([k, fn]) => [k, fn()]))
+          if (preset && fake.completePresets.includes(preset)) return { sections: [persona], variables: vars }
           const list = [...sections].sort((a, b) => a[1].order - b[1].order)
-          return { sections: list.map(([name, d]) => ({ name, text: typeof d.text === 'function' ? d.text({ agent: c.agent, session: c.agent?.session }) : d.text })) }
+          return {
+            sections: [persona, ...fake.pluginSections, ...list.map(([name, d]) => ({ name, text: typeof d.text === 'function' ? d.text({ agent: c.agent, session: c.agent?.session }) : d.text, interpolate: false }))],
+            variables: vars,
+          }
         }
       },
     } as DshContext['systemPrompt'],
@@ -209,9 +223,20 @@ export function createFakeDsh(): FakeDsh {
       definitions: () => [...tools.keys(), ...fake.globalTools].map((name) => ({ name })),
     } as DshContext['tools'],
     commands: { register: (def) => (commands.set(def.name, def), () => commands.delete(def.name)) },
-    // 照真 DSH 的 AgentPresetRegistry：presetForSession(session) 同步读会话记录的预设，没记录是 null
+    // 照真 DSH 的 AgentPresetRegistry：presetForSession(session) 同步读会话记录的预设，没记录是 null；
+    // acquireScope(id) 借出这个预设的 scope（不开会话），用完 [Symbol.asyncDispose]() 还回去；没有这个预设抛错
     get agentPresets() {
-      return fake.noPresets ? undefined : { presetForSession: (session: { id: string }) => sessions.get(session.id)?.recordedPreset ?? null }
+      return fake.noPresets
+        ? undefined
+        : {
+            defaultId: fake.defaultPreset,
+            presetForSession: (session: { id: string }) => sessions.get(session.id)?.recordedPreset ?? null,
+            acquireScope: async (id?: string) => {
+              const preset = id ?? fake.defaultPreset
+              if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
+              return { key: { preset }, [Symbol.asyncDispose]: async () => {} }
+            },
+          }
     },
     workspaceRegistry: {
       archiveSession: async (sid) => {
@@ -262,6 +287,8 @@ export function createFakeDsh(): FakeDsh {
     defaultPreset: 'standard',
     noPresets: false,
     completePresets: [],
+    personas: { [DSH_PERSONA_KEY]: '你是 DSH 自带的编程助手。', schoolforbots: '{{schoolforbots_class_prompt}}', 'schoolforbots-club': '{{schoolforbots_club_prompt}}' },
+    pluginSections: [],
     noAssemble: false,
     sections,
     close: (sid) => void agents.delete(sid),

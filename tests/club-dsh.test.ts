@@ -82,7 +82,8 @@ describe('/school club', () => {
         think: async () => null,
         newLesson: () => {},
         canThink: () => true,
-        ...(withAsk ? { ask: async () => '1' } : {}),
+        // 能去社团：宿主能给学生开她自己的牌局会话
+        ...(withAsk ? { gameMind: () => null } : {}),
         secrets: { get: async (n) => secrets.get(n) ?? null, set: async () => {}, unset: async () => {} },
         store,
         log,

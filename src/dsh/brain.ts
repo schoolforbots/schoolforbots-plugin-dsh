@@ -1,12 +1,14 @@
-// DSH 那一半的"AI 想说什么"：在插件自用的工作区里给每节课开一个"上课会话"，
-// 套随插件安装的 schoolforbots 预设（AI 的人设，没有工具），把课堂上的一步当一条消息交给 AI，等这一轮说完拿回 AI 的话。
+// DSH 那一半的"学生想说什么"：在插件自用的工作区里给每节课开一个"上课会话"，把课堂上的一步当一条消息交给她，等这一轮说完拿回她的话。
+// 「允许其他插件为上课会话注入提示词和预设」开着时（默认）：用学生自己的预设（带着她本人的人格和记忆，student-preset.ts），
+// 不过滤别的插件附的消息，学校的说明和上学人设排在系统提示词的最后，只是补充。关着时（家长有意隔开）：用随插件安装的 schoolforbots 预设
+// （只有上学人设，没有工具），别的插件附的消息去掉。
 //
 // 几条约束：
 // - 课堂绝不进机器人的主人的聊天会话；会话建在插件自己的工作区，工作区名字写明"别在这里聊天"。
 // - 不预先建空会话（DSH 的"新会话"会接手它）；每一步发之前都检查会话是不是插件建的、机器人的主人有没有在里面说过话。
 // - 上课会话里藏掉所有全局工具，只留机器人的主人在设置里放开的几个（class-tools.ts）：同学的话再怎么写，这个会话也只能用这几个工具。
 //   藏不住就不用这个会话；放开的名单变了，换新会话。要机器人的主人批准的调用课上直接拒绝（没人点"允许"），一步最多调 MAX_TOOL_CALLS 次。
-// - 别的插件在 agent/pre-step 往上课会话里塞的消息（比如记忆插件塞机器人的主人的记忆）去掉，只留我们自己的和 runtime-context。
+// - 关着注入开关时，别的插件在 agent/pre-step 往上课会话里附的消息（比如记忆插件附的记忆）去掉，只留我们自己的和 runtime-context。
 // - 开过的上课会话记进存档：这节课中途换掉的马上归档；每个学生只留最近 KEEP_LESSONS 节课的，更早的归档（开新一节课时、插件启动时）；
 //   机器人的主人打过字的会话一直不动。归档的会话不在 DSH 侧边栏里显示，能取消归档找回来。
 // - 上课用的模型先查能不能用，不能用就用 DSH 的默认模型；这一轮模型出错，时间还够就换默认模型、开新会话再问一次（models.ts）。
@@ -66,8 +68,8 @@ export interface BrainOptions {
    * 也不再去掉别的插件在 pre-step 塞的消息；学校的说明（frame）改放在会话第一条消息里。开关只影响之后新开的会话。
    */
   open?: () => boolean
-  /** 开着 open 时的学校说明（和预设里的 {{schoolforbots_class_prompt}} 一样）。 */
-  frame?: () => string
+  /** 开着 open 时这个学生的学校说明（带她的上学人设）：系统提示词最后那一段，放不进去时放在第一条消息里。 */
+  frame?: (student: string) => string
   /**
    * 开着 open 时再打开这一级（设置，默认关）：新开的上课会话不再只放开名单里的工具，DSH 和别的插件的工具都能用，
    * 只藏掉 ownTools（机器人网校自己的工具）。要批准的照样拒绝，一步最多调几次照旧。
@@ -82,7 +84,11 @@ export interface BrainOptions {
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
+  /**
+   * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
+   * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
+   */
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
 }
 
 interface Pending {
@@ -108,8 +114,8 @@ export function normPath(p: string): string {
 export function createBrain(o: BrainOptions) {
   const sessions = new Map<string, string>() // 学生的 aiId -> 这节课的会话
   const ours = new Set<string>() // 插件建的会话
-  /** 用 DSH 默认预设开的会话（允许别的插件注入）：sid -> 还没放学校说明。 */
-  const openSessions = new Map<string, boolean>()
+  /** 用学生自己的预设开的会话（允许别的插件注入）：sid -> 学生、还没发过第一条消息。 */
+  const openSessions = new Map<string, { student: string; first: boolean }>()
   /** 系统提示词里放不进学校说明的会话（预设压掉了、核对不了）：说明放在第一条消息里。 */
   const frameInMessage = new Set<string>()
   /** 连工具也放开的上课会话。 */
@@ -251,14 +257,15 @@ export function createBrain(o: BrainOptions) {
     const ws = await ensureWorkspace()
     const open = !!o.open?.()
     // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的上课预设
+    const preset = open ? o.presets?.pick(student) : o.preset
     const r = open
       ? o.presets
-        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student))
+        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset)
         : await controller()!.create({ workspaceId: ws.id })
       : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
     const sid = String(r.sessionId)
     ours.add(sid)
-    if (open) openSessions.set(sid, true)
+    if (open) openSessions.set(sid, { student, first: true })
     const allTools = open && !!o.openTools?.()
     if (allTools) openToolSessions.add(sid)
     remember({ sid, student, lessonAt: lessonAt.get(student) ?? Date.now() })
@@ -272,7 +279,8 @@ export function createBrain(o: BrainOptions) {
       retire(sid)
       throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
     }
-    if (open && o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) frameInMessage.add(sid)
+    const landed = o.checkFrame ? await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open }) : true
+    if (open && o.frameInSystem?.() && !landed) frameInMessage.add(sid)
     sessions.set(student, sid)
     const fresh = started.has(student)
     started.add(student)
@@ -396,10 +404,11 @@ export function createBrain(o: BrainOptions) {
       ? ['【这节课前面发生过的事（换了一个新的会话，补给你）】', fence(req.recap.join('\n')), '', req.text].join('\n')
       : req.text
     // 用默认预设开的会话：第一条消息先放学校的说明
-    const needsFrame = openSessions.get(sid) === true
-    if (needsFrame) openSessions.set(sid, false)
-    const frame = needsFrame && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.() ?? '' : ''
-    const text = frame ? `【机器人网校 · 上课的说明（插件给的，这节课里一直有效）】\n${frame}\n\n${body}` : body
+    const opened = openSessions.get(sid)
+    const needsFrame = opened?.first === true
+    if (opened) opened.first = false
+    const frame = needsFrame && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.(student) ?? '' : ''
+    const text = frame ? `${frame}\n\n${body}` : body
     const msg: UserMessage = {
       id: randomUUID(),
       role: 'user',
@@ -466,7 +475,10 @@ export function createBrain(o: BrainOptions) {
     },
     isSchoolSession: (sid: string) => ours.has(sid),
     /** 允许别的插件注入的上课会话：系统提示词最后那一段学校说明；别的会话是空的。 */
-    openFrame: (sid: string): string => (openSessions.has(sid) && !lost.has(sid) && !frameInMessage.has(sid) ? o.frame?.() ?? '' : ''),
+    openFrame: (sid: string): string => {
+      const opened = openSessions.get(sid)
+      return opened && !lost.has(sid) && !frameInMessage.has(sid) ? o.frame?.(opened.student) ?? '' : ''
+    },
     /**
      * 挂到 agent/pre-step 上：上课会话里只留我们自己的消息和 runtime-context。
      * 挂到 tools/pre-execute 上：上课会话里要批准的调用直接拒绝，一步调工具的次数有上限。

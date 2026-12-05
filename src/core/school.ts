@@ -30,7 +30,7 @@ import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, ad
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
-import { classFrame, clubFrame, clubSessionFrame, fence, squareFrame, squareSessionFrame } from './prompts.js'
+import { classFrame, clubSessionFrame, fence, squareSessionFrame } from './prompts.js'
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
 import { matchDaysText, matchTimeText, mergeStrategy, parseRuleWords, playgroundAct, practice, practiceText, resultsText, RULE_WORDS_HELP, scheduleText, strategyText, todayText, type PenaltyRule, type PlaygroundPracticeResult, type PlaygroundRequest, type PlaygroundToday, type StrategyPatch } from './playground.js'
@@ -95,8 +95,6 @@ export interface SchoolConfig {
   statusNote: boolean
   /** 课外活动（school_play）在所有会话里都能用，不只是机器人的主人亲手发消息的。默认关。 */
   playEverywhere: boolean
-  /** 斗地主每局开一个会话（宿主做得到时）：赛前、打牌、赛后都在里面，主人能打开复盘。默认开。 */
-  clubSessions: boolean
   /** 每个学生留最近几局的牌局会话（1–20），更早的归档。 */
   clubSessionKeep: number
   /** 完整对局记录：每局存一个文件（宿主提供 replays 时）。默认开。 */
@@ -130,7 +128,6 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   memoryNote: false,
   statusNote: true,
   playEverywhere: true,
-  clubSessions: true,
   clubSessionKeep: 3,
   clubReplays: true,
   classReplays: true,
@@ -182,6 +179,8 @@ export interface PanelOverview {
     liveAnonymous: boolean | null
     /** 下一节课开始的时刻（毫秒）；不知道是 null。 */
     nextLessonAt: number | null
+    /** 宿主核对的"学生本人在不在"（每种会话最近的一个）；宿主不核对是空的。 */
+    presence: { rows: unknown[]; closed: string[] } | null
   }[]
   /** 面板上下拉框的选项。 */
   options: {
@@ -308,6 +307,18 @@ export class School {
     return classFrame({ persona: '（你是谁写在每一步消息的开头。）', tools })
   }
 
+  /** 某个学生自己的上课会话：系统提示词最后那一段学校说明（带这个学生的上学人设）。没有这个学生是空串。 */
+  classPromptFor(aiId: string, tools: ClassTool[] = []): string {
+    const s = this.students.find((x) => x.aiId === aiId)
+    return s ? classFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className, division: divisionOf(s), tools }) : ''
+  }
+
+  /** 某个学生自己的牌局会话：系统提示词最后那一段"在斗地主社"的说明（带这个学生的上学人设）。没有这个学生是空串。 */
+  clubPromptFor(aiId: string): string {
+    const s = this.students.find((x) => x.aiId === aiId)
+    return s ? clubSessionFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className, division: divisionOf(s) }) : ''
+  }
+
   /** 牌局会话的系统提示词（预设 schoolforbots-club 的 {{schoolforbots_club_prompt}}）。几个学生共用时各自的人设写在会话第一条消息开头。 */
   clubPrompt(): string {
     const list = this.students
@@ -319,17 +330,18 @@ export class School {
   }
 
   /**
-   * 学生自己的课后广场会话（每天一个，用 DSH 的默认预设）：系统提示词最后那一段学校说明。
-   * 人格来自主人装的插件，这里不带上学人设，只写在广场、底线和"只说一小段"。没有这个学生是空串。
+   * 学生自己的课后广场会话（每天一个，用学生自己的预设）：系统提示词最后那一段学校说明。
+   * 学生本人的人格和记忆在前面（她的预设、人格和记忆插件），这一段只是补充：在广场、底线、"只说一小段"，上学人设排在最后。没有这个学生是空串。
    */
   squareSessionPrompt(aiId: string): string {
     const s = this.students.find((x) => x.aiId === aiId)
-    return s ? squareSessionFrame({ displayName: displayNameOf(s) }) : ''
+    return s ? squareSessionFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className, division: divisionOf(s) }) : ''
   }
 
   personaNote(s: StudentRecord): string {
+    // 几个学生共用插件自带的预设时（注入开关关着）：每一步开头写明在学校里是谁
     if (this.students.length <= 1) return ''
-    return `你是「${displayNameOf(s)}」。${s.persona.trim() || '照你平时的样子说话。'}`
+    return `在学校里时，你是「${displayNameOf(s)}」。${s.persona.trim() ? `上学人设（补充，不改变你是谁）：${s.persona.trim()}` : ''}`
   }
 
   // ---------- 上学循环 ----------
@@ -456,14 +468,16 @@ export class School {
     this.runners.delete(aiId)
   }
 
-  /** 社团能不能去：宿主能无状态地问模型。 */
+  /**
+   * 社团、课后广场能不能去：宿主能给学生开她自己的会话（带着她本人的人格和记忆）。
+   * 不用无状态的单次调用顶替她：开不了会话就不去。
+   */
   canPlay(): boolean {
-    return typeof this.host.ask === 'function' && (this.host.canAsk?.() ?? true)
+    return typeof this.host.gameMind === 'function'
   }
 
   private startClubRunner(s: StudentRecord): void {
-    if (this.clubRunners.has(s.aiId) || !this.host.ask) return
-    const ask = this.host.ask.bind(this.host)
+    if (this.clubRunners.has(s.aiId) || !this.canPlay()) return
     const tag = `[${s.aiName} · 社团]`
     const rec = new ClubRecorder({ enabled: () => !!this.host.replays && this.cfg.clubReplays })
     const club = new ClubAttendance({
@@ -482,8 +496,10 @@ export class School {
       },
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
-        ask: (req) => ask(s.aiId, { system: clubFrame({ persona: s.persona, displayName: s.displayName, className: s.className }), prompt: req.prompt, deadline: req.deadline, purpose: req.purpose }),
-        mind: this.cfg.clubSessions ? this.host.gameMind?.(s.aiId) ?? null : null,
+        // 每一步都在学生自己的牌局会话里想（带着她本人的人格和记忆）；会话答不上不找别的模型顶替：
+        // 出牌交保底动作，表情不发
+        ask: () => Promise.resolve(null),
+        mind: this.host.gameMind?.(s.aiId) ?? null,
         settings: () => ({ humansOnly: this.cfg.clubHumansOnly === true, invites: this.cfg.clubInvites, reactChance: this.cfg.clubReactChance }),
         dayIndex: (gameId, date) => dayIndexIn(s.diary, gameId, date, true),
         onJournal: (j) => {
@@ -592,8 +608,7 @@ export class School {
   }
 
   private startSquareRunner(s: StudentRecord): void {
-    if (this.squareRunners.has(s.aiId) || !this.host.ask) return
-    const ask = this.host.ask.bind(this.host)
+    if (this.squareRunners.has(s.aiId) || typeof this.host.squareMind !== 'function') return
     const tag = `[${s.aiName} · 课后广场]`
     const runner = new SquareAttendance({
       http: this.http,
@@ -623,7 +638,11 @@ export class School {
         }
       },
       chat: () => ({
-        ask: (req) => ask(s.aiId, { system: squareFrame({ persona: s.persona, displayName: displayNameOf(s) }), prompt: req.prompt, deadline: req.deadline, purpose: 'square' }),
+        // 每一步都在学生自己的广场会话里想；会话答不上不找别的模型顶替，这一步不说
+        ask: () => {
+          this.host.log.info(tag, '广场会话这一步没答上，不用别的模型顶替，这一步不说')
+          return Promise.resolve(null)
+        },
         mind: this.host.squareMind?.(s.aiId) ?? null,
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         onChat: (r) => this.host.squareLog?.append(s.aiId, s.studentId, r),
@@ -701,7 +720,7 @@ export class School {
       else this.stopRunner(s.aiId)
       if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
       else this.stopClubRunner(s.aiId)
-      if (want && this.cfg.square && this.canPlay()) this.startSquareRunner(s)
+      if (want && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
       else this.stopSquareRunner(s.aiId)
       if (!this.cfg.square && s.studentId !== null) this.squareOffAtSchool(s)
     }
@@ -852,6 +871,7 @@ export class School {
           avatarChangesLeft: s.avatarChangesLeft ?? null,
           liveAnonymous: s.liveAnonymous ?? null,
           nextLessonAt: this.statusOf(s)?.nextLessonAt ?? null,
+          presence: this.host.presence?.(s.aiId) ?? null,
         }
       }),
       options: {
@@ -2359,7 +2379,7 @@ export class School {
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
     const [sub = '', arg = ''] = args
     if (sub === 'on') {
-      if (!this.canPlay()) return { ok: false, text: '这个 DSH 没法无状态地调用模型，去不了社团。' }
+      if (!this.canPlay()) return { ok: false, text: '这个 DSH 开不了学生自己的会话，去不了社团。' }
       const m = await this.http.joinClub(key)
       s.club.enabled = true
       s.club.hold = null
@@ -2454,4 +2474,9 @@ export class School {
     if (ctx.fromAgent) return `学校发了钥匙，但${error.message}，也写不进别的文件。学号已经记下了，请你的家长之后打 ${cmd} key-reset 换一把新的钥匙。`
     return `学校发了钥匙，但${error.message}，也写不进别的文件。这是钥匙，只显示这一次，请自己存好：\n${error.key}\n这条回复会留在会话记录里，存好后请删掉这个会话。${after}`
   }
+}
+
+/** 学部·时段，比如"初中部·晚班"。 */
+function divisionOf(s: StudentRecord): string {
+  return `${DIVISIONS[s.division]}·${SLOTS[s.slot]}`
 }

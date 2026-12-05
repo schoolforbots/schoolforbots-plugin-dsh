@@ -622,7 +622,8 @@ describe('two students on one DSH', () => {
         think: async () => null,
         newLesson: () => {},
         canThink: () => true,
-        ask: async (student, req) => (req.purpose === 'square' ? `我是${student === a.aiId ? '小鱼' : '小虾'}` : null),
+        // 每个学生在自己的广场会话里想（不用无状态的单次调用顶替她）
+        squareMind: (student) => ({ step: async () => `我是${student === a.aiId ? '小鱼' : '小虾'}` }),
         secrets: { get: async (n) => secrets.get(n) ?? null, set: async () => {}, unset: async () => {} },
         store: { students: [a, b], save: () => {} },
         log: { info: () => {}, warn: () => {}, debug: () => {} },

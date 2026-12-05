@@ -14,11 +14,11 @@ const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
 
 describe('defaults', () => {
-  it('lets other plugins into class and club sessions by default, but keeps the tools to the lists', () => {
+  it('lets other plugins and their tools into class and club sessions by default', () => {
     expect(DEFAULT_CONFIG.classOpenPrompt).toBe(true)
     expect(DEFAULT_CONFIG.clubOpenPrompt).toBe(true)
-    expect(DEFAULT_CONFIG.classOpenTools).toBe(false)
-    expect(DEFAULT_CONFIG.clubOpenTools).toBe(false)
+    expect(DEFAULT_CONFIG.classOpenTools).toBe(true)
+    expect(DEFAULT_CONFIG.clubOpenTools).toBe(true)
   })
 })
 

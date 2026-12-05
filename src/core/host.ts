@@ -41,6 +41,8 @@ export interface SchoolHost {
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }
   /** 宿主自己的几行状态（比如 DSH 里会话用哪个预设）：写进 /school 状态和面板。不提供就没有。 */
   statusLines?(student: string): string[]
+  /** 宿主核对的"学生本人在不在"（每种会话最近的一个），放进面板。不提供就没有。 */
+  presence?(student: string): { rows: unknown[]; closed: string[] }
   /** 新的一节课开始了（宿主可以换一个新会话）。 */
   /** @param startsAt 这节课开始的时刻（学校的课表）：同一节课重启以后还是这个值 */
   newLesson(student: string, startsAt?: number): void
