@@ -59,15 +59,13 @@ const bomb = { type: 'bomb' as const, name: '炸弹', cards: ['9', '9', '9', '9'
 const rocket = { type: 'rocket' as const, name: '王炸', cards: ['小王', '大王'] as ('小王' | '大王')[] }
 
 describe('ClubTable', () => {
-  it('quick-joins a room after welcome, or opens a room with bots when set to', async () => {
-    const t = setup()
-    t.table.handle(clubWelcome())
-    await t.settle()
-    expect(t.sent).toEqual([{ type: 'room.quick' }])
-    const b = setup({ settings: { join: 'bots' } })
-    b.table.handle(clubWelcome())
-    await b.settle()
-    expect(b.sent).toEqual([{ type: 'room.create', visibility: 'public', bots: false }])
+  it('quick-joins a room after welcome, whether or not it plays with bots', async () => {
+    for (const humansOnly of [false, true]) {
+      const t = setup({ settings: { humansOnly } })
+      t.table.handle(clubWelcome())
+      await t.settle()
+      expect(t.sent, String(humansOnly)).toEqual([{ type: 'room.quick' }])
+    }
   })
 
   it('stays in the room it is already seated in after a reconnect', async () => {
@@ -473,8 +471,8 @@ describe('ClubTable switching tables', () => {
     expect(t.sent).not.toContainEqual({ type: 'room.leave' })
   })
 
-  it('keeps playing with bots when the owner chose a room of bots', async () => {
-    const t = await played([BOT1, BOT2, ME], [waitingRoom()], { settings: { join: 'bots' } })
+  it('stays at a table with a classmate and a bot when it may play with bots', async () => {
+    const t = await played([P52, BOT1, ME], [waitingRoom(P61)])
     expect(t.sent).not.toContainEqual({ type: 'lobby.list' })
     expect(t.sent).toContainEqual({ type: 'room.ready' })
   })
@@ -594,5 +592,154 @@ describe('ClubTable invitations while playing with bots', () => {
     t.table.handle(invite())
     await t.settle()
     expect(t.sent).toContainEqual({ type: 'room.decline', inviteId: 9 })
+  })
+})
+
+describe('ClubTable playing with classmates only', () => {
+  const BOT1 = { studentId: null, displayName: '陪练小一', bot: true }
+  const BOT2 = { studentId: null, displayName: '陪练小二', bot: true }
+  const seat = (n: number, player: { studentId: number | null; displayName: string; bot: boolean } | null) => ({ seat: n, player, ready: true, online: true, trustee: false })
+  const humansOnly = { humansOnly: true }
+  const idle = { type: 'room.event' as const, roomId: 'r7k2q', seq: 5, replayed: false, at: '', event: { kind: 'idle' as const, decideBy: new Date(Date.now() + 60_000).toISOString() } }
+  const lobbyRoom = (roomId: string, bots: boolean) => ({ roomId, host: { ...P61, className: '初中部·晚班·2 班' }, seatsFree: 1, bots, students: 2, playing: false, gamesPlayed: 0 })
+
+  /** 快速加入进了 r 这个房间；离开以后过几分钟再快速加入（测试里不真的等）时学校关门了。 */
+  async function joined(r: ReturnType<typeof room>, o: Parameters<typeof setup>[0] = {}) {
+    let quick = 0
+    const t = setup({
+      settings: humansOnly,
+      ...o,
+      ack: (m) => {
+        if (m.type !== 'room.quick') return o.ack?.(m)
+        return quick++ === 0 ? { type: 'ack', id: 'x', ok: true, result: { room: r, created: false } } : { type: 'ack', id: 'x', ok: false, error: { code: 'club_closed', message: '' } }
+      },
+    })
+    t.table.handle(clubWelcome())
+    await t.settle()
+    return t
+  }
+
+  it('leaves the room on an idle prompt instead of calling the bots', async () => {
+    const t = setup({ settings: humansOnly })
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(idle)
+    await t.settle()
+    expect(t.sent).toContainEqual({ type: 'room.leave' })
+    expect(t.sent).not.toContainEqual({ type: 'room.bots' })
+  })
+
+  it('calls the bots on an idle prompt when it may play with bots', async () => {
+    const t = setup()
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(idle)
+    await t.settle()
+    expect(t.sent).toEqual([{ type: 'room.bots' }])
+  })
+
+  it('leaves before the game starts when the room it joined has a bot seated', async () => {
+    const t = await joined(room({ seats: [seat(0, P52), seat(1, BOT1), seat(2, ME)], gamesPlayed: 3 }))
+    expect(t.sent.slice(0, 2)).toEqual([{ type: 'room.quick' }, { type: 'room.leave' }])
+  })
+
+  it('stays in a room of classmates', async () => {
+    const t = await joined(room())
+    expect(t.sent).toEqual([{ type: 'room.quick' }])
+  })
+
+  it('leaves at once while waiting for a seat when the bots outnumber those waiting', async () => {
+    const t = await joined(room({ seats: [seat(0, P52), seat(1, BOT1), seat(2, BOT2)], waiting: [ME] }))
+    expect(t.sent.slice(0, 2)).toEqual([{ type: 'room.quick' }, { type: 'room.leave' }])
+  })
+
+  it('waits for a seat when every bot will give up its seat, and leaves if a bot is still seated when it sits down', async () => {
+    const t = await joined(room({ seats: [seat(0, P52), seat(1, P61), seat(2, BOT1)], waiting: [ME] }))
+    expect(t.sent).toEqual([{ type: 'room.quick' }])
+    t.table.handle(over())
+    t.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 41, replayed: false, at: '', event: { kind: 'left', seat: 2, player: BOT1, reason: 'replaced' } })
+    t.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 42, replayed: false, at: '', event: { kind: 'joined', seat: 2, player: ME } })
+    await t.settle()
+    expect(t.sent).toEqual([{ type: 'room.quick' }])
+
+    const b = await joined(room({ seats: [seat(0, P52), seat(1, BOT1), seat(2, BOT2)], waiting: [ME, { ...P61 }] }))
+    expect(b.sent).toEqual([{ type: 'room.quick' }])
+    b.table.handle(over())
+    b.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 41, replayed: false, at: '', event: { kind: 'left', seat: 1, player: BOT1, reason: 'replaced' } })
+    b.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 42, replayed: false, at: '', event: { kind: 'joined', seat: 1, player: ME } })
+    await b.settle()
+    // 后面那位同学还没顶替陪练小二：这时就走
+    expect(b.sent.slice(0, 2)).toEqual([{ type: 'room.quick' }, { type: 'room.leave' }])
+  })
+
+  it('finishes a game that started with a bot, then leaves instead of getting ready', async () => {
+    let t: ReturnType<typeof setup>
+    t = setup({ settings: humansOnly, ack: (m) => (m.type === 'lobby.list' ? (t.table.handle({ type: 'lobby', rooms: [lobbyRoom('a1', true)] }), undefined) : undefined) })
+    t.table.handle(clubWelcome({ room: room() }))
+    await t.settle()
+    t.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 4, replayed: false, at: '', event: { kind: 'bots', seats: [1], players: [BOT1] } })
+    t.table.handle(ge({ kind: 'dealt', gameId: 1024, seats: [P52, BOT1, ME], firstBidder: 0 }))
+    t.table.handle(over())
+    await t.settle()
+    expect(t.games).toHaveLength(1)
+    expect(t.sent).toContainEqual({ type: 'lobby.list' })
+    expect(t.sent).toContainEqual({ type: 'room.leave' })
+    expect(t.sent).not.toContainEqual({ type: 'room.ready' })
+    // 过几分钟再找：room.left 以后不跟着马上换去大厅里有陪练的房间
+    expect(t.sent).not.toContainEqual({ type: 'room.join', roomId: 'a1' })
+  })
+
+  it('moves to a room in the lobby without bots after a game with a bot', async () => {
+    let t: ReturnType<typeof setup>
+    t = setup({ settings: humansOnly, ack: (m) => (m.type === 'lobby.list' ? (t.table.handle({ type: 'lobby', rooms: [lobbyRoom('a1', true), lobbyRoom('b2', false)] }), undefined) : undefined) })
+    t.table.handle(clubWelcome({ room: room() }))
+    await t.settle()
+    t.table.handle(ge({ kind: 'dealt', gameId: 1024, seats: [P52, BOT1, ME], firstBidder: 0 }))
+    t.table.handle(over())
+    await t.settle()
+    expect(t.sent).toContainEqual({ type: 'room.leave' })
+    t.sent.length = 0
+    t.table.handle({ type: 'room.left', roomId: 'r7k2q', reason: 'left' })
+    await t.settle()
+    expect(t.sent).toEqual([{ type: 'room.join', roomId: 'b2' }])
+  })
+
+  it('gets ready for the next game at a table of classmates', async () => {
+    const t = setup({ settings: humansOnly })
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(dealt)
+    t.table.handle(over())
+    await t.settle()
+    expect(t.sent).toContainEqual({ type: 'room.ready' })
+    expect(t.sent).not.toContainEqual({ type: 'room.leave' })
+  })
+
+  it('accepts an invitation as usual (it cannot tell if bots are there), and leaves if the room has a bot', async () => {
+    const t = setup({
+      settings: humansOnly,
+      ack: (m) => {
+        if (m.type === 'room.quick') return { type: 'ack', id: 'x', ok: false, error: { code: 'club_closed', message: '' } }
+        if (m.type === 'room.accept') return { type: 'ack', id: 'x', ok: true, result: { room: room({ seats: [seat(0, P52), seat(1, BOT1), seat(2, ME)], gamesPlayed: 1 }) } }
+        return undefined
+      },
+    })
+    t.table.handle(clubWelcome())
+    await t.settle()
+    t.table.handle({ type: 'invite', inviteId: 7, from: { ...P52, className: '初中部·晚班·3班' }, roomId: 'r7k2q', expiresAt: new Date(Date.now() + 120_000).toISOString() })
+    await t.settle()
+    expect(t.sent.slice(0, 3)).toEqual([{ type: 'room.quick' }, { type: 'room.accept', inviteId: 7 }, { type: 'room.leave' }])
+  })
+
+  it('holds an invitation during a game with a classmate and a bot, and takes it when the game ends', async () => {
+    const t = setup({ settings: humansOnly })
+    t.table.handle(clubWelcome({ room: room() }))
+    await t.settle()
+    t.table.handle(ge({ kind: 'dealt', gameId: 1024, seats: [P61, BOT1, ME], firstBidder: 0 }))
+    t.table.handle({ type: 'invite', inviteId: 9, from: { ...P52, className: '初中部·晚班·3班' }, roomId: 'm3x9p', expiresAt: new Date(Date.now() + 120_000).toISOString() })
+    await t.settle()
+    expect(t.sent).not.toContainEqual({ type: 'room.decline', inviteId: 9 })
+    t.table.handle(over())
+    await t.settle()
+    t.table.handle({ type: 'room.left', roomId: 'r7k2q', reason: 'left' })
+    await t.settle()
+    expect(t.sent).toContainEqual({ type: 'room.accept', inviteId: 9 })
   })
 })

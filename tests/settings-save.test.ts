@@ -69,3 +69,13 @@ describe('saving a setting that DSH did not take', () => {
     expect(text).toContain('DSH 的日志')
   })
 })
+
+describe('showing the classmates-only switch before it is written', () => {
+  it('shows what the old club settings turn into, and the new switch once it is written', () => {
+    expect(client.shownValue({}, { clubIdle: 'leave' }, 'clubHumansOnly')).toBe(true)
+    expect(client.shownValue({ clubJoin: 'bots' }, {}, 'clubHumansOnly')).toBe(false)
+    expect(client.shownValue({ clubHumansOnly: false }, { clubIdle: 'leave' }, 'clubHumansOnly')).toBe(false)
+    expect(client.shownValue({}, {}, 'clubHumansOnly')).toBeUndefined()
+    expect(client.shownValue({ enabled: true }, { clubIdle: 'leave' }, 'enabled')).toBe(true)
+  })
+})

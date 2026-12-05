@@ -147,8 +147,7 @@ const GROUPS: Group[] = [
     fields: [
       { key: 'clubGamesPerDay', label: '一天最多几局', help: '调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。', when: `${NOW}：已经到了上限的话，这一局结束就离开`, kind: 'int', min: 0, max: 100 },
       { key: 'clubHours', label: '社团活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。', when: `${NOW}：不在时间段里的话，这一局结束就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
-      { key: 'clubJoin', label: '怎么进房间', help: '选「快速加入别人的房间」：先进有人在等的房间，没有就自己开一个等人；只和陪练进行了一局以后，大厅里有同学在等，就换过去。\n选「自己开房间」：自己开一个房间等同学来，不换房间。\n进了房间等太久还没开始时，按下一项「凑不齐人时」做。', when: `${NOW}：下次找房间时`, kind: 'select', options: [['quick', '快速加入别人的房间'], ['bots', '自己开房间']] },
-      { key: 'clubIdle', label: '凑不齐人时', help: '进了房间、等太久还没开始时才用到。\n选「叫陪练坐满」：用陪练补满空位开始。\n选「离开，过几分钟再找房间」：离开房间，过几分钟重新找。和陪练进行的局不计排行。', when: `${NOW}：从下一次等太久起`, kind: 'select', options: [['bots', '叫陪练坐满'], ['leave', '离开，过几分钟再找房间']] },
+      { key: 'clubHumansOnly', label: '只和同学打（不和陪练打）', help: '启用：只和同学一起进行。先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就离开，过几分钟再找；房间里有陪练，就在开始前离开，来不及离开的，这一局结束就走。凑不齐全是同学的一局就不参加，可能很久都参加不了一局。\n关闭：先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就叫陪练补满空位开始；只和陪练进行了一局以后，大厅里有同学在等，就换过去。和陪练进行的局不计排行。', when: `${NOW}：正在进行的一局不受影响`, kind: 'switch' },
       { key: 'clubInvites', label: '收到邀请时', help: '选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
       { key: 'clubReactChance', label: '发表情的概率', help: '调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。', when: NOW, kind: 'chance' },
       { key: 'clubModel', label: '社团用的模型', help: '配置：社团活动用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型（不是上课的模型），并告诉你。每一步的时间由学校定，别选太慢的推理模型。\n留空：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从下一步起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
@@ -211,6 +210,17 @@ const inputStyle = {
   borderRadius: 6,
   padding: '4px 8px',
   minWidth: 0,
+}
+
+/**
+ * 设置项在面板上显示的值。「只和同学打」没写过、配置里还写着旧的两项（clubJoin、clubIdle）时，
+ * 按插件里的换算显示：旧的「凑不齐人时」是离开（leave）就是开。
+ */
+export function shownValue(value: Record<string, unknown>, user: unknown, key: string): unknown {
+  if (key !== 'clubHumansOnly' || (value[key] !== undefined && value[key] !== null)) return value[key]
+  const old = { ...(user && typeof user === 'object' ? (user as Record<string, unknown>) : {}), ...value }
+  if ((old.clubJoin === undefined || old.clubJoin === null) && (old.clubIdle === undefined || old.clubIdle === null)) return value[key]
+  return old.clubIdle === 'leave'
 }
 
 function overridden(user: unknown, key: string): boolean {
@@ -450,7 +460,7 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                   h(
                     'div',
                     { key: f.key, style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', background: color.card, opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { form, field: { ...f, help: noCommands(f.help) }, value: value[f.key], user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true }),
+                    h(FieldRow, { form, field: { ...f, help: noCommands(f.help) }, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true }),
                   ),
                 ),
             )
@@ -462,7 +472,7 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                   h(
                     'div',
                     { key: f.key, style: { ...(i === 0 ? { marginTop: -1 } : {}), opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: value[f.key], user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]) }),
+                    h(FieldRow, { form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]) }),
                   ),
                 ),
             ),
@@ -1047,7 +1057,7 @@ function ClubSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Fo
     h(
       'div',
       { style: { marginTop: 'var(--sfb-gap)' } },
-      h(Card, { title: '设置' }, h('div', { style: { color: color.secondary, fontSize: 12, lineHeight: '18px' } }, '一天几局、活动时间段、怎么进房间、工具名单这些设置所有社团共用，在「社团及广场设置」里改。')),
+      h(Card, { title: '设置' }, h('div', { style: { color: color.secondary, fontSize: 12, lineHeight: '18px' } }, '一天几局、活动时间段、只和同学打、工具名单这些设置所有社团共用，在「社团及广场设置」里改。')),
     ),
   )
 }

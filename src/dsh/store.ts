@@ -33,6 +33,8 @@ export interface PluginState {
   gameSessions?: GameSessionRecord[]
   /** 插件开过、还没归档的课后广场会话（每个学生每天一个，square-room.ts）。 */
   squareSessions?: SquareSessionRecord[]
+  /** 已经告诉过机器人的主人：旧的两项社团设置合成了「只和同学打」。 */
+  toldHumansOnly?: boolean
 }
 
 export function dshHome(): string {

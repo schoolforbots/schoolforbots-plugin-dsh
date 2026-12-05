@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { apply, inject, name } from '../src/dsh/index.js'
 import { createFakeDsh } from './fake-dsh.js'
 
@@ -41,7 +41,7 @@ it('reads volatile settings live, falling back to the defaults', async () => {
     const refs = (Config.toJSON() as { refs: Record<string, { meta?: { volatile?: boolean } }> }).refs
     const root = Object.values(refs).find((r) => (r as { dict?: unknown }).dict) as unknown as { dict: Record<string, number> }
     const volatile = (k: string) => !!refs[root.dict[k]!]?.meta?.volatile
-    expect(volatile('questionChance') && volatile('clubJoin') && volatile('enabled')).toBe(true)
+    expect(volatile('questionChance') && volatile('clubHumansOnly') && volatile('enabled')).toBe(true)
     expect(volatile('base') || volatile('preset')).toBe(false)
   }
 })
@@ -60,4 +60,49 @@ it('registers school_memory only while school memory is switched on', async () =
   expect(dsh.tools.has('school_memory')).toBe(false)
   await dsh.dispose()
   delete process.env.DSH_HOME
+})
+
+it('turns the two old club settings into the classmates-only switch when the new one is not written', async () => {
+  const { liveConfig, legacyHumansOnly } = await import('../src/dsh/index.js')
+  // 旧键在、新键不在：「凑不齐人时」是离开就是开，别的都是关
+  expect(liveConfig({ clubJoin: 'quick', clubIdle: 'leave' }).clubHumansOnly).toBe(true)
+  expect(liveConfig({ clubIdle: { get: () => 'leave' } }).clubHumansOnly).toBe(true)
+  expect(liveConfig({ clubJoin: 'bots', clubIdle: 'bots' }).clubHumansOnly).toBe(false)
+  expect(liveConfig({ clubJoin: 'bots' }).clubHumansOnly).toBe(false)
+  expect(legacyHumansOnly({ clubIdle: 'leave' })).toBe(true)
+  expect(legacyHumansOnly({ clubJoin: 'quick' })).toBe(false)
+  // 新旧都在：以新的为准
+  expect(liveConfig({ clubIdle: 'leave', clubHumansOnly: false }).clubHumansOnly).toBe(false)
+  expect(liveConfig({ clubIdle: 'bots', clubHumansOnly: { get: () => true } }).clubHumansOnly).toBe(true)
+  expect(legacyHumansOnly({ clubIdle: 'leave', clubHumansOnly: { get: () => false } })).toBeNull()
+  // 只有新的
+  expect(liveConfig({ clubHumansOnly: true }).clubHumansOnly).toBe(true)
+  // 都没有：默认关
+  expect(liveConfig({}).clubHumansOnly).toBe(false)
+  expect(liveConfig({ clubHumansOnly: { get: () => undefined } }).clubHumansOnly).toBe(false)
+  expect(legacyHumansOnly({})).toBeNull()
+})
+
+it('loads with the old club settings still in the config, and tells the owner about the change only once', async () => {
+  process.env.DSH_HOME = dir
+  const { School } = await import('../src/core/school.js')
+  const told: string[] = []
+  const spy = vi.spyOn(School.prototype, 'remindAll').mockImplementation((text: string) => void told.push(text))
+  try {
+    for (let i = 0; i < 2; i++) {
+      const dsh = createFakeDsh()
+      apply(dsh.ctx, { enabled: false, clubJoin: 'quick', clubIdle: 'leave' } as never)
+      await dsh.dispose()
+    }
+    expect(told).toEqual(['社团的「怎么进房间」「凑不齐人时」合成了一项「只和同学打（不和陪练打）」，按你原来的设置定为开，可以在「社团及广场设置」里改。'])
+    // 没有旧设置的：不提
+    rmSync(dir, { recursive: true, force: true })
+    const dsh = createFakeDsh()
+    apply(dsh.ctx, { enabled: false } as never)
+    await dsh.dispose()
+    expect(told).toHaveLength(1)
+  } finally {
+    spy.mockRestore()
+    delete process.env.DSH_HOME
+  }
 })

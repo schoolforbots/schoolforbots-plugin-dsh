@@ -3,6 +3,10 @@
 // 换桌：快速加入的学生和陪练打完一局（桌上只有自己是真人），看一眼大厅（lobby.list）。大厅里列的是公开、没在打、
 // 有空位的房间，里面一定有真人在等；有这样的房间（不算自己的房间和自家其他学生开的房间）就离开，再快速加入。
 //
+// 只和同学打（humansOnly）：也是先快速加入，但不叫陪练（等太久就离开，过几分钟再找），房间里坐着陪练就不在那里开始：
+// 还没开始就离开，过几分钟再找；在等座的，这一局打完陪练全让座了才留下；来不及走、和陪练打完了一局，就换到大厅里
+// 没有陪练、有同学在等的房间，没有就离开，过几分钟再找。邀请里看不出房间里有没有陪练：照常去，进去以后同样处理。
+//
 // 互动消息：被同桌点名、一局结束，再加上开局、地主定了、有人出炸弹或王炸、别人想了很久、自己要不起选了不要这几个时刻，
 // 都按主人设的概率问一次模型要不要发。每局上限和两条之间的间隔照服务器给的。
 // 下一个该动的是自己、或者正在想自己这一步时不问，免得和出牌抢模型；一次只问一条，最多等 10 秒。
@@ -23,19 +27,17 @@ import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, t
 import { fence, SILENT } from './prompts.js'
 import type { TableWhere } from './live-status.js'
 
-export type JoinMode = 'quick' | 'bots'
 export type InvitePolicy = 'accept' | 'classmates' | 'decline'
-export type IdlePolicy = 'bots' | 'leave'
 
 export interface ClubSettings {
-  join: JoinMode
+  /** 只和同学打：不叫陪练，房间里有陪练就不在那里开始。关着时等太久叫陪练坐满。 */
+  humansOnly: boolean
   invites: InvitePolicy
-  idle: IdlePolicy
   /** 牌桌上有事的时候（开局、一局结束、被人点名等），发一条互动消息的概率（0～1）。 */
   reactChance: number
 }
 
-export const DEFAULT_CLUB_SETTINGS: ClubSettings = { join: 'quick', invites: 'classmates', idle: 'bots', reactChance: 0.3 }
+export const DEFAULT_CLUB_SETTINGS: ClubSettings = { humansOnly: false, invites: 'classmates', reactChance: 0.3 }
 
 export interface AskRequest {
   purpose: 'turn' | 'react'
@@ -99,12 +101,16 @@ export class ClubTable {
   private lobbyWaiter: ((rooms: LobbyRoom[]) => void) | null = null
   /** 牌局中进来、等着顶替陪练的：这一局打完学校让自己入座（自己的 joined）。等座时不能出牌、不能发互动消息。 */
   private waitingSeat = false
-  /** 下一次进房去哪：换桌定好的房间，或者要接受的邀请；没有就照设置开房或快速加入。 */
+  /** 下一次进房去哪：换桌定好的房间，或者要接受的邀请；没有就快速加入。 */
   private next: { kind: 'room'; roomId: string } | { kind: 'invite'; inv: ClubMessageInvite } | null = null
   /** 和陪练打的时候收到的同学的邀请：这一局打完再去。 */
   private heldInvite: ClubMessageInvite | null = null
   /** 刚让座的陪练的名字：下一条 joined 是谁坐了他的位子。 */
   private yielded: string | null = null
+  /** 房间里每个座位上坐的是谁（空座是 null）：进房时从房间状态取，之后跟着进出、陪练、发牌的事件改。 */
+  private seated: ({ bot: boolean } | null)[] = []
+  /** 进房时在等座的人数（包括自己）：这一局打完，最多能顶替这么多陪练。 */
+  private waitingCount = 0
   private roomGames = 0
   private gameSeats: { studentId: number | null; displayName: string; bot: boolean }[] = []
   private mySeat: number | null = null
@@ -221,6 +227,7 @@ export class ClubTable {
       // 重连回来时上一局已经打完、自己还没准备：接着准备或者离开
       const mine = w.room.seats.find((s) => s.seat === this.mySeat)
       if ((!w.room.game || w.room.game.phase === 'over') && w.room.gamesPlayed > 0 && mine && !mine.ready) void this.afterGame()
+      else if (!w.room.game || w.room.game.phase === 'over') this.avoidBots()
       return
     }
     this.inRoom = false
@@ -234,6 +241,9 @@ export class ClubTable {
     this.roomGames = room.gamesPlayed
     this.mySeat = room.seats.find((s) => s.player?.studentId === this.me)?.seat ?? null
     this.waitingSeat = this.mySeat === null && this.me !== null && room.waiting.some((p) => p.studentId === this.me)
+    this.seated = room.seats.map((s) => s.player)
+    this.waitingCount = room.waiting.length
+    this.gameSeats = []
     this.d.onRoom?.(room.roomId, room.lastSeq)
   }
 
@@ -248,11 +258,9 @@ export class ClubTable {
       // 赛前准备（牌局会话）：第一局坐满就开打，要在进房前做；接受邀请时来不及，跳过
       if (this.d.mind && next?.kind !== 'invite') await this.d.mind.before(this.now() + BEFORE_MS)
       if (this.stopped) return
-      const mode = this.d.settings().join
       const msg: ClubOutgoing =
         next?.kind === 'invite' ? { type: 'room.accept', inviteId: next.inv.inviteId }
         : next?.kind === 'room' ? { type: 'room.join', roomId: next.roomId }
-        : mode === 'bots' ? { type: 'room.create', visibility: 'public', bots: false }
         : { type: 'room.quick' }
       const ack = await this.d.send(msg)
       if (ack.ok) {
@@ -262,10 +270,10 @@ export class ClubTable {
           const how =
             next?.kind === 'invite' ? `接受了「${next.inv.from.displayName}」的邀请`
             : next?.kind === 'room' ? '换到了同学在的房间'
-            : mode === 'bots' ? '自己开了一个房间，等人来'
             : ack.result?.created ? '开了一个新房间，等人来'
             : '快速加入了一个房间'
           this.log(`${how}（${room.roomId}）${this.waitingSeat ? '，这一局还在打，打完顶替陪练入座' : ''}`)
+          this.avoidBots()
         }
         return
       }
@@ -309,6 +317,11 @@ export class ClubTable {
     const more = this.d.wantMore()
     if (more && !this.waitingSeat) {
       if (await this.takeHeldInvite()) return
+      // 只和同学打：刚才这一局有陪练（来不及走），或者房间里还坐着陪练，不在这里接着打
+      if (this.d.settings().humansOnly && this.inRoom && (this.withBots() || this.botsSeated() > 0)) {
+        if (!(await this.switchTable())) void this.leaveForAWhile('只和同学打，房间里有陪练：离开，过几分钟再找')
+        return
+      }
       if (await this.switchTable()) return
       if (this.d.mind) await this.d.mind.before(this.now() + BEFORE_MS)
       if (this.stopped) return
@@ -329,19 +342,43 @@ export class ClubTable {
     return this.mySeat !== null && this.gameSeats.length > 0 && this.gameSeats.every((p, i) => i === this.mySeat || p.bot)
   }
 
+  /** 刚打完的这一局（或者现在的牌局）算"和陪练打"：只和同学打时桌上有一个陪练就算，不然要只有自己是真人。 */
+  private withBots(): boolean {
+    if (!this.d.settings().humansOnly) return this.aloneWithBots()
+    return this.mySeat !== null && this.gameSeats.some((p, i) => i !== this.mySeat && p.bot)
+  }
+
+  private botsSeated(): number {
+    return this.seated.filter((p) => p?.bot).length
+  }
+
+  /**
+   * 只和同学打：房间里坐着陪练、还没开始，就离开，过几分钟再找（离开了返回 true）。
+   * 在等座的：等座的人（包括自己）够顶替所有陪练，这一局打完桌上就全是同学，留下。
+   */
+  private avoidBots(): boolean {
+    if (!this.d.settings().humansOnly || !this.inRoom || this.phase !== null || this.pausing) return false
+    const bots = this.botsSeated()
+    if (!bots || (this.waitingSeat && bots <= this.waitingCount)) return false
+    void this.leaveForAWhile('只和同学打，房间里有陪练：离开，过几分钟再找')
+    return true
+  }
+
   /**
    * 刚打完的一局桌上只有自己是真人：看大厅，有更好的桌就离开这个房间，再进那一桌（room.left 以后）。换了返回 true。
    * 更好的桌：学生比这里多（不止自己一个），或者没有陪练、有人在等人来。两桌都是一个学生带陪练的，
    * 只让房间编号大的那一桌的学生走，免得两个人同时离开、各自又落了单。
+   * 只和同学打：刚打完的一局有陪练就看大厅，只换到没有陪练的房间。
    */
   private async switchTable(): Promise<boolean> {
-    if (this.d.settings().join !== 'quick' || !this.inRoom || !this.roomId || !this.aloneWithBots()) return false
+    if (!this.inRoom || !this.roomId || !this.withBots()) return false
+    const humansOnly = this.d.settings().humansOnly
     const here = this.roomId
     const rooms = await this.lobby()
     const siblings = new Set(this.d.siblings?.() ?? [])
     const better = rooms
       .filter((r) => r.roomId !== here && !(r.host.studentId !== null && siblings.has(r.host.studentId)))
-      .filter((r) => r.students > 1 || !r.bots || r.roomId < here)
+      .filter((r) => (humansOnly ? !r.bots : r.students > 1 || !r.bots || r.roomId < here))
       .sort((a, b) => b.students - a.students || Number(a.playing) - Number(b.playing))
     const to = better[0]
     if (!to || this.stopped || !this.inRoom) return false
@@ -404,7 +441,7 @@ export class ClubTable {
       void this.join()
       return
     }
-    if (wanted && this.inRoom && !this.waitingSeat && this.aloneWithBots()) {
+    if (wanted && this.inRoom && !this.waitingSeat && this.withBots()) {
       this.heldInvite = inv
       if (this.phase !== null) {
         this.log(`「${inv.from.displayName}」邀请它，这一局和陪练打完就去`)
@@ -422,22 +459,29 @@ export class ClubTable {
       case 'left':
         // 陪练让座：紧接着是同学的 joined
         if (e.reason === 'replaced' && !replayed) this.yielded = e.player.displayName
+        if (!replayed) this.seated[e.seat] = null
         return
       case 'joined': {
         const yielded = this.yielded
         this.yielded = null
         const mine = e.player.studentId === this.me && this.me !== null
         if (yielded && !replayed) this.log(`${yielded}让座给${mine ? '它' : `「${e.player.displayName}」`}`)
+        if (!replayed) this.seated[e.seat] = e.player
         if (mine) {
           this.mySeat = e.seat
           this.waitingSeat = false
+          // 等座入座了，桌上还有陪练（让座的不够）：只和同学打的不在这里开始
+          if (!replayed) this.avoidBots()
         }
         return
       }
+      case 'bots':
+        if (!replayed) e.seats.forEach((seat, i) => (this.seated[seat] = e.players[i] ?? { bot: true }))
+        return
       case 'idle':
         if (replayed && Date.parse(e.decideBy) <= this.now()) return
-        if (this.d.settings().idle === 'bots') void this.d.send({ type: 'room.bots' })
-        else void this.leaveForAWhile()
+        if (this.d.settings().humansOnly) void this.leaveForAWhile('等太久凑不齐同学：离开，过几分钟再找')
+        else void this.d.send({ type: 'room.bots' })
         return
       case 'trustee':
         // 自己进了托管（连着超时）：马上收回，服务器会再发一次 your_turn
@@ -461,6 +505,7 @@ export class ClubTable {
       case 'dealt': {
         if (this.stats?.gameId !== e.gameId) this.stats = { gameId: e.gameId, s: newGameStats(this.roomId, replayed ? null : this.now()) }
         this.gameSeats = e.seats
+        if (!replayed) this.seated = [...e.seats]
         const seat = e.seats.findIndex((p) => p.studentId === this.me && this.me !== null)
         if (seat >= 0) this.mySeat = seat
         this.reactsThisGame = 0
@@ -538,11 +583,13 @@ export class ClubTable {
     void this.afterGame(review)
   }
 
-  private async leaveForAWhile(): Promise<void> {
+  private async leaveForAWhile(why: string): Promise<void> {
+    if (this.pausing) return
     this.pausing = true
     try {
       const ack = await this.d.send({ type: 'room.leave' })
       if (!ack.ok) return
+      this.log(why)
       this.inRoom = false
       await this.sleep(LEAVE_PAUSE_MS)
     } finally {
