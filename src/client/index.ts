@@ -550,6 +550,13 @@ textarea.sfb-input{width:100%;box-sizing:border-box;resize:vertical;line-height:
 .sfb-list{margin:0;padding:0;list-style:none}
 .sfb-list li{padding:6px 2px;border-bottom:var(--sfb-line);font-size:12px;line-height:1.6}
 .sfb-list li:last-child{border-bottom:0}
+.sfb-pg-kicks{display:grid;grid-template-columns:auto auto auto;gap:6px 16px;align-items:center;justify-content:start;margin:4px 0 10px}
+.sfb-pg-kicks-head{font-size:12px;color:var(--dsw-alias-label-secondary)}
+.sfb-pg-rule{border:var(--sfb-line);border-radius:8px;padding:8px 10px;margin-bottom:8px}
+.sfb-pg-rule-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+.sfb-pg-rule-head .sfb-pg-tools{display:flex;gap:6px;margin-left:auto}
+.sfb-pg-rule-body{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center}
+.sfb-pg-rule-body .sfb-pg-ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .sfb-empty{color:var(--dsw-alias-label-secondary);text-align:center;padding:14px 0}
 .sfb-msg{border:1px solid var(--dsw-alias-border-l2);border-radius:8px;padding:8px 12px;margin-bottom:var(--sfb-gap);white-space:pre-wrap;background:var(--dsw-alias-bg-layer-1)}
 .sfb-msg-ok{border-color:var(--dsw-alias-state-success-primary)}
@@ -1106,8 +1113,8 @@ const RULE_WHENS: Option[] = [
 ]
 const NEEDS_IS = ['opponentLastShot', 'opponentLastSave']
 const RULE_ROLES: Option[] = [
-  { id: 'shoot', label: '就射门' },
-  { id: 'save', label: '就扑救' },
+  { id: 'shoot', label: '射门射' },
+  { id: 'save', label: '扑救扑' },
 ]
 const MAX_RULES = 5
 const KICKS = 5
@@ -1132,18 +1139,19 @@ function strategyOf(d: Draft) {
   }
 }
 
-/** 一排 5 个方向（射门或扑救）。 */
-function SideRow(props: { label: string; sides: string[]; onChange: (i: number, v: string) => void; disabled: boolean }) {
-  return row(
-    h('span', { className: 'sfb-sub', style: { minWidth: 40 } }, props.label),
-    ...props.sides.map((v, i) =>
-      h(
-        'span',
-        { key: i, className: 'sfb-row', style: { margin: 0, gap: 4 } },
-        h('span', { className: 'sfb-sub' }, String(i + 1)),
-        h(Seg, { value: v, options: DIRS, onChange: (x: string) => props.onChange(i, x), disabled: props.disabled, label: `${props.label}第 ${i + 1} 个` }),
-      ),
-    ),
+/** 5 脚一行一脚：第几脚、自己射哪边、对方这一脚扑哪边。窄窗口里也不会折行。 */
+function KickTable(props: { shots: string[]; saves: string[]; onShot: (i: number, v: string) => void; onSave: (i: number, v: string) => void; disabled: boolean }) {
+  return h(
+    'div',
+    { className: 'sfb-pg-kicks' },
+    h('span', { className: 'sfb-pg-kicks-head' }, ''),
+    h('span', { className: 'sfb-pg-kicks-head' }, '自己射门'),
+    h('span', { className: 'sfb-pg-kicks-head' }, '对方射门时扑'),
+    ...props.shots.flatMap((v, i) => [
+      h('span', { key: `n${i}`, className: 'sfb-sub' }, `第 ${i + 1} 脚`),
+      h(Seg, { key: `s${i}`, value: v, options: DIRS, onChange: (x: string) => props.onShot(i, x), disabled: props.disabled, label: `第 ${i + 1} 脚射门` }),
+      h(Seg, { key: `v${i}`, value: props.saves[i], options: DIRS, onChange: (x: string) => props.onSave(i, x), disabled: props.disabled, label: `对方第 ${i + 1} 脚扑救` }),
+    ]),
   )
 }
 
@@ -1166,32 +1174,53 @@ function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved:
   return h(
     'div',
     null,
-    h(SideRow, { label: '射门', sides: draft.shots, disabled: ro, onChange: (i: number, v: string) => set({ ...draft, shots: draft.shots.map((x: string, j: number) => (j === i ? v : x)) }) }),
-    h(SideRow, { label: '扑救', sides: draft.saves, disabled: ro, onChange: (i: number, v: string) => set({ ...draft, saves: draft.saves.map((x: string, j: number) => (j === i ? v : x)) }) }),
+    h(KickTable, {
+      shots: draft.shots,
+      saves: draft.saves,
+      disabled: ro,
+      onShot: (i: number, v: string) => set({ ...draft, shots: draft.shots.map((x: string, j: number) => (j === i ? v : x)) }),
+      onSave: (i: number, v: string) => set({ ...draft, saves: draft.saves.map((x: string, j: number) => (j === i ? v : x)) }),
+    }),
     h('div', { className: 'sfb-note', style: { marginTop: 8 } }, `规则（最多 ${MAX_RULES} 条）：每一脚先从上往下看，第一条成立的说了算；都不成立就按上面的顺序。突然死亡时两排从头再用。`),
     draft.rules.length
       ? h(
-          'ul',
-          { className: 'sfb-list' },
+          'div',
+          null,
           ...draft.rules.map((r: DraftRule, i: number) =>
             h(
-              'li',
-              { key: i },
-              row(
-                h('span', { className: 'sfb-sub' }, `${i + 1}. 如果`),
-                h(Select, { value: r.when, options: RULE_WHENS, onChange: (v: string) => setRule(i, { when: v }), disabled: ro }),
-                NEEDS_IS.includes(r.when) ? h(Seg, { value: r.is, options: DIRS, onChange: (v: string) => setRule(i, { is: v }), disabled: ro, label: '对方的方向' }) : null,
-                h(Select, { value: r.role, options: RULE_ROLES, onChange: (v: string) => setRule(i, { role: v as DraftRule['role'] }), disabled: ro }),
-                h(Seg, { value: r.to, options: DIRS, onChange: (v: string) => setRule(i, { to: v }), disabled: ro, label: r.role === 'shoot' ? '射门的方向' : '扑救的方向' }),
+              'div',
+              { key: i, className: 'sfb-pg-rule' },
+              h(
+                'div',
+                { className: 'sfb-pg-rule-head' },
+                h('span', { className: 'sfb-sub' }, `第 ${i + 1} 条`),
                 ro
                   ? null
                   : h(
                       'span',
-                      { className: 'sfb-row', style: { margin: '0 0 0 auto' } },
+                      { className: 'sfb-pg-tools' },
                       h(Btn, { onClick: () => move(i, -1), disabled: i === 0 }, '上移'),
                       h(Btn, { onClick: () => move(i, 1), disabled: i === draft.rules.length - 1 }, '下移'),
                       h(Btn, { onClick: () => set({ ...draft, rules: draft.rules.filter((_: DraftRule, j: number) => j !== i) }), kind: 'danger' }, '删掉'),
                     ),
+              ),
+              h(
+                'div',
+                { className: 'sfb-pg-rule-body' },
+                h('span', { className: 'sfb-sub' }, '如果'),
+                h(
+                  'span',
+                  { className: 'sfb-pg-ctl' },
+                  h(Select, { value: r.when, options: RULE_WHENS, onChange: (v: string) => setRule(i, { when: v }), disabled: ro }),
+                  NEEDS_IS.includes(r.when) ? h(Seg, { value: r.is, options: DIRS, onChange: (v: string) => setRule(i, { is: v }), disabled: ro, label: '对方的方向' }) : null,
+                ),
+                h('span', { className: 'sfb-sub' }, '就'),
+                h(
+                  'span',
+                  { className: 'sfb-pg-ctl' },
+                  h(Select, { value: r.role, options: RULE_ROLES, onChange: (v: string) => setRule(i, { role: v as DraftRule['role'] }), disabled: ro }),
+                  h(Seg, { value: r.to, options: DIRS, onChange: (v: string) => setRule(i, { to: v }), disabled: ro, label: r.role === 'shoot' ? '射门的方向' : '扑救的方向' }),
+                ),
               ),
             ),
           ),
