@@ -7,6 +7,9 @@ import { buildClubReplay } from '../src/core/club-replay.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import { newStudent, type StudentRecord } from '../src/core/students.js'
 import { createReplayViewer } from '../src/dsh/replay-viewer.js'
+import { addClubGame } from '../src/core/diary.js'
+import { gameRecord } from '../src/core/doudizhu.js'
+import { ME, P52, P61, result } from './club-fixtures.js'
 import { sampleGame } from './club-game-sample.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -17,7 +20,12 @@ describe('building a game replay', () => {
     const r = buildClubReplay(rows)
     expect(r).toMatchObject({ gameId: 1024, me: 2, godView: true })
     expect(r.seats.map((s) => [s.name, s.self])).toEqual([['小美家的阿花', false], ['陪练小黑（陪练）', false], ['阿杰家的小鱼', true]])
-    expect(r.title).toMatch(/^斗地主 · 第 1024 局 · 阿杰家的小鱼当地主 · (赢|输)了$/)
+    // 记录里没写第几局：只写哪天；学校的牌局编号不进标题
+    expect(r.title).toMatch(/^斗地主 · 12月1日的一局 · 阿杰家的小鱼当地主 · (赢|输)了$/)
+    expect(r.steps[0]!.text).not.toContain('1024')
+    const head = { ...(rows[0] as object), dayIndex: 3 }
+    expect(buildClubReplay([head, ...rows.slice(1)]).title).toMatch(/^斗地主 · 12月1日第 3 局 · /)
+    expect(buildClubReplay(rows, { label: '12月1日第 5 局' }).title).toMatch(/^斗地主 · 12月1日第 5 局 · /)
     const deal = r.steps[0]!
     expect(deal.kind).toBe('deal')
     expect(deal.snap.hands.map((h) => h!.length)).toEqual([17, 17, 17])
@@ -82,12 +90,16 @@ describe('/school club replay', () => {
   it('lists a student\'s games newest first, opens one on 127.0.0.1, and checks the number', async () => {
     save('2026-12-01', '7-1024', sampleGame())
     await new Promise((r) => setTimeout(r, 20))
-    save('2026-12-01', '7-1025', sampleGame({ gameId: 1025, seed: 7 }))
+    // 新的记录里写了第几局；以前的没写，按日记补
+    const later = sampleGame({ gameId: 1025, seed: 7 })
+    save('2026-12-01', '7-1025', [{ ...(later[0] as object), dayIndex: 2 }, ...later.slice(1)])
     save('2026-12-01', '8-1025', sampleGame({ gameId: 1025, studentId: 8 }))
     const opened: string[] = []
     const v = createReplayViewer({ dir, log, open: async (u) => (opened.push(u), true) })
     const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active' }
     s.binding.home = 'home'
+    addClubGame(s.diary, gameRecord(result({ gameId: 1024 }), 2, [P52, P61, ME], '2026-12-01'))
+    addClubGame(s.diary, gameRecord(result({ gameId: 1025 }), 2, [P52, P61, ME], '2026-12-01'))
     const app = new School(
       {
         think: async () => null,
@@ -96,7 +108,7 @@ describe('/school club replay', () => {
         secrets: { get: async () => null, set: async () => {}, unset: async () => {} },
         store: { students: [s], save: () => {} },
         log,
-        clubReplay: { games: (id) => v.games(id), open: async (id, i) => { const g = (await v.games(id))[i]; return g ? v.openGame(g) : null } },
+        clubReplay: { games: (id) => v.games(id), open: async (id, i, label) => { const g = (await v.games(id))[i]; return g ? v.openGame(g, label) : null } },
       },
       { ...DEFAULT_SCHOOL_CONFIG, enabled: false },
       { type: 'dsh', version: 'test' },
@@ -104,18 +116,21 @@ describe('/school club replay', () => {
     try {
       const run = (raw: string) => app.ownerCommand(raw, { home: 'home' })
       const list = await run('club replay list')
-      expect(list.text).toMatch(/1\. 2026-12-01 第 1025 局 · (地主|农民) · (赢|输) · [+-]\d+/)
-      expect(list.text).toContain('2. 2026-12-01 第 1024 局')
+      expect(list.text).toMatch(/1\. 12月1日第 2 局 · (地主|农民) · (赢|输) · [+-]\d+/)
+      expect(list.text).toContain('2. 12月1日第 1 局')
+      expect(list.text).not.toMatch(/102[45]/)
       const r = await run('club replay 2')
       expect(r.ok).toBe(true)
-      expect(r.text).toContain('第 1024 局')
+      expect(r.text).toContain('12月1日第 1 局')
+      expect(r.text).not.toContain('1024')
       expect(opened).toHaveLength(1)
       const html = await (await fetch(opened[0]!)).text()
       expect(html).toContain('斗地主回放')
       expect(html).toContain('id="replay-data"')
+      expect(html).toContain('斗地主 · 12月1日第 1 局')
       expect((await run('club replay 3')).ok).toBe(false)
       // AI 的工具走同一条路
-      expect(await app.agentCommand('home', { verb: 'replay', what: 'game', list: true })).toContain('第 1025 局')
+      expect(await app.agentCommand('home', { verb: 'replay', what: 'game', list: true })).toContain('12月1日第 2 局')
     } finally {
       app.dispose()
       v.close()

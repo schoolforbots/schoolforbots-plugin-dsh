@@ -47,7 +47,7 @@ export function renderClubGame(club: string, j: GameJournal, mode: 'public' | 'f
   return '插件还记不了这个社团的过程。'
 }
 
-/** school_story 的参数。which：current 正在进行的（没有就给最近一次），last 最近一次，或者局号 / 日期。 */
+/** school_story 的参数。which：current 正在进行的（没有就给最近一次），last 最近一次，或者牌局编号 / 日期。 */
 export interface StoryQuery {
   what: 'lesson' | 'game'
   club?: string

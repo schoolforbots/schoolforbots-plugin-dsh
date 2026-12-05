@@ -41,7 +41,8 @@ describe('the game record row', () => {
       { studentId: P61.studentId, name: P61.displayName, bot: P61.bot },
     ])
     expect(r.highlights).toEqual(['它打了炸弹'])
-    expect(r.summary).toContain('第 1024 局：它当农民')
+    expect(r.summary).toContain('12月1日的一局：它当农民')
+    expect(r.summary).not.toContain('1024')
     expect(JSON.stringify(r)).not.toMatch(/hands|bottom|cards/)
   })
 })
@@ -80,7 +81,7 @@ describe('/school club log text', () => {
   it('says how it bid and played, its slips and what the game cost', () => {
     const r = { ...row(), usage: { calls: 12, input: 1000, cacheRead: 3000, cacheWrite: 0, output: 80, hitRate: 0.75, modelFallbacks: 0 } }
     const text = renderLogRow(r)
-    expect(text).toContain('第 1024 局：它当农民')
+    expect(text).toContain('12月1日的一局：它当农民')
     expect(text).toContain('叫分 不叫；出了 9 步；用时 5 分钟；超时 1 步；调用模型 12 次，输入 4000 token，缓存命中 75%，输出 80 token')
     expect(renderLogRow({ ...row(), durationSec: null, timeouts: 0 })).not.toMatch(/用时|超时|调用模型/)
   })

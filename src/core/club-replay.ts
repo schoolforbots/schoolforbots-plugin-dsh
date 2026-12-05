@@ -6,6 +6,7 @@
 import { lookOf, type Look } from './avatar.js'
 import type { ClubPerson, DoudizhuResult, Move, Rank } from './club-protocol.js'
 import { RANKS } from './club-protocol.js'
+import { gameName } from './doudizhu.js'
 
 export interface ClubReplaySeat {
   name: string
@@ -83,7 +84,8 @@ function without(hand: Rank[], cards: Rank[]): Rank[] {
 }
 
 /** 记录的每一行（第一行是概况，最后一行是学校的牌谱）变成回放。 */
-export function buildClubReplay(rows: unknown[]): ClubReplay {
+/** o.label：标题里这一局叫什么（"12月5日第 2 局"），不给就按概况里的日期和第几局写。 */
+export function buildClubReplay(rows: unknown[], o: { label?: string } = {}): ClubReplay {
   const head = (rows[0] ?? {}) as Msg
   const lines = rows.filter((r): r is { dir: string; msg: unknown } => !!r && typeof r === 'object' && 'dir' in (r as object))
   const tailRow = rows.find((r) => !!r && typeof r === 'object' && (r as Msg).kind === 'school-record') as Msg | undefined
@@ -196,7 +198,7 @@ export function buildClubReplay(rows: unknown[]): ClubReplay {
           case 'dealt': {
             newDeal()
             const first = num(g.firstBidder)
-            push({ seat: null, kind: 'deal', text: `第 ${num(g.gameId) ?? gameId ?? ''} 局开始：每家 17 张，留 3 张底牌。${first !== null ? `「${name(first)}」先叫分。` : ''}`, tag: '发牌' })
+            push({ seat: null, kind: 'deal', text: `开始发牌：每家 17 张，留 3 张底牌。${first !== null ? `「${name(first)}」先叫分。` : ''}`, tag: '发牌' })
             break
           }
           case 'redeal': {
@@ -267,6 +269,7 @@ export function buildClubReplay(rows: unknown[]): ClubReplay {
 
   const g = (head.game ?? {}) as Msg
   const role = g.role === 'landlord' ? '地主' : g.role === 'farmer' ? '农民' : ''
-  const title = `斗地主 · 第 ${gameId ?? '?'} 局${role ? ` · ${seats[me]?.name ?? ''}当${role}` : ''}${typeof g.won === 'boolean' && g.outcome !== 'no_landlord' ? (g.won ? ' · 赢了' : ' · 输了') : ''}`
+  const label = o.label ?? (typeof head.date === 'string' ? gameName({ date: head.date, dayIndex: num(head.dayIndex) }) : '一局')
+  const title = `斗地主 · ${label}${role ? ` · ${seats[me]?.name ?? ''}当${role}` : ''}${typeof g.won === 'boolean' && g.outcome !== 'no_landlord' ? (g.won ? ' · 赢了' : ' · 输了') : ''}`
   return { title, gameId, me, seats, godView, steps }
 }

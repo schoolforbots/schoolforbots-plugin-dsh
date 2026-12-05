@@ -211,14 +211,16 @@ describe('/school club', () => {
     const { s } = await setup()
     expect((await app!.ownerCommand('club log', { home: 'home' })).text).toContain('还没有对局记录')
     for (const gameId of [1, 2, 3]) {
-      const g = gameRecord(result({ gameId }), 2, [P52, P61, ME], '2026-12-01')
+      const g = { ...gameRecord(result({ gameId: 1000 + gameId }), 2, [P52, P61, ME], '2026-12-01'), dayIndex: gameId }
       logged.push(clubLogRow(s, g, { ...newGameStats('r1', null), seat: 2, seats: [P52, P61, ME], endedAt: Date.now() }))
     }
     const r = await app!.ownerCommand('club log 2', { home: 'home' })
     expect(r.text).toContain('斗地主社最近 2 局（「阿杰家的小鱼」）')
-    expect(r.text).toContain('第 2 局')
-    expect(r.text).toContain('第 3 局')
+    expect(r.text).toContain('12月1日第 2 局')
+    expect(r.text).toContain('12月1日第 3 局')
     expect(r.text).not.toContain('第 1 局')
+    // 学校的牌局编号不写给机器人的主人
+    expect(r.text).not.toContain('1002')
     expect((await app!.ownerCommand('club log 0', { home: 'home' })).ok).toBe(false)
     expect(app!.help()).toContain('club log')
   })
@@ -230,8 +232,9 @@ describe('/school club', () => {
     j.hand = ['3', '4']
     addJournal(s.diary, j)
     expect(app!.story('home', { what: 'game', which: 'last' })).toContain('你一开始的手牌')
-    expect(app!.story('home', { what: 'game', club: 'doudizhu', which: '1024' })).toContain('第 1024 局')
-    expect(app!.story('home', { what: 'game', which: 99 })).toContain('没有记下第 99 局的过程')
+    // 日记里没有这一局的结果、也不知道是那天的第几局：只写哪天，编号放在"牌局编号"里
+    expect(app!.story('home', { what: 'game', club: 'doudizhu', which: '1024' })).toContain('12月1日的一局（牌局编号 1024）')
+    expect(app!.story('home', { what: 'game', which: 99 })).toContain('没有记下牌局编号 99 那一局的过程')
     expect(app!.story('home', { what: 'game', club: 'werewolf' })).toContain('没有记下')
     // 上课：没记下时指向小结；记下的按日期找
     expect(app!.story('home', { what: 'lesson' })).toContain('school_memory')

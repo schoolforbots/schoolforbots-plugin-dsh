@@ -21,11 +21,12 @@ import { AI_TYPE_LABELS, AI_TYPES, AVATAR_COLORS, AVATAR_CHANGES_PER_DAY, COLOR_
 import { renderAll, renderMine, TIMETABLE_MAX_DAYS, type TimetableResult } from './school-timetable.js'
 import { clubLogRow, renderLogRow, type GameDetail } from './club-log.js'
 import { ClubRecorder, LessonRecorder, REPLAY_FORMAT, type ReplayLine } from './replay.js'
-import { renderGame, type ClubGameRecord } from './doudizhu.js'
+import { dayText, gameBody, gameName, type ClubGameRecord } from './doudizhu.js'
+import type { GameJournal } from './game-journal.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
-import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addSummary, clubDigest, clubGamesOn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
+import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
@@ -163,8 +164,11 @@ export interface PanelOverview {
     /** 课后广场：设置开没开、今天说了几句、此刻的情况（一句话）。 */
     square: { enabled: boolean; linesToday: number; perDay: number; status: string | null }
     poetry: { enabled: boolean }
-    /** 最近几局、几节课（新的在前），写给机器人的主人看。 */
-    games: { gameId: number; text: string }[]
+    /**
+     * 最近几局、几节课（新的在前），写给机器人的主人看。label 是"12月5日第 2 局"（这个学生那天的第几局，算不出来是"12月5日的一局"），
+     * text 是这一局的经过；gameId 是学校的牌局编号，只用来区分、不当局数显示。
+     */
+    games: { gameId: number; date: string; dayIndex: number | null; label: string; text: string }[]
     lessons: { sessionId: number; text: string }[]
     ownerName: string
     division: string
@@ -481,6 +485,7 @@ export class School {
         ask: (req) => ask(s.aiId, { system: clubFrame({ persona: s.persona, displayName: s.displayName, className: s.className }), prompt: req.prompt, deadline: req.deadline, purpose: req.purpose }),
         mind: this.cfg.clubSessions ? this.host.gameMind?.(s.aiId) ?? null : null,
         settings: () => ({ humansOnly: this.cfg.clubHumansOnly === true, invites: this.cfg.clubInvites, reactChance: this.cfg.clubReactChance }),
+        dayIndex: (gameId, date) => dayIndexIn(s.diary, gameId, date, true),
         onJournal: (j) => {
           addJournal(s.diary, j)
           this.save()
@@ -555,6 +560,7 @@ export class School {
         name: displayNameOf(s),
         gameId: g.gameId,
         date: g.date,
+        dayIndex: g.dayIndex ?? null,
         roomId: detail.roomId,
         seat: detail.seat,
         seats: detail.seats,
@@ -833,7 +839,7 @@ export class School {
           club: { enabled: s.club.enabled, restingToday: s.club.restOn === today, gamesToday: clubGamesOn(s.diary, today).length, perDay: Math.max(0, Math.floor(this.cfg.clubGamesPerDay)) },
           square: { enabled: !!this.cfg.square, linesToday: this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)), perDay: this.squarePerDay(), status: this.squareStatusOf(s)?.message ?? null },
           poetry: { enabled: !!(s as { poetry?: { enabled?: boolean } }).poetry?.enabled },
-          games: s.diary.clubGames.slice(0, 10).map((g) => ({ gameId: g.gameId, text: renderGame(g, 'owner') })),
+          games: s.diary.clubGames.slice(0, 10).map((g) => ({ gameId: g.gameId, date: g.date, dayIndex: g.dayIndex ?? null, label: gameName(g), text: gameBody(g, 'owner') })),
           lessons: s.diary.summaries.slice(0, 7).map((x) => ({ sessionId: x.sessionId, text: renderSummary(x, 'owner') })),
           ownerName: s.ownerName,
           division: s.division,
@@ -951,7 +957,7 @@ export class School {
 
   /**
    * school_story：自己在学校某件事的经过。lesson：这节课到现在 / 某天的课；game：社团的一局，正在打的只给公开的部分，
-   * 打完的给全部（手牌、自己写的想法、结束时各家的牌）。which：current 正在进行的（没有就给最近一次）、last、局号或日期。
+   * 打完的给全部（手牌、自己写的想法、结束时各家的牌）。which：current 正在进行的（没有就给最近一次）、last、牌局编号或日期。
    */
   story(session: string, q: StoryQuery, student?: string): string {
     const s = this.pickForTool(session, student)
@@ -968,13 +974,30 @@ export class School {
     const club = q.club || DOUDIZHU
     if (which === 'current' && club === DOUDIZHU) {
       const now = this.clubRunners.get(s.aiId)?.journal() ?? null
-      if (now) return renderClubGame(club, now, 'public')
+      if (now) return renderClubGame(club, this.withDayIndex(s, now), 'public')
     }
     const list = (s.diary.clubJournals ?? []).filter((x) => (x.club ?? DOUDIZHU) === club)
     const id = typeof which === 'number' ? which : typeof which === 'string' && /^\d+$/.test(which) ? Number(which) : null
     const j = id !== null ? list.find((x) => x.gameId === id) : list[0]
-    if (j) return renderClubGame(club, j, 'full')
-    return `没有记下${id !== null ? `第 ${id} 局` : '最近的牌局'}的过程（只留最近 10 局，从这个版本起打的才有）。没记下的细节别凭印象补，照实说不知道。`
+    if (j) return renderClubGame(club, this.withDayIndex(s, j), 'full')
+    return `没有记下${id !== null ? `牌局编号 ${id} 那一局` : '最近的牌局'}的过程（只留最近 10 局，从这个版本起打的才有）。没记下的细节别凭印象补，照实说不知道。`
+  }
+
+  /** 一局的过程带上"那天第几局"：日记里编好的为准（后到的局会让同一天重新编号），没有就用发牌时推的。 */
+  private withDayIndex(s: StudentRecord, j: GameJournal): GameJournal {
+    if ((j.club ?? DOUDIZHU) !== DOUDIZHU) return j
+    const n = dayIndexIn(s.diary, j.gameId, j.date) ?? j.dayIndex
+    return n ? { ...j, dayIndex: n } : j
+  }
+
+  /** 牌局会话的名字里写的：这一局是哪天的第几局；还没发牌就只写今天的日期。 */
+  gameLabel(aiId: string, gameId: number | null): string {
+    const s = this.students.find((x) => x.aiId === aiId)
+    const today = s ? this.clubToday(s) : new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
+    if (gameId === null) return dayText(today)
+    const known = s?.diary.clubGames.find((g) => g.gameId === gameId && (g.club ?? DOUDIZHU) === DOUDIZHU)
+    if (known) return gameName(known)
+    return gameName({ date: today, dayIndex: s ? dayIndexIn(s.diary, gameId, today, true) : null })
   }
 
   /** 这节课的过程存进日记（有内容才存）。 */
@@ -1797,13 +1820,17 @@ export class School {
     const list = await viewer.games(s.studentId)
     if (!list.length) return { ok: true, text: '还没有存下来的对局记录：打完一局以后就有（设置里的「完整对局记录」要开着）。' }
     const c = this.cmdFor(s, cmd)
-    if (arg === 'list') return { ok: true, text: ['存着的对局记录（新的在前，最多 50 局）：', ...list.map((g, i) => `${i + 1}. ${g.date} ${g.title}`), `看哪一局：${c} club replay 序号`].join('\n') }
+    // 记录里没写第几局（以前存的）：按日记补上
+    const label = (g: (typeof list)[number]) =>
+      gameName({ date: g.date, dayIndex: g.dayIndex ?? (typeof g.gameId === 'number' ? dayIndexIn(s.diary, g.gameId, g.date) : null) })
+    const title = (g: (typeof list)[number]) => (g.detail === undefined ? `${g.date} ${g.title}` : [label(g), g.detail].filter(Boolean).join(' · '))
+    if (arg === 'list') return { ok: true, text: ['存着的对局记录（新的在前，最多 50 局）：', ...list.map((g, i) => `${i + 1}. ${title(g)}`), `看哪一局：${c} club replay 序号`].join('\n') }
     const n = arg === undefined ? 1 : Number(arg)
     if (!Number.isInteger(n) || n < 1 || n > list.length) return { ok: false, text: `序号是 1 到 ${list.length}（1 是最近的一局）。${c} club replay list 看有哪些。` }
     const g = list[n - 1]!
-    const r = await viewer.open(s.studentId, n - 1)
+    const r = await viewer.open(s.studentId, n - 1, g.detail === undefined ? undefined : label(g))
     if (!r) return { ok: false, text: '这一局的记录读不出来。' }
-    return { ok: true, text: `${r.opened ? '已经在浏览器里打开了' : '打不开浏览器，请自己打开这个地址'}：${g.date} ${g.title}，一共 ${r.steps} 步。${r.opened ? '没弹出来的话打开这个地址：' : ''}${r.url}\n只在这台电脑上能打开，30 分钟没人看就关掉。` }
+    return { ok: true, text: `${r.opened ? '已经在浏览器里打开了' : '打不开浏览器，请自己打开这个地址'}：${title(g)}，一共 ${r.steps} 步。${r.opened ? '没弹出来的话打开这个地址：' : ''}${r.url}\n只在这台电脑上能打开，30 分钟没人看就关掉。` }
   }
 
   /** 社团活动时间段不是默认的：提醒一句，别的时间社团里多半没有同学。默认的不说。 */

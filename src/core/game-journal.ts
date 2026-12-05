@@ -2,7 +2,7 @@
 // 给主会话的只读工具 school_story 用：打牌时只给公开的部分（不给手牌和想法，免得聊天时说出去），打完后全给。
 // 只用插件在牌桌上本来就看得到的事，不多问学校。
 import type { ClubPerson, DoudizhuResult, Move, Rank } from './club-protocol.js'
-import { cards, moveText } from './doudizhu.js'
+import { cards, gameRef, moveText } from './doudizhu.js'
 import { fence } from './prompts.js'
 
 export interface JournalStep {
@@ -15,8 +15,12 @@ export interface JournalStep {
 export interface GameJournal {
   /** 哪个社团（ClubId）。旧的记录没有，算斗地主。 */
   club?: string
+  /** 学校的牌局编号。 */
   gameId: number
+  /** 发牌那天（学校时区）。 */
   date: string
+  /** 这个学生那天的第几局；推不出来没有。 */
+  dayIndex?: number
   seats: { name: string; bot: boolean }[]
   /** 自己的座位。 */
   me: number | null
@@ -39,8 +43,8 @@ export const KEEP_JOURNALS = 10
 
 const autoText = (auto: string | null) => (auto === 'timeout' ? '（超时，托管替出）' : auto === 'trustee' ? '（托管）' : auto === 'closing' ? '（关门托管）' : '')
 
-export function newJournal(gameId: number, date: string, seats: ClubPerson[], me: number | null): GameJournal {
-  return { club: 'doudizhu', gameId, date, seats: seats.map((p) => ({ name: p.displayName, bot: p.bot })), me, landlord: null, base: null, bottom: null, hand: null, left: seats.map(() => 17), steps: [], thoughts: {}, multiplier: 1 }
+export function newJournal(gameId: number, date: string, seats: ClubPerson[], me: number | null, dayIndex?: number | null): GameJournal {
+  return { club: 'doudizhu', gameId, date, ...(dayIndex ? { dayIndex } : {}), seats: seats.map((p) => ({ name: p.displayName, bot: p.bot })), me, landlord: null, base: null, bottom: null, hand: null, left: seats.map(() => 17), steps: [], thoughts: {}, multiplier: 1 }
 }
 
 /** 记一步（重连后学校重放的同一步不重复记）。 */
@@ -82,7 +86,7 @@ function seatName(j: GameJournal, seat: number): string {
 export function renderJournal(j: GameJournal, mode: 'public' | 'full'): string {
   const lines: string[] = []
   const meRole = j.me === null || j.landlord === null ? '还没定' : j.me === j.landlord ? '地主' : '农民'
-  lines.push(`第 ${j.gameId} 局（${j.date}）：你是${meRole}。同桌：${j.seats.map((_, i) => i).filter((i) => i !== j.me).map((i) => seatName(j, i)).join('、')}`)
+  lines.push(`${gameRef(j)}：你是${meRole}。同桌：${j.seats.map((_, i) => i).filter((i) => i !== j.me).map((i) => seatName(j, i)).join('、')}`)
   if (j.landlord !== null) lines.push(`地主是${seatName(j, j.landlord)}，底分 ${j.base ?? '?'}，底牌 ${cards(j.bottom ?? [])}，倍数 ${j.multiplier}`)
   if (mode === 'full' && j.hand) lines.push(`你一开始的手牌（叫分时，还没拿底牌）：${cards(j.hand)}`)
   if (!j.over) lines.push(`各家还剩：${j.seats.map((_, i) => `${seatName(j, i)} ${j.left[i]} 张`).join('，')}`)

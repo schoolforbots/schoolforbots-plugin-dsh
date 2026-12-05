@@ -60,13 +60,15 @@ export interface ClubTableDeps {
   onGame: (g: ClubGameRecord, detail: GameDetail) => void
   /** 打够了、离开了房间：可以断开了。 */
   onDone: () => void
-  /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按局号去重。 */
+  /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按牌局编号去重。 */
   onJournal?: (j: GameJournal) => void
   /** 牌局会话（每局一个）：有就赛前、每一步、赛后都先找它，它答不上再直接问模型。 */
   mind?: GameMind | null
   onNotice?: (text: string) => void
   /** 学校时区的今天（YYYY-MM-DD）。 */
   today: () => string
+  /** 某一局是这个学生 date 那天的第几局（按日记推）；推不出来是 null。不给就都不写第几局。 */
+  dayIndex?: (gameId: number, date: string) => number | null
   now?: () => number
   random?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -513,7 +515,10 @@ export class ClubTable {
         this.landlord = null
         this.setToAct(e.firstBidder, replayed)
         // 重新发牌（同一局）从头记；重连后重放的发牌不动已经记下的
-        if (!replayed || this.journal?.gameId !== e.gameId) this.journal = newJournal(e.gameId, this.d.today(), e.seats, seat >= 0 ? seat : null)
+        if (!replayed || this.journal?.gameId !== e.gameId) {
+          const date = this.d.today()
+          this.journal = newJournal(e.gameId, date, e.seats, seat >= 0 ? seat : null, this.d.dayIndex?.(e.gameId, date))
+        }
         if (!replayed) this.d.mind?.dealt(e.gameId)
         if (!replayed) {
           const others = e.seats.filter((_, i) => i !== this.mySeat).map((p) => `「${p.displayName}」${p.bot ? '（陪练）' : ''}`)
@@ -574,6 +579,8 @@ export class ClubTable {
     let review: { gameId: number; material: string } | undefined
     if (this.mySeat !== null) {
       const record = gameRecord(e.result, this.mySeat, this.gameSeats, this.d.today(), this.now())
+      const n = this.d.dayIndex?.(record.gameId, record.date)
+      if (n) record.dayIndex = n
       // 重连后学校重放的结束事件不再总结一次；赛后给的是这一局的过程（有就给），没有就只给结果
       if (!replayed) review = { gameId: e.result.gameId, material: journal ? renderJournal(journal, 'full') : renderGame(record, 'you') }
       const s = stats?.gameId === e.result.gameId ? stats.s : newGameStats(this.roomId, null)

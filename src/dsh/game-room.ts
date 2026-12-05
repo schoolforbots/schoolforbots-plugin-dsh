@@ -72,7 +72,7 @@ export interface GameRoomOptions {
   /** 三份名单（已经去掉 DSH 里没有的）。给了 student 是开新会话时：去掉的名字告诉机器人的主人。 */
   tools: (student?: string) => GameToolLists
   keep: () => number
-  /** 会话名：日期、学生、牌局编号（还没发牌是 null）。 */
+  /** 会话名：日期、学生、这一局（gameId 是学校的牌局编号，还没发牌是 null；名字里写那天第几局，不写编号）。 */
   title: (student: string, gameId: number | null) => string
   /** 几个学生共用一个预设时，每个会话第一条消息开头写明是谁。 */
   personaNote?: (student: string) => string

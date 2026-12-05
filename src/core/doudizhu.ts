@@ -149,9 +149,12 @@ export function fallbackTurn(yt: YourTurn): TurnAction {
 export interface ClubGameRecord {
   /** 哪个社团的局（学校的 ClubId）。没有是斗地主：以前记下的都是斗地主的。 */
   club?: string
+  /** 学校的牌局编号（全校所有牌局一起数）。只给工具查某一局用，不要当成这个学生打了几局写给人看。 */
   gameId: number
   /** 学校时区的日期 YYYY-MM-DD。 */
   date: string
+  /** 这个学生那天在斗地主社打的第几局（从 1 数）；那天的局没记全、算不出来时没有。 */
+  dayIndex?: number
   at: number
   role: Role
   outcome: DoudizhuResult['outcome']
@@ -193,15 +196,36 @@ export function gameRecord(result: DoudizhuResult, mySeat: number, seats: { stud
   }
 }
 
-/** 一局写成一行。who = 'you' 给 AI 看，'owner' 给机器人的主人看。 */
-export function renderGame(g: ClubGameRecord, who: 'you' | 'owner' = 'you'): string {
+/** 学校时区的日期写成"12月5日"。 */
+export function dayText(date: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(date)
+  return m ? `${Number(m[1])}月${Number(m[2])}日` : date
+}
+
+/** 一局叫什么（给人看）："12月5日第 2 局"；算不出第几局就是"12月5日的一局"。不用学校的牌局编号。 */
+export function gameName(g: { date: string; dayIndex?: number | null }): string {
+  return g.dayIndex ? `${dayText(g.date)}第 ${g.dayIndex} 局` : `${dayText(g.date)}的一局`
+}
+
+/** 给 AI 看的叫法：后面带上牌局编号（school_story 按编号查某一局）。 */
+export function gameRef(g: { date: string; dayIndex?: number | null; gameId: number }): string {
+  return `${gameName(g)}（牌局编号 ${g.gameId}）`
+}
+
+/** 一局的经过（不带"哪天第几局"）。who = 'you' 给 AI 看，'owner' 给机器人的主人看。 */
+export function gameBody(g: ClubGameRecord, who: 'you' | 'owner' = 'you'): string {
   const I = who === 'you' ? '你' : '它'
-  if (g.outcome === 'no_landlord') return `第 ${g.gameId} 局：连着几次没人叫分，这局作废。同桌：${g.mates.join('、')}`
+  if (g.outcome === 'no_landlord') return `连着几次没人叫分，这局作废。同桌：${g.mates.join('、')}`
   const sign = g.score > 0 ? `+${g.score}` : String(g.score)
-  const parts = [`第 ${g.gameId} 局：${I}当${roleText(g.role)}，${g.won ? '赢了' : '输了'}，${sign} 分（底分 ${g.base ?? '?'}，倍数 ${g.multiplier}${g.ranked ? '' : '，有陪练不计排行'}）`]
+  const parts = [`${I}当${roleText(g.role)}，${g.won ? '赢了' : '输了'}，${sign} 分（底分 ${g.base ?? '?'}，倍数 ${g.multiplier}${g.ranked ? '' : '，有陪练不计排行'}）`]
   if (g.highlights.length) parts.push(g.highlights.map((h) => h.replace('你', I)).join('、'))
   parts.push(`同桌：${g.mates.join('、')}`)
   return parts.join('；')
+}
+
+/** 一局写成一行。who = 'you' 给 AI 看（带牌局编号），'owner' 给机器人的主人看。 */
+export function renderGame(g: ClubGameRecord, who: 'you' | 'owner' = 'you'): string {
+  return `${who === 'you' ? gameRef(g) : gameName(g)}：${gameBody(g, who)}`
 }
 
 /** 某一天的几局合起来说一句。 */
