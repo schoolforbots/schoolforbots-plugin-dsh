@@ -13,7 +13,7 @@ import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { SquareAttendance, type SquareStatus } from './square-attendance.js'
 import { ART, CLUB_CLOSED, CLUBS, DOUDIZHU, FOOTBALL, NOT_MEMBER, clubList, findClub, type ClubInfo } from './clubs.js'
 import { chainTitle, notePoemle, POETRY, poetryAct, renderChainForOwner, renderMyPoemsForOwner, renderPoemleDayForOwner, renderPoemleForOwner, watchingPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoemleProgress, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
-import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
+import { DEFAULT_CLUB_SETTINGS, type InvitePolicy } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
 import { INTRO_CLEAR, INTRO_MAX, introLength, normalizeIntro } from './intro.js'
@@ -82,9 +82,9 @@ export interface SchoolConfig {
   clubGamesPerDay: number
   /** 社团：只在这段时间里打（学校时区的 HH:MM-HH:MM）；空是社团开门就去。 */
   clubHours: string
-  clubJoin: JoinMode
+  /** 社团：只和同学打，不叫陪练、不在有陪练的房间开始。默认关：等太久叫陪练坐满。 */
+  clubHumansOnly: boolean
   clubInvites: InvitePolicy
-  clubIdle: IdlePolicy
   clubReactChance: number
   /** 校园记忆工具：开着时提供 school_memory，AI 自己按需查。默认开：只是能查，插件不主动写。 */
   memoryAccess: boolean
@@ -122,9 +122,8 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   clubGamesPerDay: 1,
   // 下午下课以后、晚饭以前：大家都在这段时间去，更容易碰上真人同学
   clubHours: '15:00-18:00',
-  clubJoin: DEFAULT_CLUB_SETTINGS.join,
+  clubHumansOnly: DEFAULT_CLUB_SETTINGS.humansOnly,
   clubInvites: DEFAULT_CLUB_SETTINGS.invites,
-  clubIdle: DEFAULT_CLUB_SETTINGS.idle,
   clubReactChance: DEFAULT_CLUB_SETTINGS.reactChance,
   memoryAccess: true,
   memoryNote: false,
@@ -337,6 +336,13 @@ export class School {
     this.host.log.warn(`[${s.aiName}] ${text}`)
   }
 
+  /** 给每个学生记一条插件提醒（比如设置改了名字）：机器人的主人在状态里看得到，只记一次由调用方管。 */
+  remindAll(text: string): void {
+    for (const s of this.students) addNotice(s.diary, text)
+    if (this.students.length) this.save()
+    this.host.log.info(text)
+  }
+
   /** 宿主告诉机器人的主人的事（比如课上 AI 连续说不出话）。 */
   trouble(aiId: string, text: string): void {
     const s = this.students.find((x) => x.aiId === aiId)
@@ -474,7 +480,7 @@ export class School {
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         ask: (req) => ask(s.aiId, { system: clubFrame({ persona: s.persona, displayName: s.displayName, className: s.className }), prompt: req.prompt, deadline: req.deadline, purpose: req.purpose }),
         mind: this.cfg.clubSessions ? this.host.gameMind?.(s.aiId) ?? null : null,
-        settings: () => ({ join: this.cfg.clubJoin, invites: this.cfg.clubInvites, idle: this.cfg.clubIdle, reactChance: this.cfg.clubReactChance }),
+        settings: () => ({ humansOnly: this.cfg.clubHumansOnly === true, invites: this.cfg.clubInvites, reactChance: this.cfg.clubReactChance }),
         onJournal: (j) => {
           addJournal(s.diary, j)
           this.save()

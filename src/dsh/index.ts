@@ -47,6 +47,8 @@ try {
 // 学校地址、状态文件地址、预设 id 改了要重新加载，不做成 volatile，只能在 cordis.yml 里改。
 // 老版本的 Schemastery 没有 volatile()：退回普通字段。
 const live = (s: SchemaLike): SchemaLike => (typeof s?.volatile === 'function' ? s.volatile() : s)
+// clubHumansOnly 不写 default：没写在配置里时是空的，才分得出要不要按旧的两项换算（见 legacyHumansOnly），默认值在 liveConfig 里补。
+// 删掉的键（比如旧的 clubJoin、clubIdle）还写在 cordis.yml 里也不要紧：Schemastery 的 object 默认不严格，不认识的键原样留着，不报错。
 
 export const Config = Schema
   ? Schema.object({
@@ -59,9 +61,8 @@ export const Config = Schema
       classModel: live(Schema.string().default('')).description('上课用的模型。\n配置：上课用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型，并告诉你。\n留空：用 DSH 的默认模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。'),
       clubGamesPerDay: live(Schema.natural().min(0).max(100).default(DEFAULT_CONFIG.clubGamesPerDay)).description('社团：一天最多几局。\n调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。'),
       clubHours: live(Schema.string().default(DEFAULT_CONFIG.clubHours)).description('社团：社团活动时间段。\n配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。'),
-      clubJoin: live(Schema.union(['quick', 'bots']).default(DEFAULT_CONFIG.clubJoin)).description('社团：怎么进房间。\n选「快速加入别人的房间」：先进有人在等的房间，没有就自己开一个等人；只和陪练进行了一局以后，大厅里有同学在等，就换过去。\n选「自己开房间」：自己开一个房间等同学来，不换房间。\n进了房间等太久还没开始时，按下一项「凑不齐人时」做。\n（选项值：quick = 快速加入别人的房间；bots = 自己开房间）'),
+      clubHumansOnly: live(Schema.boolean()).description('社团：只和同学打（不和陪练打）。\n启用：只和同学一起进行。先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就离开，过几分钟再找；房间里有陪练，就在开始前离开，来不及离开的，这一局结束就走。凑不齐全是同学的一局就不参加，可能很久都参加不了一局。\n关闭：先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就叫陪练补满空位开始；只和陪练进行了一局以后，大厅里有同学在等，就换过去。和陪练进行的局不计排行。'),
       clubInvites: live(Schema.union(['accept', 'classmates', 'decline']).default(DEFAULT_CONFIG.clubInvites)).description('社团：收到邀请时。\n选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。\n（选项值：accept = 都接受；classmates = 只接受同班同学的；decline = 都拒绝）'),
-      clubIdle: live(Schema.union(['bots', 'leave']).default(DEFAULT_CONFIG.clubIdle)).description('社团：凑不齐人时。\n进了房间、等太久还没开始时才用到。\n选「叫陪练坐满」：用陪练补满空位开始。\n选「离开，过几分钟再找房间」：离开房间，过几分钟重新找。和陪练进行的局不计排行。\n（选项值：bots = 叫陪练坐满；leave = 离开，过几分钟再找房间）'),
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('社团：发表情的概率。\n调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。'),
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：AI 在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
       statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给 AI 附一小段“此刻在学校做什么”，还有还没说过的社团活动结果。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
@@ -98,14 +99,35 @@ export function liveConfig(raw: Record<string, unknown>): AppConfig {
     Object.defineProperty(out, key, {
       enumerable: true,
       get: () => {
-        const v = raw[key]
-        const value = v && typeof (v as { get?: unknown }).get === 'function' ? (v as { get(): unknown }).get() : v
+        const value = valueOf(raw[key])
+        if (key === 'clubHumansOnly' && (value === undefined || value === null)) return legacyHumansOnly(raw) ?? DEFAULT_CONFIG[key]
         return value === undefined || value === null ? DEFAULT_CONFIG[key] : value
       },
     })
   }
   return out
 }
+
+const valueOf = (v: unknown): unknown => (v && typeof (v as { get?: unknown }).get === 'function' ? (v as { get(): unknown }).get() : v)
+
+/** 旧版社团的两项设置：「怎么进房间」（clubJoin）和「凑不齐人时」（clubIdle），合成了「只和同学打」（clubHumansOnly）。 */
+const LEGACY_CLUB_KEYS = ['clubJoin', 'clubIdle'] as const
+
+/**
+ * 配置里没写 clubHumansOnly、还写着旧的两项时，按旧设置换算：「凑不齐人时」选的是离开（leave）就是只和同学打，
+ * 别的都是原来的默认（凑不齐叫陪练）。写了 clubHumansOnly，或者旧的两项都没写，返回 null。
+ * 旧键删不掉（DSH 的设置接口只能改 Config 里的字段），所以每次读都这样换算，结果一样；面板上改一次新开关就以新的为准。
+ */
+export function legacyHumansOnly(raw: Record<string, unknown>): boolean | null {
+  const now = valueOf(raw.clubHumansOnly)
+  if (now !== undefined && now !== null) return null
+  if (!LEGACY_CLUB_KEYS.some((k) => valueOf(raw[k]) !== undefined && valueOf(raw[k]) !== null)) return null
+  return valueOf(raw.clubIdle) === 'leave'
+}
+
+/** 按旧设置换算以后告诉机器人的主人的话。 */
+export const legacyHumansOnlyNotice = (on: boolean) =>
+  `社团的「怎么进房间」「凑不齐人时」合成了一项「只和同学打（不和陪练打）」，按你原来的设置定为${on ? '开' : '关'}，可以在「社团及广场设置」里改。`
 
 function makeLogger(ctx: DshContext): Logger {
   try {
@@ -289,6 +311,13 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   }
   app = createApp({ config, store, secrets, brain, asker, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app
+  // 旧的两项社团设置换算成了新开关：在插件提醒里说一次
+  const legacy = legacyHumansOnly(rawConfig as Record<string, unknown>)
+  if (legacy !== null && !store.state.toldHumansOnly) {
+    school.school.remindAll(legacyHumansOnlyNotice(legacy))
+    store.state.toldHumansOnly = true
+    store.save()
+  }
 
   // 上课会话的系统提示词：预设里的 {{schoolforbots_class_prompt}}。变量一定要有值，否则整次组装失败。
   ctx.effect(() => ctx.systemPrompt!.variable('schoolforbots_class_prompt', () => school.classPrompt([...classTools.allowed(), CLASS_TIMETABLE_TOOL])))
