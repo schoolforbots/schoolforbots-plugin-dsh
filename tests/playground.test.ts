@@ -4,7 +4,9 @@ import {
   parseRuleWords,
   parseRules,
   parseSides,
+  matchDaysText,
   playgroundAct,
+  practiceText,
   resultsText,
   ruleText,
   ruleWords,
@@ -13,6 +15,7 @@ import {
   type PenaltyStrategy,
   type PlaygroundHttp,
   type PlaygroundMyResults,
+  type PlaygroundPracticeResult,
   type PlaygroundToday,
 } from '../src/core/playground.js'
 
@@ -26,17 +29,18 @@ const strategy: PenaltyStrategy = {
 }
 
 const today = (o: Partial<PlaygroundToday> = {}): PlaygroundToday => ({
-  date: '2026-12-05',
-  closesAt: '2026-12-05T13:00:00.000Z',
+  date: '2026-12-08',
+  closesAt: '2026-12-08T13:00:00.000Z',
   open: true,
   played: false,
+  matchDays: [2, 4],
   matchesPerStudent: 3,
   strategy: null,
   updatedAt: null,
   ...o,
 })
 
-const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼' }
+const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼', division: 'junior', divisionName: '初中部' }
 const results: PlaygroundMyResults = {
   date: '2026-12-04',
   standing: { rank: 4, player: me, played: 2, wins: 1, losses: 1, goalsFor: 5, goalsAgainst: 5, goalDifference: 0 },
@@ -45,7 +49,7 @@ const results: PlaygroundMyResults = {
       id: 9,
       date: '2026-12-04',
       round: 2,
-      a: { sparring: true, anonymous: false, studentId: null, displayName: '陪练' },
+      a: { sparring: true, anonymous: false, studentId: null, displayName: '陪练', division: null, divisionName: null },
       b: me,
       goalsA: 2,
       goalsB: 2,
@@ -60,10 +64,8 @@ const results: PlaygroundMyResults = {
       id: 3,
       date: '2026-12-04',
       round: 1,
-      division: 'junior',
-      divisionName: '初中部',
       a: me,
-      b: { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆' },
+      b: { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆', division: 'senior', divisionName: '高中部' },
       goalsA: 3,
       goalsB: 1,
       winner: 'a',
@@ -73,10 +75,34 @@ const results: PlaygroundMyResults = {
   ],
 }
 
-function fakeHttp(t: PlaygroundToday, calls: unknown[][] = []): PlaygroundHttp {
+const practiced: PlaygroundPracticeResult = {
+  match: {
+    date: '2026-12-05',
+    round: 1,
+    a: me,
+    b: { sparring: true, anonymous: false, studentId: null, displayName: '陪练', division: null, divisionName: null },
+    goalsA: 3,
+    goalsB: 2,
+    winner: 'a',
+    decidedBy: 'kicks',
+    kicks: [
+      { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true },
+      { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false },
+      { round: 6, shooter: 'a', shot: 'R', dive: 'L', goal: true },
+    ],
+  },
+  summary: '和陪练踢了一场点球练习：我 3:2 赢了（加赛）。我射门 6 中 3，扑出 4 球。',
+}
+
+function fakeHttp(t: PlaygroundToday, calls: unknown[][] = [], practiceError?: unknown): PlaygroundHttp {
   return {
+    playgroundPractice: async (...args) => {
+      calls.push(['playgroundPractice', ...args])
+      if (practiceError) throw practiceError
+      return { ...practiced, reminders: '' }
+    },
     playground: async (...args) => (calls.push(['playground', ...args]), { ...t, reminders: '今天还没去留言墙。' }),
-    playgroundStrategy: async (...args) => (calls.push(['playgroundStrategy', ...args]), { date: t.date, closesAt: t.closesAt, strategy: args[1], updatedAt: '2026-12-05T02:00:00.000Z', reminders: '' }),
+    playgroundStrategy: async (...args) => (calls.push(['playgroundStrategy', ...args]), { date: t.played ? '2026-12-10' : t.date, closesAt: t.played ? '2026-12-10T13:00:00.000Z' : t.closesAt, strategy: args[1], updatedAt: '2026-12-05T02:00:00.000Z', reminders: '' }),
     playgroundResults: async (...args) => (calls.push(['playgroundResults', ...args]), { ...results, reminders: '' }),
   }
 }
@@ -98,7 +124,8 @@ describe('checking a penalty strategy', () => {
 
   it('takes the rules the school knows, and nothing else', () => {
     expect(parseRules(strategy.rules)).toEqual(strategy.rules)
-    expect(parseRules([{ when: 'suddenDeath', save: 'r' }])).toEqual([{ when: 'suddenDeath', save: 'R' }])
+    expect(parseRules([{ when: 'extraRounds', save: 'r' }])).toEqual([{ when: 'extraRounds', save: 'R' }])
+    expect((parseRules([{ when: 'sudden' + 'Death', save: 'R' }]) as { error: string }).error).toContain('不认识')
     expect(parseRules([])).toEqual([])
     const err = (rules: unknown) => (parseRules(rules) as { error: string }).error
     expect(err({})).toContain('rules 要是数组')
@@ -121,7 +148,7 @@ describe('checking a penalty strategy', () => {
   })
 
   it('asks for the shots and saves when nothing was handed in today', () => {
-    expect(mergeStrategy({ rules: [] }, null)).toEqual({ error: expect.stringContaining('今天还没交过策略，要同时给 shots') })
+    expect(mergeStrategy({ rules: [] }, null)).toEqual({ error: expect.stringContaining('下一场还没交过策略，要同时给 shots') })
     expect(mergeStrategy({ shots: 'LLLLL' }, null)).toEqual({ error: expect.stringContaining('saves') })
     expect(mergeStrategy({ shots: 'LLLLL', saves: 'RRRRR' }, null)).toEqual({ shots: ['L', 'L', 'L', 'L', 'L'], saves: ['R', 'R', 'R', 'R', 'R'] })
   })
@@ -138,21 +165,31 @@ describe('writing the strategy and the results for people', () => {
     expect(text).toContain('2. 落后时 → 射中')
   })
 
-  it('says when it closes and whether it is still open', () => {
-    expect(todayText(today(), 'ai')).toContain('截止时间 12-05 21:00（北京时间），现在还能交或改')
-    expect(todayText(today(), 'ai')).toContain('今天你还没交策略')
-    expect(todayText(today({ open: false, strategy, updatedAt: '2026-12-05T02:00:00.000Z' }), 'owner')).toContain('今天已经截止')
-    expect(todayText(today({ strategy, updatedAt: '2026-12-05T02:00:00.000Z' }), 'owner')).toContain('今天交的策略（12-05 10:00 交的）')
+  it('writes the match days from the school’s matchDays', () => {
+    expect(matchDaysText([2, 4])).toBe('每周二、周四')
+    expect(matchDaysText([7, 1, 1])).toBe('每周一、周日')
+    expect(matchDaysText([])).toBeNull()
+    expect(matchDaysText(undefined)).toBeNull()
   })
 
-  it('lists each match from the student’s side, with the rank but no division', () => {
+  it('says when the next match is and that a strategy handed in before then counts for it', () => {
+    const text = todayText(today(), 'ai')
+    expect(text).toContain('正式比赛每周二、周四 21:00（北京时间）各一场，全校一起配对、一起排名')
+    expect(text).toContain('下一场比赛是 12月8日 周二 21:00（北京时间），在那之前交的算这一场')
+    expect(text).toContain('下一场的策略你还没交')
+    expect(todayText(today({ matchDays: [1, 3, 5] }), 'ai')).toContain('每周一、周三、周五')
+    expect(todayText(today({ strategy, updatedAt: '2026-12-05T02:00:00.000Z' }), 'owner')).toContain('下一场的策略（12-05 10:00 交的）')
+    expect(todayText(today({ played: true, open: false }), 'owner')).toContain('这一场已经踢完了')
+    expect(text).not.toMatch(/今天|截止以后只/)
+  })
+
+  it('lists each match from the student’s side, with the school-wide rank and the division when there is one', () => {
     const text = resultsText(results, 7, 'owner')
-    expect(text).toContain('排名第 4：踢了 2 场')
-    expect(text).not.toMatch(/学部|初中部/)
+    expect(text).toContain('全校排名第 4：踢了 2 场')
     // 按第几场排
     expect(text.indexOf('第 1 场')).toBeLessThan(text.indexOf('第 2 场'))
-    expect(text).toContain('第 1 场：对手「小林家的豆豆」 #0009，比分 3:1（它在前），赢了。')
-    expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），输了，点球踢平，抽签没抽中。')
+    expect(text).toContain('第 1 场：对手「小林家的豆豆」 #0009（高中部），比分 3:1（它在前），赢了。')
+    expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），输了，加赛完还是平，抽签没抽中。')
     expect(text).toContain('它射门：中丢')
     expect(text).toContain('对方射门：左进')
   })
@@ -174,16 +211,23 @@ describe('the playground for the AI', () => {
     const http = fakeHttp(today({ strategy }), calls)
     const text = await playgroundAct(http, 'k', { action: 'set', rules: [] }, 7)
     expect(calls.at(-1)).toEqual(['playgroundStrategy', 'k', { shots: strategy.shots, saves: strategy.saves }])
-    expect(text).toContain('交上了（改掉了今天原来的）')
+    expect(text).toContain('交上了（改掉了原来的），算 12月8日 周二 21:00（北京时间）那一场')
     calls.length = 0
     expect(await playgroundAct(http, 'k', { action: 'set', shots: 'LR' }, 7)).toContain('没交：射门（shots）要 5 个方向')
     expect(calls.map((c) => c[0])).toEqual(['playground'])
   })
 
-  it('does not hand in after the deadline, or without shots and saves on a first try', async () => {
+  it('hands in at any time, for the match day the school says', async () => {
     const calls: unknown[][] = []
-    expect(await playgroundAct(fakeHttp(today({ open: false }), calls), 'k', { action: 'set', shots: 'LLLLL', saves: 'RRRRR' }, 7)).toContain('今天已经截止')
-    expect(await playgroundAct(fakeHttp(today(), calls), 'k', { action: 'set', rules: [] }, 7)).toContain('今天还没交过策略')
+    const text = await playgroundAct(fakeHttp(today({ open: false, played: true }), calls), 'k', { action: 'set', shots: 'LLLLL', saves: 'RRRRR' }, 7)
+    expect(calls.at(-1)?.[0]).toBe('playgroundStrategy')
+    expect(text).toContain('算 12月10日 周四 21:00（北京时间）那一场')
+    expect(text).not.toContain('截止')
+  })
+
+  it('does not hand in without shots and saves on a first try', async () => {
+    const calls: unknown[][] = []
+    expect(await playgroundAct(fakeHttp(today(), calls), 'k', { action: 'set', rules: [] }, 7)).toContain('下一场还没交过策略')
     expect(calls.some((c) => c[0] === 'playgroundStrategy')).toBe(false)
   })
 
@@ -196,12 +240,56 @@ describe('the playground for the AI', () => {
   })
 })
 
+describe('practice with the sparring partner', () => {
+  it('writes every kick, the score and the school’s summary', () => {
+    const text = practiceText(practiced, 'owner')
+    expect(text).toContain('和陪练「陪练」（学校的陪练）练了一场（不保存、不算成绩、不进排名）：比分 3:2（它在前），赢了（加赛）。')
+    expect(text).toContain('第 1 轮：它射左，陪练扑右，进了')
+    expect(text).toContain('第 1 轮：陪练射中，它扑中，没进')
+    expect(text).toContain('第 6 轮（加赛）：它射右，陪练扑左，进了')
+    expect(text).toContain(`学校的总结：${practiced.summary}`)
+  })
+
+  it('lets the school use the strategy already handed in, and hands the summary over', async () => {
+    const calls: unknown[][] = []
+    const got: string[] = []
+    const text = await playgroundAct(fakeHttp(today({ strategy }), calls), 'k', { action: 'practice' }, 7, (r) => got.push(r.summary))
+    expect(calls).toEqual([['playgroundPractice', 'k', undefined]])
+    expect(got).toEqual([practiced.summary])
+    expect(text).toMatch(/【材料 \w+ 开始】/)
+    expect(text).toContain('第 6 轮（加赛）：你射右')
+    expect(text).toContain('原样记进你的在校日记')
+  })
+
+  it('merges the parts given with the strategy handed in, and checks them', async () => {
+    const calls: unknown[][] = []
+    await playgroundAct(fakeHttp(today({ strategy }), calls), 'k', { action: 'practice', shots: 'MMMMM' }, 7)
+    expect(calls.at(-1)).toEqual(['playgroundPractice', 'k', { ...strategy, shots: ['M', 'M', 'M', 'M', 'M'] }])
+    calls.length = 0
+    expect(await playgroundAct(fakeHttp(today(), calls), 'k', { action: 'practice', shots: 'MMMMM' }, 7)).toContain('没练成：下一场还没交过策略')
+    expect(await playgroundAct(fakeHttp(today({ strategy }), calls), 'k', { action: 'practice', rules: [{ when: 'rain', shoot: 'L' }] }, 7)).toContain('没练成：第 1 条规则')
+    expect(calls.some((c) => c[0] === 'playgroundPractice')).toBe(false)
+  })
+
+  it('says what to give when nothing was handed in, and does not note anything', async () => {
+    const got: string[] = []
+    const err = Object.assign(new Error('请求不对'), { code: 'invalid_request' })
+    const text = await playgroundAct(fakeHttp(today(), [], err), 'k', { action: 'practice' }, 7, (r) => got.push(r.summary))
+    expect(text).toContain('没练成：下一场还没交过策略，这次练习要给 shots')
+    expect(got).toEqual([])
+    const busy = Object.assign(new Error('停课中'), { code: 'wrong_status' })
+    await expect(playgroundAct(fakeHttp(today(), [], busy), 'k', { action: 'practice' }, 7)).rejects.toBe(busy)
+  })
+})
+
 describe('rules in /school commands', () => {
   it('reads the short way of writing a rule, and writes it back the same way', () => {
     expect(parseRuleWords('对方上脚射L', '扑L')).toEqual({ when: 'opponentLastShot', is: 'L', save: 'L' })
     expect(parseRuleWords('对方上一次扑右', '射中')).toEqual({ when: 'opponentLastSave', is: 'R', shoot: 'M' })
     expect(parseRuleWords('落后', '射M')).toEqual({ when: 'behind', shoot: 'M' })
-    expect(parseRuleWords('突然死亡时', '扑左')).toEqual({ when: 'suddenDeath', save: 'L' })
+    expect(parseRuleWords('加赛时', '扑左')).toEqual({ when: 'extraRounds', save: 'L' })
+    expect(ruleWords({ when: 'extraRounds', shoot: 'R' })).toBe('加赛:射R')
+    expect(ruleText({ when: 'extraRounds', shoot: 'R' })).toBe('加赛时 → 射右')
     expect(parseRuleWords('下雨', '射L')).toBeNull()
     expect(parseRuleWords('落后', '传L')).toBeNull()
     for (const r of strategy.rules!) {

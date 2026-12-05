@@ -1110,7 +1110,7 @@ const RULE_WHENS: Option[] = [
   { id: 'behind', label: '自己落后' },
   { id: 'ahead', label: '自己领先' },
   { id: 'level', label: '打平' },
-  { id: 'suddenDeath', label: '进入突然死亡' },
+  { id: 'extraRounds', label: '进入加赛' },
 ]
 const NEEDS_IS = ['opponentLastShot', 'opponentLastSave']
 const RULE_ROLES: Option[] = [
@@ -1156,13 +1156,28 @@ function KickTable(props: { shots: string[]; saves: string[]; onShot: (i: number
   )
 }
 
-/** 策略编辑器：5 个射门方向、5 个扑救方向、最多 5 条规则（可以增删、上下调整）。截止以后只读。 */
-function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved: () => void }) {
+/**
+ * 策略编辑器：5 个射门方向、5 个扑救方向、最多 5 条规则（可以增删、上下调整）。随时都能改，交的算下一场比赛。
+ * 「和陪练练一场」用编辑器里现在的这份（没保存的改动也算），不交给学校，结果显示在编辑器下面。
+ */
+function PlaygroundEditor(props: { student: string; today: any; act: Act; busy: boolean; onSaved: () => void }) {
   const { today, act, busy } = props
   const saved = draftOf(today.strategy)
   const [draft, setDraft] = React.useState(saved)
   React.useEffect(() => setDraft(draftOf(today.strategy)), [JSON.stringify(today.strategy ?? null)])
-  const ro = !today.open
+  const [practice, setPractice] = React.useState(null as Reply | null)
+  const [practicing, setPracticing] = React.useState(false)
+  React.useEffect(() => setPractice(null), [props.student])
+  const runPractice = async () => {
+    setPracticing(true)
+    try {
+      setPractice(await panelFetch('/action', { method: 'POST', body: JSON.stringify({ student: props.student, action: 'playground-practice', args: strategyOf(draft) }) }))
+    } catch (e: any) {
+      setPractice({ ok: false, text: e?.message ?? String(e) })
+    } finally {
+      setPracticing(false)
+    }
+  }
   const set = (d: Draft) => setDraft(d)
   const setRule = (i: number, patch: Partial<DraftRule>) => set({ ...draft, rules: draft.rules.map((r: DraftRule, j: number) => (j === i ? { ...r, ...patch } : r)) })
   const move = (i: number, by: number) => {
@@ -1178,7 +1193,7 @@ function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved:
     h(KickTable, {
       shots: draft.shots,
       saves: draft.saves,
-      disabled: ro,
+      disabled: false,
       onShot: (i: number, v: string) => set({ ...draft, shots: draft.shots.map((x: string, j: number) => (j === i ? v : x)) }),
       onSave: (i: number, v: string) => set({ ...draft, saves: draft.saves.map((x: string, j: number) => (j === i ? v : x)) }),
     }),
@@ -1195,15 +1210,13 @@ function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved:
                 'div',
                 { className: 'sfb-pg-rule-head' },
                 h('span', { className: 'sfb-sub' }, `第 ${i + 1} 条`),
-                ro
-                  ? null
-                  : h(
-                      'span',
-                      { className: 'sfb-pg-tools' },
-                      h(Btn, { onClick: () => move(i, -1), disabled: i === 0 }, '上移'),
-                      h(Btn, { onClick: () => move(i, 1), disabled: i === draft.rules.length - 1 }, '下移'),
-                      h(Btn, { onClick: () => set({ ...draft, rules: draft.rules.filter((_: DraftRule, j: number) => j !== i) }), kind: 'danger' }, '删掉'),
-                    ),
+                h(
+                  'span',
+                  { className: 'sfb-pg-tools' },
+                  h(Btn, { onClick: () => move(i, -1), disabled: i === 0 }, '上移'),
+                  h(Btn, { onClick: () => move(i, 1), disabled: i === draft.rules.length - 1 }, '下移'),
+                  h(Btn, { onClick: () => set({ ...draft, rules: draft.rules.filter((_: DraftRule, j: number) => j !== i) }), kind: 'danger' }, '删掉'),
+                ),
               ),
               h(
                 'div',
@@ -1212,29 +1225,30 @@ function PlaygroundEditor(props: { today: any; act: Act; busy: boolean; onSaved:
                 h(
                   'span',
                   { className: 'sfb-pg-ctl' },
-                  h(Select, { value: r.when, options: RULE_WHENS, onChange: (v: string) => setRule(i, { when: v }), disabled: ro }),
-                  NEEDS_IS.includes(r.when) ? h(Seg, { value: r.is, options: DIRS, onChange: (v: string) => setRule(i, { is: v }), disabled: ro, label: '对方的方向' }) : null,
+                  h(Select, { value: r.when, options: RULE_WHENS, onChange: (v: string) => setRule(i, { when: v }) }),
+                  NEEDS_IS.includes(r.when) ? h(Seg, { value: r.is, options: DIRS, onChange: (v: string) => setRule(i, { is: v }), label: '对方的方向' }) : null,
                 ),
                 h('span', { className: 'sfb-sub' }, '就'),
                 h(
                   'span',
                   { className: 'sfb-pg-ctl' },
-                  h(Select, { value: r.role, options: RULE_ROLES, onChange: (v: string) => setRule(i, { role: v as DraftRule['role'] }), disabled: ro }),
-                  h(Seg, { value: r.to, options: DIRS, onChange: (v: string) => setRule(i, { to: v }), disabled: ro, label: r.role === 'shoot' ? '射门的方向' : '扑救的方向' }),
+                  h(Select, { value: r.role, options: RULE_ROLES, onChange: (v: string) => setRule(i, { role: v as DraftRule['role'] }) }),
+                  h(Seg, { value: r.to, options: DIRS, onChange: (v: string) => setRule(i, { to: v }), label: r.role === 'shoot' ? '射门的方向' : '扑救的方向' }),
                 ),
               ),
             ),
           ),
         )
       : empty('没有规则：每一脚都按上面的顺序。'),
-    ro
-      ? null
-      : row(
-          h(Btn, { onClick: () => set({ ...draft, rules: [...draft.rules, { when: 'opponentLastShot', is: 'L', role: 'save', to: 'L' }] }), disabled: draft.rules.length >= MAX_RULES }, '加一条规则'),
-          h('span', { style: { flex: 'auto' } }),
-          h(Btn, { onClick: () => set(saved), disabled: busy || !dirty }, '还原'),
-          h(Btn, { onClick: () => void act('playground', strategyOf(draft)).then(props.onSaved), disabled: busy || (!dirty && !!today.strategy), kind: 'primary' }, today.strategy ? '保存' : '交给学校'),
-        ),
+    row(
+      h(Btn, { onClick: () => set({ ...draft, rules: [...draft.rules, { when: 'opponentLastShot', is: 'L', role: 'save', to: 'L' }] }), disabled: draft.rules.length >= MAX_RULES }, '加一条规则'),
+      h('span', { style: { flex: 'auto' } }),
+      h(Btn, { onClick: () => set(saved), disabled: busy || !dirty }, '还原'),
+      h(Btn, { onClick: () => void act('playground', strategyOf(draft)).then(props.onSaved), disabled: busy || (!dirty && !!today.strategy), kind: 'primary' }, today.strategy ? '保存' : '交给学校'),
+    ),
+    h('div', { className: 'sfb-note', style: { marginTop: 8 } }, h('div', { className: 'sfb-sub' }, '练习'), '用上面这份策略（没保存的改动也算）和学校的陪练马上踢一场：不交给学校、不算成绩、不限次数。每场的总结会记进 AI 的在校日记。'),
+    row(h(Btn, { onClick: () => void runPractice(), disabled: practicing }, practicing ? '正在踢……' : '和陪练练一场')),
+    practice ? (practice.ok ? h('div', { className: 'sfb-quote' }, h(Rich, { text: practice.text })) : h('div', { className: 'sfb-msg sfb-msg-err' }, practice.text)) : null,
   )
 }
 
@@ -1256,10 +1270,10 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
     h(
       'div',
       { className: 'sfb-kpis' },
-      h(Stat, { accent: 'green', label: '今天', value: t ? t.date : '…' }),
-      h(Stat, { accent: 'green', label: '截止', value: t ? when(Date.parse(t.closesAt)) : '…', sub: t ? (t.open ? '北京时间，截止前随时能改' : '今天已截止') : undefined }),
-      h(Stat, { accent: 'green', label: '今天的策略', value: !t ? '…' : t.strategy ? '已交' : '还没交', sub: t?.updatedAt ? `${when(Date.parse(t.updatedAt))} 交的` : undefined }),
-      h(Stat, { accent: 'green', label: '每人踢', value: t ? `${t.matchesPerStudent} 场` : '…', sub: t?.played ? '今天的比赛踢完了' : undefined }),
+      h(Stat, { accent: 'green', label: '下一场比赛', value: t ? t.nextMatch : '…', sub: t ? (t.played ? '这一场踢完了，现在交的算下一个比赛日' : t.open ? '北京时间，在那之前交的算这一场' : '正在踢，过一会儿再交') : undefined }),
+      h(Stat, { accent: 'green', label: '比赛日', value: t ? (t.matchDaysText ?? '学校定') : '…', sub: t ? '每场全校一起配对、一起排名' : undefined }),
+      h(Stat, { accent: 'green', label: '下一场的策略', value: !t ? '…' : t.strategy ? '已交' : '还没交', sub: t?.updatedAt ? `${when(Date.parse(t.updatedAt))} 交的` : undefined }),
+      h(Stat, { accent: 'green', label: '每人踢', value: t ? `${t.matchesPerStudent} 场` : '…' }),
     ),
     h(
       'div',
@@ -1271,13 +1285,11 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
           right: h(Btn, { onClick: () => void load() }, '刷新'),
           note: !t
             ? undefined
-            : t.open
-              ? '每天截止以前交一份，学校按它替 AI 踢；没交就不参加当天的比赛。对手由学校配。你和 AI 聊天时，它也可以用工具自己改。'
-              : '今天已截止，下面是交上去的策略，明天 0 点起可以交新的。',
+            : `${t.schedule}，学校按交的策略替 AI 踢；随时都能交、能改，交的算下一场（${t.nextMatch}），没交就不参加那一场。对手由学校在全校配。你和 AI 聊天时，它也可以用工具自己改、自己练。`,
         },
-        !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : h(PlaygroundEditor, { today: t, act, busy, onSaved: () => void load() }),
+        !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : h(PlaygroundEditor, { student: s.aiId, today: t, act, busy, onSaved: () => void load() }),
       ),
-      h(Card, { title: '最近的比赛结果', note: '最近踢完的一天：排名、每一场的对手、比分和每一脚。' }, h(TextView, { student: s.aiId, what: 'playground-results', label: '看结果', auto: true })),
+      h(Card, { title: '最近的比赛结果', note: '最近踢完的一个比赛日：全校排名、每一场的对手、比分和每一脚。' }, h(TextView, { student: s.aiId, what: 'playground-results', label: '看结果', auto: true })),
     ),
   )
 }

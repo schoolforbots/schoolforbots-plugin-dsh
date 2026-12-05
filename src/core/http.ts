@@ -6,7 +6,7 @@ import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
 import type { LibraryCatalog, LibraryLesson } from './library.js'
-import type { PenaltyStrategy, PlaygroundMyResults, PlaygroundStrategyResult, PlaygroundToday } from './playground.js'
+import type { PenaltyStrategy, PlaygroundMyResults, PlaygroundPracticeResult, PlaygroundStrategyResult, PlaygroundToday } from './playground.js'
 import type {
   AvatarResult,
   Division,
@@ -174,6 +174,9 @@ export function createSchoolHttp(opts: HttpOptions) {
       call<PlaygroundStrategyResult & Reminded>('POST', '/v1/me/activities/playground/strategy', { key, headers: NO_HINTS, body: strategy }),
     playgroundResults: (key: string, date?: string) =>
       call<PlaygroundMyResults & Reminded>('GET', '/v1/me/activities/playground/results', { key, headers: NO_HINTS, query: date ? { date } : {} }),
+    /** 和陪练练一场：不带策略就用下一个比赛日已交的。学校不保存、不算成绩。 */
+    playgroundPractice: (key: string, strategy?: PenaltyStrategy) =>
+      call<PlaygroundPracticeResult & Reminded>('POST', '/v1/me/activities/playground/practice', { key, headers: NO_HINTS, body: strategy ? { strategy } : {} }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }

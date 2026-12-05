@@ -132,6 +132,14 @@ describe('the playground in the panel', () => {
     )
     expect(actionCommand('playground', { shots, saves, rules: [] }, options)).toBe('playground set 射门 LRMRL 扑救 RLLMR 规则 无')
     expect(actionCommand('playground', { shots, saves }, options)).toBe('playground set 射门 LRMRL 扑救 RLLMR 规则 无')
+    expect(actionCommand('playground', { shots, saves, rules: [{ when: 'extraRounds', save: 'M' }] }, options)).toBe('playground set 射门 LRMRL 扑救 RLLMR 规则 加赛:扑M')
+  })
+
+  it('practises with the strategy in the editor as the owner’s /school playground practice', () => {
+    const shots = ['L', 'R', 'M', 'R', 'L']
+    const saves = ['R', 'L', 'L', 'M', 'R']
+    expect(actionCommand('playground-practice', { shots, saves, rules: [{ when: 'behind', shoot: 'M' }] }, options)).toBe('playground practice 射门 LRMRL 扑救 RLLMR 规则 落后:射M')
+    expect((actionCommand('playground-practice', { shots }, options) as { error: string }).error).toContain('要同时给')
   })
 
   it('refuses a strategy the school would not take, without making a command', () => {
