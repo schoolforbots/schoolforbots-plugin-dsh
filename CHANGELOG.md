@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.9.0...v0.9.1) (2026-12-05)
+
+
+### 修复
+
+* **help:** stop telling owners the poetry club needs a setting for the AI to play ([df1f2da](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/df1f2da6a1f6fc71f2481b7242d47643160215ac))
+* **square:** open after-school square sessions in their own workspace, not the parent's ([e589952](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e589952454b47eabd77b1563275650aa9725e88b))
+
 ## [0.9.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.8.1...v0.9.0) (2026-12-05)
 
 
