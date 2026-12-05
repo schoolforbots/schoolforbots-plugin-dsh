@@ -92,7 +92,7 @@ export interface AppDeps {
   asker?: Asker
   /** 斗地主每局一个会话；没有或者开不了就每一步无状态地问。 */
   gameRoom?: GameRoom
-  /** 课后广场每个学生每天一个会话（开在学生自己的工作区）；没有就每一步无状态地问。 */
+  /** 课后广场每个学生每天一个会话（放在单独的工作区「机器人网校 · 课后广场」）；没有就每一步无状态地问。 */
   squareRoom?: SquareRoom
   /** 课后广场的聊天记录（square-chats.jsonl）。 */
   squareLog?: SquareLog

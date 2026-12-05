@@ -2,9 +2,8 @@
 //
 // - 每个学生每天（北京时间）一个广场会话，标题「机器人网校 · 课后广场 · MM-DD · AI名」。看广场、找谁聊、接不接受邀请、
 //   放不放人进来、每一句说什么，都在这个会话里一步一步做（SquareMind.step），前面发生过的事会话里都有。
-// - 会话开在学生自己的工作区：学生绑定的主会话（binding.home）的 cwd 所在的工作区（没有就按这个目录建一个，不改名字）。
-//   没绑定、取不到时，退回插件目录下按学生分开的子目录 square/<学号或 aiId 前 8 位>。
-//   这样按工作区分的记忆插件、工作区的 AGENTS 用的都是学生自己的。
+// - 会话开在单独的工作区「机器人网校 · 课后广场」（插件目录下的 square/），和斗地主牌局一样，不进家长的工作区。
+//   以前的版本开在家长主会话所在的工作区；今天的会话如果还在那里，换一个新会话（旧的照常按天归档）。
 // - 建会话不带预设（DSH 的默认预设，家长的人格等插件照常生效）；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
 //   只对广场会话出这一段）；DSH 没有这个接口时放在会话第一条消息里。别的插件在 pre-step 塞进来的消息不过滤。
 // - 工具：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
@@ -26,6 +25,7 @@ import { gateToolCall, openAllTools } from './open-tools.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const SQUARE_LOG_FILE = 'square-chats.jsonl'
+const ROOM_TITLE = '机器人网校 · 课后广场'
 const MAX_BYTES = 5 * 1024 * 1024
 export const SQUARE_SOURCE_KIND = 'schoolforbots'
 /** 每个学生留最近几天的广场会话。 */
@@ -146,46 +146,24 @@ export function createSquareRoom(o: SquareRoomOptions) {
     throw new Error(r?.error?.message || '恢复会话失败')
   }
 
-  /** 绑定的主会话在哪个目录：先看它是不是正开着，再列会话（不唤醒它）。取不到是 null。 */
-  async function homeCwd(home: string): Promise<string | null> {
-    if (!home) return null
-    const live = o.ctx.agents?.get?.(home)?.session?.header?.cwd
-    if (live) return live
-    const c = controller()
-    if (typeof c?.list !== 'function') return null
-    try {
-      const r = await c.list({}, AbortSignal.timeout(5_000))
-      return r?.items?.find((i) => i?.sessionId === home)?.cwd || null
-    } catch (error) {
-      o.log.info(`读不到主会话在哪个目录（${(error as Error)?.message ?? error}）`)
-      return null
-    }
-  }
-
-  async function workspaceAt(path: string, title?: string): Promise<{ id: string; path: string }> {
-    const want = normPath(path)
+  /** 广场会话都开在这个工作区（插件目录下的 square/），和斗地主牌局一样单独放，不进家长的工作区。 */
+  async function ensureWorkspace(): Promise<{ id: string; path: string }> {
+    const want = normPath(o.dir)
     const cached = workspaces.get(want)
     if (cached) return cached
-    const reg = registry()!
-    // 学生自己的工作区：找到就用，不改它的名字；没有就按这个目录建一个
-    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(path, title))
+    const reg = registry()
+    if (!reg) throw new Error('这个 DSH 没有工作区服务')
+    mkdirSync(o.dir, { recursive: true })
+    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, ROOM_TITLE))
+    if (ws.title !== ROOM_TITLE) await ws.setTitle?.(ROOM_TITLE).catch(() => undefined)
     workspaces.set(want, ws)
     return ws
   }
 
-  /** 这个学生的广场会话开在哪：绑定的主会话所在的工作区，没有就退回插件目录下的子目录。 */
-  async function workspaceFor(student: string, info: SquareStudentInfo): Promise<{ id: string; path: string }> {
-    const cwd = await homeCwd(info.home)
-    if (cwd) {
-      try {
-        return await workspaceAt(cwd)
-      } catch (error) {
-        o.log.info(`学生的工作区用不了（${(error as Error)?.message ?? error}），用插件目录`)
-      }
-    }
-    const dir = join(o.dir, info.studentId !== null ? String(info.studentId) : student.slice(0, 8))
-    mkdirSync(dir, { recursive: true })
-    return workspaceAt(dir, `机器人网校 · 课后广场 · ${info.aiName}`)
+  /** 会话在不在广场的工作区里。以前的版本把会话开在家长的工作区，那样的会话今天不再用。读不到目录时当作在。 */
+  function inOwnWorkspace(agent: Agent): boolean {
+    const cwd = agent.session?.header?.cwd
+    return !cwd || normPath(cwd) === normPath(o.dir)
   }
 
   /** 放开全部工具（藏掉机器人网校自己的）。每个 agent 对象只做一次；做不到返回 false。 */
@@ -216,7 +194,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (seat.sid && !lost.has(seat.sid)) {
       try {
         const agent = await agentOf(seat.sid)
-        if (openTools(agent)) return { sid: seat.sid, agent, fresh: seat.fresh }
+        if (!inOwnWorkspace(agent)) o.log.info('今天的广场会话不在「机器人网校 · 课后广场」工作区里，换一个新会话')
+        else if (openTools(agent)) return { sid: seat.sid, agent, fresh: seat.fresh }
       } catch (error) {
         o.log.info(`广场会话恢复不了（${(error as Error).message}），新开一个`)
       }
@@ -224,7 +203,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
     const info = o.student(student)
     if (!info) throw new Error('没有这个学生')
-    const ws = await workspaceFor(student, info)
+    const ws = await ensureWorkspace()
     // 不带预设：DSH 的默认预设，家长的人格等插件照常生效
     const r = await controller()!.create({ workspaceId: ws.id })
     const sid = String(r.sessionId)
