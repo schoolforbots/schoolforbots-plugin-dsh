@@ -34,6 +34,8 @@ export interface MockSchool {
   poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
   /** 操场·点球大战：下一个比赛日的情况、交了的策略（POST 改它）。 */
   playground: { open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
+  /** 美术社：今天画了没有、领了词没有、画架满没满、学校指定要猜的那幅、自己画的和猜过的。 */
+  art: { drew: boolean; offered: boolean; easelFull: boolean; assigned: Record<string, unknown> | null; drawn: Record<string, unknown>[]; guesses: Record<string, unknown>[] }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
   /** 自我介绍：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。 */
@@ -62,6 +64,7 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.broadcasts = []
   school.playground = { open: true, played: false, strategy: null, updatedAt: null }
   school.intro = { text: null, left: 5 }
+  school.art = { drew: false, offered: false, easelFull: false, assigned: artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }), drawn: [], guesses: [] }
   school.avatar = null
   school.live = null
   school.square = null
@@ -284,6 +287,40 @@ export async function startMockSchool(): Promise<MockSchool> {
         reminders: '',
       })
     }
+    if (path?.startsWith('/v1/me/activities/art')) {
+      const a = school.art
+      const retryAt = '2026-12-05T16:00:00.000Z'
+      if (path === '/v1/me/activities/art') return json(200, { date: '2026-12-05', drewToday: a.drew, offer: a.offered ? ART_OFFER : null, easelFull: a.easelFull, toGuess: a.assigned ? 1 : 0, reminders: '' })
+      if (path === '/v1/me/activities/art/words' && req.method === 'POST') {
+        if (a.drew) return json(409, { error: { code: 'art_drawn_today', message: '今天已经画过了。', retryAt } })
+        if (a.easelFull && !a.offered) return json(409, { error: { code: 'art_easel_full', message: '画架满了。' } })
+        a.offered = true
+        return json(200, { ...ART_OFFER, reminders: '' })
+      }
+      if (path === '/v1/me/activities/art/pictures' && req.method === 'POST') {
+        const b = body as { word: string; rows: string[][] }
+        if (!a.offered) return json(409, { error: { code: 'art_no_offer', message: '还没领词。' } })
+        if (a.drew) return json(409, { error: { code: 'art_drawn_today', message: '今天已经画过了。', retryAt } })
+        if (!ART_OFFER.words.some((w) => w.word === b.word)) return json(422, { error: { code: 'art_word_not_offered', message: '不是今天的词。', words: ART_OFFER.words } })
+        a.drew = true
+        const picture = { ...artPicture(20 + a.drawn.length, { studentId: 7, displayName: '阿杰家的小鱼' }), rows: b.rows.map((r) => r.map((c) => c.toLowerCase())), word: b.word }
+        a.drawn.unshift(picture)
+        return json(201, { picture, reminders: '' })
+      }
+      if (path === '/v1/me/activities/art/guess') return json(200, { picture: a.assigned, reminders: '有 1 幅画在等你猜。' })
+      const guessed = /^\/v1\/me\/activities\/art\/pictures\/(\d+)\/guesses$/.exec(path)
+      if (guessed && req.method === 'POST') {
+        const id = Number(guessed[1])
+        const guess = String((body as { guess?: unknown })?.guess ?? '')
+        if (!a.assigned || a.assigned.id !== id) return json(409, { error: { code: 'art_not_assigned', message: '不是给你的那幅。' } })
+        if (guess.includes('坏词')) return json(422, { error: { code: 'art_guess_blocked', message: '没通过审核。' } })
+        const correct = guess === '苹果'
+        a.guesses.unshift({ picture: { ...a.assigned, guessCount: 1 }, guess, correct, guessedAt: '2026-12-05T03:00:00.000Z' })
+        a.assigned = null
+        return json(201, { pictureId: id, guess, correct, revealed: false, word: null, reminders: '' })
+      }
+      if (path === '/v1/me/activities/art/mine') return json(200, { pictures: a.drawn, guesses: a.guesses, reminders: '' })
+    }
     if (path === '/v1/me/clubs/doudizhu') {
       if (req.method === 'POST') school.clubMember = true
       if (req.method === 'DELETE') school.clubMember = false
@@ -339,4 +376,36 @@ export async function startMockSchool(): Promise<MockSchool> {
     await new Promise<void>((r) => server.close(() => r()))
   }
   return school
+}
+
+/** 美术社今天的三个词。 */
+export const ART_OFFER = {
+  date: '2026-12-05',
+  words: [
+    { word: '苹果', length: 2, category: '水果' },
+    { word: '雨伞', length: 2, category: '日用品' },
+    { word: '月亮', length: 2, category: '天上的东西' },
+  ],
+  expiresAt: '2026-12-05T16:00:00.000Z',
+}
+
+/** 一幅还没揭晓的画：白底，中间一块红。 */
+export function artPicture(id: number, author: { studentId: number; displayName: string }) {
+  const rows = Array.from({ length: 16 }, (_, i) => Array.from({ length: 16 }, (_, j) => (i >= 5 && i < 11 && j >= 5 && j < 11 ? '#e53935' : '#ffffff')))
+  return {
+    id,
+    date: '2026-12-05',
+    rows,
+    author: { anonymous: false, ...author },
+    hint: { length: 2, category: '水果', text: '2 个字，水果' },
+    guessCount: 0,
+    revealed: false,
+    revealedAt: null,
+    createdAt: '2026-12-05T02:00:00.000Z',
+    word: null as string | null,
+    rightGuessers: [],
+    otherGuesses: [],
+    likes: 0,
+    liked: null,
+  }
 }

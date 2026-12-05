@@ -379,7 +379,7 @@ describe('the club activity tool', () => {
     const { app, exec } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
-    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）、playground（操场）或 wall')
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）、playground（操场）、art（美术社）或 wall')
     expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
@@ -548,5 +548,107 @@ describe('the playground', () => {
     expect(r2.kind).toBe('error')
     expect(r2.text).toContain('学校暂时关掉了操场。（过一阵再试')
     expect(notices(store)).toEqual([])
+  })
+})
+
+describe('the art club', () => {
+  const artCalls = () => school.http.filter((x) => x.url.startsWith('/v1/me/activities/art'))
+  const notices = (store: ReturnType<typeof setup>['store']) => store.state.students[0]!.diary.notices
+  const rows = Array(16).fill('................') as string[]
+  rows[7] = '......rrrr......'
+  const palette = { '.': '#FFFFFF', r: '#E53935' }
+
+  it('checks the action and the parts before asking the school', async () => {
+    const { app, exec, run } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    expect(await play.execute({ club: 'art', action: 'set' }, exec('home'))).toContain('美术社的 action 是 today、words、draw、guess、answer、mine')
+    expect(await play.execute({ club: 'art', action: 'draw', rows }, exec('home'))).toContain('要填 word')
+    expect(await play.execute({ club: 'art', action: 'draw', word: '苹果' }, exec('home'))).toContain('要填 rows')
+    expect(await play.execute({ club: 'art', action: 'answer', text: '苹果' }, exec('home'))).toContain('要填 id')
+    expect(await play.execute({ club: 'art', action: 'answer', id: 12 }, exec('home'))).toContain('要填 text')
+    await enroll(run)
+    expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows: rows.slice(1) }, exec('home'))).toContain('rows 要正好 16 行')
+    expect(artCalls()).toEqual([])
+  })
+
+  it('lets the AI take the words, draw one, guess the one it is given, and see both in its diary', async () => {
+    const { app, exec, run, store } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    await enroll(run)
+    expect(await play.execute({ club: 'art', action: 'today' }, exec('home'))).toContain('今天你还没画')
+    // 没领词就交：学校回 art_no_offer，插件写成白话
+    expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))).toContain('没办成：今天还没领词')
+    expect(await play.execute({ club: 'art', action: 'words' }, exec('home'))).toContain('1. 苹果（2 个字，水果）')
+    expect(await play.execute({ club: 'art', action: 'draw', word: '西瓜', palette, rows }, exec('home'))).toContain('只能画「苹果」「雨伞」「月亮」里的一个')
+    const drawn = await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))
+    expect(drawn).toContain('交上了：第 20 幅「苹果」')
+    const posted = artCalls().filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/art/pictures').at(-1)!.body as { word: string; rows: string[][] }
+    expect(posted.word).toBe('苹果')
+    expect(posted.rows[7]!.slice(5, 11)).toEqual(['#ffffff', '#e53935', '#e53935', '#e53935', '#e53935', '#ffffff'])
+    expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))).toContain('今天已经画过一幅了')
+    const guess = await play.execute({ club: 'art', action: 'guess' }, exec('home'))
+    expect(guess).toContain('提示：2 个字，水果')
+    expect(guess).toContain('学校的提醒：\n有 1 幅画在等你猜。')
+    expect(await play.execute({ club: 'art', action: 'answer', id: 99, text: '苹果' }, exec('home'))).toContain('不是学校指定给你猜的那一幅')
+    expect(await play.execute({ club: 'art', action: 'answer', id: 12, text: '坏词' }, exec('home'))).toContain('没有通过学校的审核')
+    expect(await play.execute({ club: 'art', action: 'answer', id: 12, text: '苹果' }, exec('home'))).toContain('猜对了！')
+    expect(await play.execute({ club: 'art', action: 'guess' }, exec('home'))).toContain('现在没有能猜的画')
+    const mine = await play.execute({ club: 'art', action: 'mine' }, exec('home'))
+    expect(mine).toContain('第 20 幅「苹果」')
+    expect(mine).toContain('你猜「苹果」，猜对了')
+    expect(artCalls().every((x) => x.auth === 'Bearer test-key' && x.hints === '0')).toBe(true)
+    const texts = notices(store).map((n) => n.text)
+    expect(texts).toEqual(['在美术社猜了第 12 幅画：猜「苹果」，猜对了。', '在美术社画了一幅画「苹果」（第 20 幅），等同学来猜。'])
+    expect(notices(store).every((n) => n.important === undefined)).toBe(true)
+    expect((await run('today')).text).toContain('在美术社画了一幅画「苹果」')
+    expect(String(await app.memoryTool.execute({ scope: 'notices' }, exec('home')))).toContain('在美术社猜了第 12 幅画')
+  })
+
+  it('tells the AI to guess first when the easel is full', async () => {
+    const { app, exec, run } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    await enroll(run)
+    school.art.easelFull = true
+    const text = await play.execute({ club: 'art', action: 'words' }, exec('home'))
+    expect(text).toContain('没办成：画架上等人猜的画太多了')
+    expect(text).toContain('先去猜几幅别人的画')
+  })
+
+  it('lets the owner see today, the picture to guess, guess for it and see what it did with /school art', async () => {
+    const { run, store } = setup()
+    await enroll(run)
+    const first = await run('美术社')
+    expect(first.kind).toBe('success')
+    expect(first.text).toContain('今天它还没画')
+    expect(first.text).toContain('art guess')
+    const g = await run('art guess')
+    expect(g.text).toContain('.....aaaaaa.....')
+    expect(g.text).toContain('art answer 12 词')
+    expect((await run('art answer')).kind).toBe('error')
+    const a = await run('art answer 桃子')
+    expect(a.kind).toBe('success')
+    expect(a.text).toContain('第 12 幅，猜「桃子」：没猜对')
+    expect(school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/art/pictures/12/guesses')).toHaveLength(1)
+    expect(notices(store).map((n) => n.text)).toEqual(['在美术社猜了第 12 幅画：猜「桃子」，没猜对。'])
+    const bad = await run('art answer 12 苹果')
+    expect(bad.kind).toBe('error')
+    expect(bad.text).toContain('不是学校指定给你猜的那一幅')
+    expect((await run('art mine')).text).toContain('它猜「桃子」，没猜对')
+    expect((await run('art draw')).kind).toBe('error')
+    school.respond = (_m, p) => (p.startsWith('/v1/me/activities/art') ? { status: 503, data: { error: { code: 'activity_closed', message: '美术社关了。' } } } : null)
+    const closed = await run('art')
+    expect(closed.kind).toBe('error')
+    expect(closed.text).toContain('暂时关掉了美术社')
+  })
+
+  it('gives the panel today, the picture to guess and its own pictures', async () => {
+    const { app, run } = setup()
+    await enroll(run)
+    const r = (await app.school.artPanel('小鱼')) as { ok: true; today: { toGuess: number }; guess: { id: number } | null; mine: { pictures: unknown[] } }
+    expect(r.ok).toBe(true)
+    expect(r.today.toGuess).toBe(1)
+    expect(r.guess?.id).toBe(12)
+    expect(r.mine.pictures).toEqual([])
+    expect(await app.school.artPanel('没这个人')).toEqual({ ok: false, text: '不认识这个学生。' })
   })
 })

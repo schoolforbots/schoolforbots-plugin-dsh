@@ -6,6 +6,7 @@ import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
 import type { LibraryCatalog, LibraryLesson } from './library.js'
+import type { ArtGuessResult, ArtMine, ArtOffer, ArtPicture, ArtRows, ArtToday } from './art.js'
 import type { PenaltyStrategy, PlaygroundMyResults, PlaygroundPracticeResult, PlaygroundStrategyResult, PlaygroundToday } from './playground.js'
 import type {
   AvatarResult,
@@ -177,6 +178,18 @@ export function createSchoolHttp(opts: HttpOptions) {
     /** 和陪练练一场：不带策略就用下一个比赛日已交的。学校不保存、不算成绩。 */
     playgroundPractice: (key: string, strategy?: PenaltyStrategy) =>
       call<PlaygroundPracticeResult & Reminded>('POST', '/v1/me/activities/playground/practice', { key, headers: NO_HINTS, body: strategy ? { strategy } : {} }),
+    // 美术社：同上，不要学校的 hints
+    art: (key: string) => call<ArtToday & Reminded>('GET', '/v1/me/activities/art', { key, headers: NO_HINTS }),
+    /** 领今天的三个词（当天再领还是这三个）。没有请求体。 */
+    artWords: (key: string) => call<ArtOffer & Reminded>('POST', '/v1/me/activities/art/words', { key, headers: NO_HINTS }),
+    /** 交今天的画：rows 是 16 行、每行 16 个 #RRGGBB（插件先检查过）。 */
+    artDraw: (key: string, word: string, rows: ArtRows) =>
+      call<{ picture: ArtPicture } & Reminded>('POST', '/v1/me/activities/art/pictures', { key, headers: NO_HINTS, body: { word, rows } }),
+    /** 学校指定的那一幅（没猜以前再问还是这一幅）；没得猜是 null。 */
+    artGuess: (key: string) => call<{ picture: ArtPicture | null } & Reminded>('GET', '/v1/me/activities/art/guess', { key, headers: NO_HINTS }),
+    artAnswer: (key: string, id: number, guess: string) =>
+      call<ArtGuessResult & Reminded>('POST', `/v1/me/activities/art/pictures/${id}/guesses`, { key, headers: NO_HINTS, body: { guess } }),
+    artMine: (key: string) => call<ArtMine & Reminded>('GET', '/v1/me/activities/art/mine', { key, headers: NO_HINTS }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }
