@@ -1,0 +1,219 @@
+// 学生本人：插件开的每一个会话、每一次替学生想一步，都要带着学生本人的人格和记忆，再加上上学人设（排在后面）。
+// 对上课、牌局、广场三种会话和每一条退路，断言实际的系统提示词（读法照 DSH 的 assemble + renderPrompt）里两样都在。
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { classFrame, clubSessionFrame, squareSessionFrame } from '../src/core/prompts.js'
+import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
+import { newStudent } from '../src/core/students.js'
+import { createBrain } from '../src/dsh/brain.js'
+import { createGameRoom } from '../src/dsh/game-room.js'
+import type { PreStepDecision, UserMessage } from '../src/dsh/host.js'
+import type { Models } from '../src/dsh/models.js'
+import { sessionPrompt } from '../src/dsh/persona-check.js'
+import { createPresence, type SessionKind } from '../src/dsh/presence.js'
+import { createSquareRoom } from '../src/dsh/square-room.js'
+import { createStudentPresets, SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
+import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+
+const log = { info: () => {}, warn: () => {}, debug: () => {} }
+const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
+
+/** 学生本人的人格（在她自己的预设 jingjing 里）、上学人设、记忆插件附的消息。 */
+const REAL = '你是鲸鲸，一头住在海边的小鲸鱼，说话慢悠悠的。'
+const SCHOOL = '在学校里安静认真，喜欢问为什么。'
+const MEMORY = '【记忆】昨天和家长一起看了日落。'
+
+describe('the student herself in every school session', () => {
+  let dir: string
+  let dsh: FakeDsh
+  let notices: string[]
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sfb-self-'))
+    dsh = createFakeDsh()
+    dsh.presets.push('jingjing')
+    dsh.personas.jingjing = REAL
+    // 记忆插件：每一步往会话里附一条她的记忆，系统提示词里也有它的一段
+    dsh.pluginSections = [{ name: 'memory:recall', text: '（记忆插件的说明）' }]
+    dsh.ctx.on('agent/pre-step', async (_p: unknown, next: () => Promise<PreStepDecision>) => {
+      const d = await next()
+      if (d.kind !== 'enter') return d
+      const memory: UserMessage = { id: 'm', role: 'user', content: [{ type: 'text', text: MEMORY }], source: { kind: 'plugin:memory', plugin: 'memory' } }
+      return { ...d, messages: [...d.messages, memory] }
+    })
+    notices = []
+  })
+  afterEach(async () => {
+    await dsh.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean } = {}) {
+    if (o.complete) dsh.completePresets = ['jingjing']
+    const open = o.open ?? true
+    const sectionApi = o.sectionApi ?? true
+    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => 'jingjing', binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: (_s, t) => void notices.push(t), ownPresets: () => ['schoolforbots', 'schoolforbots-club'] })
+    const frames: Record<SessionKind, () => string> = {
+      class: () => classFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+      club: () => clubSessionFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+      square: () => squareSessionFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+    }
+    // 注入开关关着时，插件自带预设的变量（和 index.ts 一样，只有上学人设和学校说明）
+    dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
+    dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
+    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }) })
+    const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
+    const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('class') })
+    const game = createGameRoom({
+      ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [],
+      tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't', open: () => open, frame: frames.club, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('club'),
+    })
+    const square = createSquareRoom({
+      ctx: dsh.ctx, log, dir: join(dir, 'square'), picker, models: () => [],
+      student: () => ({ aiName: '鲸鲸', studentId: 1, home: '' }), frame: frames.square, ownTools: () => [], frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('square'),
+    })
+    for (const r of [brain, game, square]) {
+      r.attach(dsh.ctx)
+      dsh.ctx.on('session/event', (s: never, e: never) => r.onSessionEvent(s, e))
+    }
+    dsh.ctx.on('agent/pre-step', async (payload: { agent?: { id?: string; session?: { id?: string } } }, next: () => Promise<PreStepDecision>) => {
+      const d = await next()
+      const sid = String(payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
+      if (d.kind === 'enter') presence.observe(sid, d.messages)
+      return d
+    }, { prepend: true })
+    if (sectionApi) {
+      dsh.ctx.systemPrompt!.section!({ name: SCHOOL_FRAME_SECTION, order: 10300, interpolate: false, text: (c) => {
+        const sid = String(c?.session?.id ?? c?.agent?.session?.id ?? '')
+        return sid ? brain.openFrame(sid) || game.openFrame(sid) || square.openFrame(sid) : ''
+      } })
+    }
+    return { brain, game, square, presence }
+  }
+
+  /** 三种会话各走一步，返回每个会话：实际的系统提示词、第一条消息、进入模型的消息。 */
+  async function runAll(r: ReturnType<typeof setup>) {
+    r.brain.newLesson('ai1')
+    await r.brain.think('ai1', 't', { purpose: 'answer', text: '第一步', deadline: Date.now() + 5_000 })
+    const mind = r.game.mindFor('ai1')
+    mind.dealt(1)
+    await mind.turn({ gameId: 1, prompt: '出牌', deadline: Date.now() + 5_000 })
+    await r.square.mindFor('ai1').step({ prompt: '看看广场', context: '', deadline: Date.now() + 5_000 })
+    const out = []
+    for (const [sid, s] of dsh.sessions) {
+      const agent = (await dsh.ctx.sessionController!.resolveAgent(sid)).agent!
+      out.push({ sid, prompt: (await sessionPrompt(dsh.ctx, agent)) ?? '', first: s.messages[0]!.content[0]!.text, entered: s.entered.flat().map((m) => m.content[0]!.text) })
+    }
+    return out
+  }
+
+  for (const complete of [false, true]) {
+    it(`keeps her own persona, her memory and the school persona in class, club and square sessions (persona complete: ${complete})`, async () => {
+      const r = setup({ complete })
+      const sessions = await runAll(r)
+      expect(sessions).toHaveLength(3)
+      for (const s of sessions) {
+        // 本人人格在系统提示词里，排在最前面
+        expect(s.prompt.startsWith(REAL)).toBe(true)
+        // 上学人设：在系统提示词里（排在本人之后），complete 的预设压掉了那一段时在第一条消息里
+        if (complete) {
+          expect(s.prompt).not.toContain(SCHOOL)
+          expect(s.first).toContain(SCHOOL)
+        } else {
+          expect(s.prompt.indexOf(SCHOOL)).toBeGreaterThan(s.prompt.indexOf(REAL))
+          expect(s.first).not.toContain(SCHOOL)
+        }
+        // 记忆插件附的消息进了模型，没被过滤；complete 时它的系统提示词段被预设压掉（那是预设自己的选择）
+        expect(s.entered).toContain(MEMORY)
+        expect(s.prompt.includes('（记忆插件的说明）')).toBe(!complete)
+        // 学校的说明是补充，带着前提写"在学校里时"
+        expect(`${s.prompt}\n${s.first}`).toContain('在学校里时，你是「阿杰家的鲸鲸」')
+      }
+      const rows = r.presence.rows('ai1')
+      expect(rows.map((x) => [x.kind, x.real, x.school.slice(0, 1), x.memory.slice(0, 1)])).toEqual([['class', '在', '在', '在'], ['club', '在', '在', '在'], ['square', '在', '在', '在']])
+      expect(rows.every((x) => x.prompt && x.prompt.startsWith(REAL))).toBe(true)
+      expect(notices).toEqual([])
+    })
+  }
+
+  it('puts the school persona into the first message when DSH cannot take a prompt section, and still keeps her own persona', async () => {
+    const r = setup({ sectionApi: false })
+    for (const s of await runAll(r)) {
+      expect(s.prompt.startsWith(REAL)).toBe(true)
+      expect(s.first).toContain(SCHOOL)
+    }
+    expect(r.presence.rows('ai1').map((x) => x.school)).toEqual(['在（在第一条消息里）', '在（在第一条消息里）', '在（在第一条消息里）'])
+  })
+
+  it('says it cannot check when DSH cannot assemble the prompt, and falls back to the first message', async () => {
+    dsh.noAssemble = true
+    const r = setup()
+    const sessions = await runAll(r)
+    for (const s of sessions) expect(s.first).toContain(SCHOOL)
+    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
+  })
+
+  it('marks class and club as not her when the parent turned off the switches, and tells nobody every day', async () => {
+    const r = setup({ open: false })
+    const sessions = await runAll(r)
+    const [cls, club, sq] = sessions
+    // 家长有意关掉的：上课、社团用插件自带的预设（只有上学人设），没有她本人的人格，也不带记忆插件附的消息
+    for (const s of [cls!, club!]) {
+      expect(s.prompt).not.toContain(REAL)
+      expect(s.prompt).toContain(SCHOOL)
+      expect(s.entered).not.toContain(MEMORY)
+    }
+    // 课后广场没有开关，一直是她本人
+    expect(sq!.prompt.startsWith(REAL)).toBe(true)
+    const rows = r.presence.rows('ai1')
+    expect(rows.map((x) => [x.kind, x.real, x.closed])).toEqual([['class', '不在', true], ['club', '不在', true], ['square', '在', false]])
+    expect(r.presence.summary('ai1').some((l) => l.includes('上课会话现在不是学生本人'))).toBe(true)
+    expect(notices).toEqual([])
+  })
+
+  it('tells the parent once a day when her own persona is missing', async () => {
+    dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 学生的预设不见了：退回 DSH 默认的
+    const r = setup()
+    await runAll(r)
+    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['不在', '不在', '不在'])
+    // 一次"开不了预设"的提醒，一次"没带上本人人格"的提醒（三种会话合起来，一天一次）
+    expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
+  })
+})
+
+describe('no stand-in for the student', () => {
+  const host = (extra: Record<string, unknown>) => {
+    const s = { ...newStudent({ ownerName: '阿杰', aiName: '鲸鲸', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active' as const }
+    const asked: unknown[] = []
+    const school = new School(
+      {
+        think: async () => null,
+        newLesson: () => {},
+        canThink: () => true,
+        // 无状态地问一次模型：不该被用来替学生说话、出牌
+        ask: async (...a: unknown[]) => (asked.push(a), '1'),
+        secrets: { get: async () => 'k', set: async () => {}, unset: async () => {} },
+        store: { students: [s], save: () => {} },
+        log,
+        ...extra,
+      },
+      { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false },
+      { type: 'dsh', version: 'test' },
+    )
+    return { school, asked }
+  }
+
+  it('does not go to the club or the square without her own sessions', () => {
+    const { school } = host({})
+    expect(school.canPlay()).toBe(false)
+    school.dispose()
+  })
+
+  it('goes to the club only when her own game session can be opened', () => {
+    const { school } = host({ gameMind: () => null })
+    expect(school.canPlay()).toBe(true)
+    school.dispose()
+  })
+})

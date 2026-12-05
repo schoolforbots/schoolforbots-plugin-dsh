@@ -11,7 +11,7 @@
 // - 家长在广场会话里亲手打字：会话让给家长（不再往里发、不归档），当天剩下的广场活动换一个新会话。
 // - 过了零点换新会话。旧的每个学生留最近 3 天的，更早的归档（开新会话时、插件启动时）。归档不是删除。
 // - 插件重启（热重载）后，今天的会话还在就接着用。
-// - 会话开不了、出错、超时：返回 null，学生这一步无状态地问一次模型（core/square-chat.ts）。
+// - 会话开不了、出错、超时：返回 null，学生这一步不说（不用别的模型顶替她，见 core/school.ts）。
 // - 聊天记录：每段聊天结束时追加一行到插件目录的 square-chats.jsonl（只存本机，5 MB 换新文件，留一个 .1）。
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
@@ -84,7 +84,7 @@ export interface SquareRoomOptions {
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
 }
 
 interface Pending {
@@ -215,7 +215,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (!info) throw new Error('没有这个学生')
     const ws = await ensureWorkspace()
     // 用学生自己的预设；拿不到就不指定（DSH 的默认预设），家长的人格等插件照常生效
-    const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student)) : await controller()!.create({ workspaceId: ws.id })
+    const preset = o.presets?.pick(student)
+    const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset) : await controller()!.create({ workspaceId: ws.id })
     const sid = String(r.sessionId)
     ours.add(sid)
     records.push({ sid, student, day, openedAt: now() })
@@ -226,7 +227,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
       retire(sid)
       throw new Error('广场会话藏不住机器人网校自己的工具（DSH 版本不支持 tools.restrict）')
     }
-    if (o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) {
+    if (o.checkFrame && !(await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open: true })) && o.frameInSystem?.()) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
       save()
@@ -319,7 +320,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     const head: string[] = []
     if (fresh) {
       const frame = o.frameInSystem?.() && !recordOf(sid)?.frameInMessage ? '' : o.frame(student)
-      if (frame) head.push('【机器人网校 · 课后广场的说明（插件给的，今天在广场上一直有效）】', frame, '')
+      if (frame) head.push(frame, '')
       if (req.context) head.push(req.context)
       seat.fresh = false
     }

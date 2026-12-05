@@ -230,10 +230,10 @@ describe('class sessions', () => {
       store.state.students.push(s)
     }
     dsh.delayMs = 50
-    dsh.reply = (text) => /【你是谁】你是「阿杰家的(\S+?)」/.exec(text)?.[1] ?? '?'
+    dsh.reply = (text) => /【你在学校】在学校里时，你是「阿杰家的(\S+?)」/.exec(text)?.[1] ?? '?'
     const students = store.state.students
     const answers = await Promise.all(
-      students.map((s) => brain.think(s.aiId, `机器人网校 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你是谁】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 })),
+      students.map((s) => brain.think(s.aiId, `机器人网校 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你在学校】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 })),
     )
     expect(answers).toEqual(['小鱼', '阿花', '团子'])
     expect(dsh.sessions.size).toBe(3)

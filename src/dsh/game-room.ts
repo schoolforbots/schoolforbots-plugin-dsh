@@ -1,16 +1,18 @@
 // 斗地主每局一个会话：DSH 那一半的 GameMind。
 //
-// - 会话开在单独的工作区「机器人网校 · 斗地主牌局」，用随插件安装的预设 schoolforbots-club（只有人设和"在斗地主社"的说明）。
+// - 会话开在单独的工作区「机器人网校 · 斗地主牌局」。「允许其他插件为社团会话注入提示词和预设」开着时（默认）用学生自己的预设
+//   （带着她本人的人格和记忆，student-preset.ts），"在斗地主社"的说明和上学人设排在系统提示词的最后；关着时（家长有意隔开）
+//   用随插件安装的预设 schoolforbots-club（只有上学人设和"在斗地主社"的说明）。
 //   和上课的工作区分开：上课的写着"别在这里聊天"，牌局的会话打完后主人可以打开来复盘。
 // - 一局一个会话，从赛前准备用到赛后总结。进房后没打成，会话留给下一局；今天不打了，没用上的会话归档。
 // - 工具：赛前、打牌时、赛后各一份名单（都默认空）。会话里放开三份的并集，每次调用前（tools/pre-execute）再按当前阶段查，
 //   不在这一阶段名单里的、要主人批准的都直接拒绝。打牌时一步最多调 1 次，赛前、赛后最多 3 次。
 //   名单空着的阶段不多问模型：赛前名单空就不做赛前准备，赛后名单空就不做赛后总结。
-// - 别的插件在 agent/pre-step 往牌局会话里塞的消息去掉（和上课一样），主人说过话的会话除外。
+// - 关着注入开关时，别的插件在 agent/pre-step 往牌局会话里附的消息去掉（和上课一样），主人说过话的会话除外。
 // - 主人在会话里说话：打牌时、赛前说的，会话让给主人（不自动归档、不算进上限），这一局换到新会话（补上这一局前面的想法）；
 //   赛后总结时说的，马上停掉总结，之后按"打完后才说话的"算；打完后说的，算进上限，24 小时内说过话的先不归档。
 // - 每个学生留最近 keep 局的会话（正在用的这一局也算），开下一局的会话时、插件启动时把超出的归档。归档不是删除。
-// - 会话开不了、藏不住工具、出错、超时：返回 null，牌桌照旧无状态地问一次模型，保证能出牌。
+// - 会话开不了、藏不住工具、出错、超时：返回 null，这一步交保底动作（不用别的模型顶替学生，见 core/school.ts）。
 import { randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import type { GameMind } from '../core/game-mind.js'
@@ -85,8 +87,8 @@ export interface GameRoomOptions {
   now?: () => number
   /** 允许别的插件往牌局会话里注入（设置，默认开）：开着时新开的会话用 DSH 的默认预设，不过滤别的插件塞的消息。只影响之后新开的会话。 */
   open?: () => boolean
-  /** 开着 open 时的学校说明（和预设里的 {{schoolforbots_club_prompt}} 一样）。 */
-  frame?: () => string
+  /** 开着 open 时这个学生"在斗地主社"的说明（带她的上学人设）：系统提示词最后那一段，放不进去时放在第一条消息里。 */
+  frame?: (student: string) => string
   /** 学校说明已经由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
   frameInSystem?: () => boolean
   /** 开着 open 时再打开这一级（设置，默认关）：新开的社团会话不再按三份名单放开工具，只藏 ownTools。 */
@@ -98,7 +100,11 @@ export interface GameRoomOptions {
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
+  /**
+   * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
+   * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
+   */
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
 }
 
 interface Pending {
@@ -222,9 +228,10 @@ export function createGameRoom(o: GameRoomOptions) {
     const ws = await ensureWorkspace()
     const openMode = !!o.open?.()
     // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的社团预设
+    const preset = openMode ? o.presets?.pick(student) : o.preset
     const r = openMode
       ? o.presets
-        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student))
+        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset)
         : await controller()!.create({ workspaceId: ws.id })
       : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
     const sid = String(r.sessionId)
@@ -238,7 +245,8 @@ export function createGameRoom(o: GameRoomOptions) {
       retire(sid)
       throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
     }
-    if (openMode && o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) {
+    const landed = o.checkFrame ? await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open: openMode }) : true
+    if (openMode && o.frameInSystem?.() && !landed) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
       save()
@@ -331,8 +339,8 @@ export function createGameRoom(o: GameRoomOptions) {
     const head: string[] = []
     if (seat.fresh) {
       const rec = recordOf(sid)
-      const frame = rec?.open && (!o.frameInSystem?.() || rec.frameInMessage) ? o.frame?.() : ''
-      if (frame) head.push('【机器人网校 · 斗地主社的说明（插件给的，这一局里一直有效）】', frame, '')
+      const frame = rec?.open && (!o.frameInSystem?.() || rec.frameInMessage) ? o.frame?.(student) : ''
+      if (frame) head.push(frame, '')
       const who = o.personaNote?.(student)
       if (who) head.push(who)
       if (seat.thoughts.length) head.push('【这一局前面你写过的想法（换了一个新的会话，补给你）】', fence(seat.thoughts.join('\n')), '')
@@ -496,7 +504,7 @@ export function createGameRoom(o: GameRoomOptions) {
     /** 允许别的插件注入的牌局会话（还没让给主人的）：系统提示词最后那一段学校说明；别的会话是空的。 */
     openFrame: (sid: string): string => {
       const rec = recordOf(sid)
-      return rec?.open && !rec.yielded && !rec.frameInMessage ? o.frame?.() ?? '' : ''
+      return rec?.open && !rec.yielded && !rec.frameInMessage ? o.frame?.(rec.student) ?? '' : ''
     },
     attach(ctx: DshContext): void {
       ctx.on(

@@ -250,14 +250,6 @@ describe('the student preset for class, club and square sessions', () => {
     expect(room.openFrame(sid)).toBe('广场的说明')
     expect(notices).toEqual([])
   })
-
-  it('says in the status line when a switch keeps the plugin preset', () => {
-    const p = createStudentPresets({
-      ctx: dsh.ctx, log, setting: () => 'jingjing', binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: () => {},
-      openFor: () => ({ class: false, club: true }),
-    })
-    expect(p.describe('ai1')).toBe('上课、社团和广场用的预设：jingjing（来自：设置）（上课的「允许其他插件注入」关着，那边用插件自带的预设）')
-  })
 })
 
 describe('school instructions with a preset that makes its persona the whole system prompt', () => {

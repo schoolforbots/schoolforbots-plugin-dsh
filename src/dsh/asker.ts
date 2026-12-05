@@ -1,4 +1,5 @@
-// DSH 那一半的"无状态地问一次模型"（社团用）：直接调 ctx.llm.stream，不开会话、不写进任何会话记录、不挂工具。
+// 无状态地问一次模型（不开会话）：插件不再用它替学生说话、出牌（那不是带着她本人人格和记忆的会话），留着给以后不替学生说话的用处。
+// 原来的说明：直接调 ctx.llm.stream，不开会话、不写进任何会话记录、不挂工具。
 // 模型：设置里的"社团用的模型"，没填用"上课用的模型"，再没有用 DSH 的默认模型（ctx.agentDefaultModel）。
 // 填的模型用不了（models.ts 事先查）就用 DSH 的默认模型；调用出错、时间还够，就换默认模型再问一次。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/llm-streaming.md（ctx.llm、GenerateOptions、StreamChunk）

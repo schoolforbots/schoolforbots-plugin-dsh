@@ -72,8 +72,6 @@ export interface StudentPresetOptions {
   ownPresets?: () => string[]
   /** 插件自己开的会话（上课、社团、广场）：家长在里面说话时不从这里学。 */
   isSchoolSession?: (sid: string) => boolean
-  /** 上课、社团的「允许其他插件注入」开没开（关着时那边用插件自带的预设）。 */
-  openFor?: () => { class: boolean; club: boolean }
 }
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
@@ -189,12 +187,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     },
     describe(student) {
       const r = resolve(student)
-      const open = o.openFor?.() ?? { class: true, club: true }
-      const off = [...(open.class ? [] : ['上课']), ...(open.club ? [] : ['社团'])]
-      const note = off.length ? `（${off.join('、')}的「允许其他插件注入」关着，那边用插件自带的预设）` : ''
-      return r
-        ? `上课、社团和广场用的预设：${r.preset}（来自：${SOURCE_TEXT[r.from]}）${note}`
-        : `上课、社团和广场用的预设：没找到，用的是 DSH 默认的${note}`
+      return r ? `上课、社团和广场用的预设：${r.preset}（来自：${SOURCE_TEXT[r.from]}）` : '上课、社团和广场用的预设：没找到，用的是 DSH 默认的'
     },
   }
 }

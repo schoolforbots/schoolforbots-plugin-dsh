@@ -35,6 +35,8 @@ export interface PluginState {
   squareSessions?: SquareSessionRecord[]
   /** 已经告诉过机器人的主人：旧的两项社团设置合成了「只和同学打」。 */
   toldHumansOnly?: boolean
+  /** 告诉过家长：上课和社团会话总是带着学生自己的预设，「允许其他插件注入」「每局开一个会话」去掉了。 */
+  toldSelfAlways?: boolean
 }
 
 export function dshHome(): string {

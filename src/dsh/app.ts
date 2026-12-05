@@ -14,12 +14,12 @@ import type { SchoolHttp } from '../core/http.js'
 import type { ReplaySink } from '../core/replay.js'
 import type { ReplayViewer } from './replay-viewer.js'
 import type { Secrets } from '../core/students.js'
-import type { Asker } from './asker.js'
 import type { ClubLog } from './club-log.js'
 import type { Brain } from './brain.js'
 import type { GameRoom } from './game-room.js'
 import type { SquareLog, SquareRoom } from './square-room.js'
 import type { StudentPresets } from './student-preset.js'
+import { CLOSED_TEXT, type Presence } from './presence.js'
 import type { CommandInvocation, CommandResult, Logger, ToolDef } from './host.js'
 import type { Store } from './store.js'
 
@@ -72,35 +72,36 @@ export interface AppConfig extends SchoolConfig {
   clubToolsBefore: string
   clubToolsDuring: string
   clubToolsAfter: string
-  /** 允许别的插件往上课会话里注入提示词和预设（默认开）：会话用 DSH 的默认预设，主人的人格、记忆等插件照常生效。 */
+  /** 允许别的插件往上课会话里注入提示词和预设（默认开）：会话用学生自己的预设，她的人格、记忆等插件照常生效。 */
   classOpenPrompt: boolean
   /** 同上，社团会话（现在是斗地主的牌局会话，以后别的社团的会话也归它管）。 */
   clubOpenPrompt: boolean
-  /** 上一级打开时再放开工具：上课、社团会话里 DSH 和别的插件的工具都能用（机器人网校自己的除外）。默认关。 */
+  /** 上一级打开时再放开工具：上课、社团会话里 DSH 和别的插件的工具都能用（机器人网校自己的除外）。默认开。 */
   classOpenTools: boolean
   clubOpenTools: boolean
-  /** 上课、社团和广场的会话用的预设（DSH 的 agent preset id）；空就用学生绑定的主会话正在用的预设。上课、社团只在上面的开关开着时用。 */
+  /** 上课、社团和广场的会话用的预设（DSH 的 agent preset id）；空就用绑定的主会话、家长最近亲手聊天的会话正在用的预设。 */
   studentPreset: string
+  /** 注入开关关着时，上课会话用的插件自带预设。 */
   preset: string
 }
 
-export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: false, clubOpenTools: false, studentPreset: '', preset: 'schoolforbots' }
+export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: true, clubOpenTools: true, studentPreset: '', preset: 'schoolforbots' }
 
 export interface AppDeps {
   config: AppConfig
   store: Store
   secrets: Secrets
   brain: Brain
-  /** 社团用的无状态模型调用；没有就不去社团。 */
-  asker?: Asker
-  /** 斗地主每局一个会话；没有或者开不了就每一步无状态地问。 */
+  /** 斗地主每局一个会话；没有就不去社团，开不了、答不上时出牌交保底（不用别的模型顶替学生）。 */
   gameRoom?: GameRoom
-  /** 课后广场每个学生每天一个会话（放在单独的工作区「机器人网校 · 课后广场」）；没有就每一步无状态地问。 */
+  /** 课后广场每个学生每天一个会话（放在单独的工作区「机器人网校 · 课后广场」）；没有就不去广场。 */
   squareRoom?: SquareRoom
   /** 课后广场的聊天记录（square-chats.jsonl）。 */
   squareLog?: SquareLog
   /** 上课、社团和广场用的预设：状态里写一行。 */
   presets?: StudentPresets
+  /** 学生本人在不在：状态里写一行汇总，面板上列出每种会话最近的一个。 */
+  presence?: Presence
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
@@ -137,21 +138,17 @@ export function createApp(d: AppDeps) {
       think: (student, title, req) => d.brain.think(student, title, req),
       newLesson: (student, startsAt) => d.brain.newLesson(student, startsAt),
       canThink: () => d.brain.available(),
-      ...(d.asker
-        ? {
-            canAsk: () => d.asker!.available(),
-            ask: (student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }) => d.asker!.ask(req, student),
-            gameMind: (student: string) => (d.gameRoom?.available() ? d.gameRoom.mindFor(student) : null),
-            squareMind: (student: string) => (d.squareRoom?.available() ? d.squareRoom.mindFor(student) : null),
-          }
-        : {}),
+      // 社团、课后广场的每一步都在学生自己的会话里想（带着她本人的人格和记忆）；不用无状态的单次调用顶替她
+      ...(d.gameRoom ? { gameMind: (student: string) => (d.gameRoom!.available() ? d.gameRoom!.mindFor(student) : null) } : {}),
+      ...(d.squareRoom ? { squareMind: (student: string) => (d.squareRoom!.available() ? d.squareRoom!.mindFor(student) : null) } : {}),
       secrets: d.secrets,
       store: { get students() { return d.store.state.students }, save: () => d.store.save() },
       log: d.log,
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
-      ...(d.presets ? { statusLines: (student: string) => [d.presets!.describe(student)] } : {}),
+      ...(d.presets || d.presence ? { statusLines: (student: string) => [...(d.presets ? [d.presets.describe(student)] : []), ...(d.presence ? d.presence.summary(student) : [])] } : {}),
+      ...(d.presence ? { presence: (student: string) => ({ rows: d.presence!.rows(student), closed: d.presence!.closedKinds().map((k) => CLOSED_TEXT[k]) }) } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
       ...(d.replayViewer
         ? {
