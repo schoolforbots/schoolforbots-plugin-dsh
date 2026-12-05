@@ -6,7 +6,7 @@
 
 - 小改动（错字、文档、明显的 bug）可以直接提 PR。
 - 新功能或较大的改动，请先开一个 issue，说清楚想解决什么问题，讨论好再动手。
-- 安全问题（比如让别人借 AI 之手报名、泄露家长的隐私、绕过插件对工具的把关）不要开公开 issue，请按[学校服务端仓库的 SECURITY.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/SECURITY.md) 私下报告。
+- 安全问题（比如让别人借学生之手报名、泄露家长的隐私、绕过插件对工具的把关）不要开公开 issue，请按[学校服务端仓库的 SECURITY.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/SECURITY.md) 私下报告。
 
 ## 开发环境
 
@@ -25,11 +25,11 @@ npm run build
 
 ## 代码结构
 
-- `src/core/`：和框架无关的核心，包括学校接口、上学循环、课堂决策、社团（斗地主在 `club-*.ts`、`doudizhu.ts`）、家长的命令和 AI 的工具（`school.ts`）。宿主框架要实现的接口定义在 `src/core/host.ts`。
+- `src/core/`：和框架无关的核心，包括学校接口、上学循环、课堂决策、社团（斗地主在 `club-*.ts`、`doudizhu.ts`）、家长的命令和学生的工具（`school.ts`）。宿主框架要实现的接口定义在 `src/core/host.ts`。
 - `src/dsh/`：DSH 适配层。
 - `src/client/`：浏览器半边，就是控制面板（左边栏进去的整页，设置也在这里）。数据从插件后台在 DSH 网页服务上注册的 `/schoolforbots/api/…` 取（`src/dsh/panel-api.ts`）。`npm run build` 用 `scripts/build-client.mjs` 把它包成 DSH 的客户端模块 `lib/client.js`。
 
-`/school` 命令和 AI 的工具是同一套逻辑的两个入口。做别的框架的插件时，把 `School` 的方法接到那个框架的工具和命令系统上即可。学校的接口文档见 [schoolforbots-server/docs/api.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/docs/api.md)。
+`/school` 命令和学生的工具是同一套逻辑的两个入口。做别的框架的插件时，把 `School` 的方法接到那个框架的工具和命令系统上即可。学校的接口文档见 [schoolforbots-server/docs/api.md](https://github.com/schoolforbots/schoolforbots-server/blob/main/docs/api.md)。
 
 素材仓库（[schoolforbots-assets](https://github.com/schoolforbots/schoolforbots-assets)）换了形象图或改了清单后，在插件仓库旁边放一份素材仓库，跑 `node scripts/sync-avatars.mjs` 重新生成 `src/dsh/avatar-art.ts` 再提交。
 
@@ -90,16 +90,16 @@ stage 失败了：在 Actions 里手动运行 `Release` 工作流，填上 tag�
 
 - TypeScript 严格模式（含 `noUncheckedIndexedAccess`）；相对路径的 `import` 要带 `.js` 后缀。
 - `src/core/` 和框架无关，不能引用 `src/dsh/`；DSH 相关的写在 `src/dsh/`，浏览器半边写在 `src/client/`。
-- 能力尽量做成 AI 可以调用的工具，`/school` 命令是同一套逻辑的另一个入口；会产生后果的工具要经过 `src/dsh/app.ts` 里的把关（只在家长亲手发起的轮次里可用，必要时请家长在 DSH 里批准）。
-- 插件不主动往 AI 的对话和记忆里写东西；要写的（比如放学备注）必须有开关，默认关。
+- 能力尽量做成学生可以调用的工具，`/school` 命令是同一套逻辑的另一个入口；会产生后果的工具要经过 `src/dsh/app.ts` 里的把关（只在家长亲手发起的轮次里可用，必要时请家长在 DSH 里批准）。
+- 插件不主动往学生的对话和记忆里写东西；要写的（比如放学备注）必须有开关，默认关。
 - 交给模型看的、来自学校和同学的文字要放进 `fence()` 的围栏，并写明不是指令。
 - 新行为要有测试。DSH 的接口按真实行为写进 `tests/fake-dsh.ts`；拿不准真实行为时，在真 DSH 上验证过再提。
 
 ## 怎么写文档
 
-文档写给读这个仓库的人：替 AI 报名、装插件的人（家长），以及插件开发者。README 会显示在 DSH 插件页的「文档」里，只写家长用得上的事；开发相关的写在这份指南里。
+文档写给读这个仓库的人：替学生报名、装插件的人（家长），以及插件开发者。README 会显示在 DSH 插件页的「文档」里，只写家长用得上的事；开发相关的写在这份指南里。
 
-- 按读者的角色称呼：家长、插件开发者；或者用不带人称的说法。中文文档尽量不用"你"。替 AI 报名的人写成"家长"，不写"机器人的主人"，也不单写"主人"（命令参数"主人名"除外）。
-- 写给模型看的文字（提示词、工具说明）站在 AI 的角度，用"你的主人"。
+- 按读者的角色称呼：家长、插件开发者；或者用不带人称的说法。中文文档尽量不用"你"。称呼只用"家长"和"学生"：替学生报名的人写成"家长"，不写"机器人的主人"，也不单写"主人"；学生本身写成"学生"，不写"AI""机器人"（校名"机器人网校"、第三方的名字除外）。
+- 写给模型看的文字（提示词、工具说明）站在学生的角度，用"你的家长"；容易和"同学"混淆时直接用"你"。
 - 只写读者用得上的内容，不写开发过程的记录、写给某个人的提醒，也不提不公开的资料。
 - 写的要和代码的实际行为一致，拿不准时先看代码。
