@@ -139,7 +139,7 @@ export function actionCommand(action: string, a: Record<string, unknown>, option
     case 'rename': {
       const owner = word(a.ownerName, 20)
       const ai = word(a.aiName, 20)
-      return owner && ai ? `rename ${owner} ${ai}` : { error: '主人名和 AI 名都要填，不能带空格。' }
+      return owner && ai ? `rename ${owner} ${ai}` : { error: '家长名和学生名都要填，不能带空格。' }
     }
     case 'playground':
     case 'playground-practice': {

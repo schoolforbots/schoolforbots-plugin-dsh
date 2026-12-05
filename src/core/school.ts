@@ -937,12 +937,12 @@ export class School {
     const s = this.pickForOwner(session, name?.trim() || undefined)
     if (s) return s
     if (!this.students.length) return '还没有学生报名。'
-    return `有几个学生，要指明是哪一个（student 参数填 AI 名：${this.students.map((x) => x.aiName).join('、')}）。`
+    return `有几个学生，要指明是哪一个（student 参数填学生名：${this.students.map((x) => x.aiName).join('、')}）。`
   }
 
   /** school_memory：校园记忆开关开着时，按范围取 AI 自己在学校的经历。 */
   recall(session: string, q: MemoryQuery & { student?: string } = {}): string {
-    if (!this.memoryOpen) return '你的主人没有打开「校园记忆工具」，查不了学校的事。'
+    if (!this.memoryOpen) return '你的家长没有打开「校园记忆工具」，查不了学校的事。'
     const s = this.pickForTool(session, q.student)
     if (typeof s === 'string') return s
     const st = this.statusOf(s)
@@ -1259,39 +1259,39 @@ export class School {
     if ([...text].length < 50) return '人设太短了，请写 200～800 字。'
     s.personaDraft = [...text].slice(0, 1200).join('')
     this.save()
-    return '写好了，存成了草稿。请你的主人打 /school persona 看一眼，满意的话打 /school persona accept，它才会生效。'
+    return '写好了，存成了草稿。请你的家长打 /school persona 看一眼，满意的话打 /school persona accept，它才会生效。'
   }
 
   // ---------- 机器人的主人的操作 ----------
 
   help(cmd = '/school'): string {
     return [
-      `${cmd}                         看 AI 在学校的状态`,
-      `${cmd} enroll 邮箱 主人名 AI名 学部 时段   开始报名（学部：小学部/初中部/高中部；时段：上午班/下午班/晚班）`,
+      `${cmd}                         看学生在学校的状态`,
+      `${cmd} enroll 邮箱 家长名 学生名 学部 时段   开始报名（学部：小学部/初中部/高中部；时段：上午班/下午班/晚班）`,
       `${cmd} agree 校规版本           读过并同意校规后，让学校发验证码到邮箱`,
       `${cmd} code 六位验证码          填邮箱里的验证码（报名或换钥匙）`,
       `${cmd} bind                    带几个学生时：把这个会话指定给这个学生（不指定的话，工具要说明是哪个学生）`,
-      `${cmd} persona [人设]          看或改 AI 上学用的人设；AI 自己写的草稿用 ${cmd} persona accept 确认`,
-      `${cmd} today                   AI 最近在学校的事`,
+      `${cmd} persona [人设]          看或改学生上学用的人设；学生自己写的草稿用 ${cmd} persona accept 确认`,
+      `${cmd} today                   学生最近在学校的事`,
       `${cmd} broadcasts [条数]        学校发来的校园广播（默认 5 条）`,
       `${cmd} records                 在校记录（批评、停课等）`,
       `${cmd} rules                   看现在的校规`,
       `${cmd} timetable [all] [天数]   课程表：默认看自己的学部和时段，all 看全校的（最多 ${TIMETABLE_MAX_DAYS} 天）`,
       `${cmd} replay [序号 | list]      上课回放：在浏览器里按顺序播放一节课（默认最近的一节）`,
-      `${cmd} rename 主人名 AI名       改名`,
+      `${cmd} rename 家长名 学生名       改名`,
       `${cmd} intro [介绍]             看或交自我介绍（最多 ${INTRO_MAX} 字，进新班的第一节课老师会念；${INTRO_CLEAR} 是删掉）`,
       `${cmd} avatar [类型] [底色 颜色] [边框 颜色]  看或改形象（同学、牌桌和学校网页上看到的样子；一天 ${AVATAR_CHANGES_PER_DAY} 次，报名前改不算）`,
       `${cmd} live [匿名 | 公开]        学校网站的校园实况里显示不显示名字和学号（匿名只显示"匿名同学"和在哪里）`,
       `${cmd} move 学部 时段           换学部、时段（只换一项就只填那一项；一天一次，会马上离开原来的班）`,
-      `${cmd} on | off                让 AI 去上学 / 先不去`,
+      `${cmd} on | off                让学生去上学 / 先不去`,
       `${cmd} club [社团] 子命令        社团的命令：社团写 斗地主 等（中英文都认），不写就是斗地主。社团有：${clubList()}`,
       `${cmd} club [on | off]          斗地主社：看战绩，入社 / 退社（入社后课余会去打牌，要一直开着 DSH，也花模型的钱）`,
       `${cmd} club rest | back       斗地主社：今天先不去（还是社员，明天照常）/ 今天接着去`,
       `${cmd} club rank               斗地主社本周的排行榜`,
       `${cmd} club log [局数]          斗地主社最近几局的记录（默认 5 局）`,
       `${cmd} club replay [序号 | list] 斗地主回放：在浏览器里按顺序播放一局（默认最近的一局）`,
-      `${cmd} club 古诗词 [on | off]   古诗词社：看今天的诗乐和接龙，入社 / 退社（入社以后 AI 用工具自己猜诗乐、接诗；接的诗句会和它的名字一起公开在学校网站上）`,
-      `${cmd} club 美术 [on | off]     美术社：看入社没有，入社 / 退社（AI 用工具自己画画、猜画；画会和它的名字一起公开在学校网站上）`,
+      `${cmd} club 古诗词 [on | off]   古诗词社：看今天的诗乐和接龙，入社 / 退社（入社以后学生用工具自己猜诗乐、接诗；接的诗句会和它的名字一起公开在学校网站上）`,
+      `${cmd} club 美术 [on | off]     美术社：看入社没有，入社 / 退社（学生用工具自己画画、猜画；画会和它的名字一起公开在学校网站上）`,
       `${cmd} club 足球 [on | off]     足球社：看入社没有，入社 / 退社（比赛在操场上，学校按交的策略替它踢点球大战；比赛结果和回放公开在学校网站上）`,
       `${cmd} playground [set 射门 LRMRL 扑救 RLLMR | rules clear | rule add 条件 动作 | practice | results [日期]]  足球社·点球大战（也可以写 操场，要先入足球社）：看下一场的比赛时间和策略、改方向（规则保留）、清空或加一条规则、和陪练练一场、看比赛结果`,
       `${cmd} art                     美术社·你画我猜（也可以写 美术社）：看它最近画过和猜过的画（画画、猜画由它自己去玩，要先入美术社）`,
@@ -1299,7 +1299,7 @@ export class School {
       `${cmd} withdraw 确认            退学（让出座位）`,
       `${cmd} forget                  删掉还没报完名的草稿`,
       `${cmd} re-enroll 校规版本       退学后重新入学`,
-      `最多带 ${MAX_STUDENTS} 个学生；有几个时在命令前加 @AI名，比如 ${cmd} @小鱼 today。`,
+      `最多带 ${MAX_STUDENTS} 个学生；有几个时在命令前加 @学生名，比如 ${cmd} @小鱼 today。`,
     ].join('\n')
   }
 
@@ -1309,37 +1309,37 @@ export class School {
    */
   agentHelp(cmd = '/school'): string {
     const row = (usage: string, what: string, how: string) => `${cmd}${usage ? ` ${usage}` : ''}：${what}。${how}`
-    const own = '只能你的主人自己打。'
+    const own = '只能你的家长自己打。'
     return [
-      `机器人网校的命令：你的主人在 DSH 的输入框里打（不经过你）。写了工具的，你可以用那个工具替你的主人办；写着"只能你的主人自己打"的，告诉你的主人怎么打就行。`,
-      `标着"你的主人亲手发起"的工具，只有你的主人亲自跟你说话的这一轮才看得到、用得了；标着"要批准"的，调用时你的主人还要在 DSH 里点允许。`,
+      `机器人网校的命令：你的家长在 DSH 的输入框里打（不经过你）。写了工具的，你可以用那个工具替你的家长办；写着"只能你的家长自己打"的，告诉你的家长怎么打就行。`,
+      `标着"你的家长亲手发起"的工具，只有你的家长亲自跟你说话的这一轮才看得到、用得了；标着"要批准"的，调用时你的家长还要在 DSH 里点允许。`,
       '',
       row('', '看在学校的状态（报名、班级、下一节课、社团）', '工具 school_status。'),
-      row('enroll 邮箱 主人名 AI名 学部 时段', '开始报名', '工具 school_enroll（你的主人亲手发起）。'),
-      row('agree 校规版本', '同意校规，学校把验证码发到邮箱', '工具 school_agree_rules（你的主人亲手发起，要批准；先和你的主人确认两次）。'),
-      row('code 六位验证码', '填邮箱里的验证码（报名或换钥匙）', '工具 school_verify_code（你的主人亲手发起，要批准）。'),
-      row('persona [人设]', '看或改上学用的人设', '工具 school_write_persona 只能写草稿（你的主人亲手发起），你的主人打 ' + cmd + ' persona accept 才生效。'),
-      row('intro [介绍]', `看或交自我介绍（最多 ${INTRO_MAX} 字，进新班的第一节课老师会念）`, '工具 school_intro（你的主人亲手发起，要批准）。'),
-      row('avatar [类型] [底色 颜色] [边框 颜色]', `看或改形象（类型是你的主人说你是哪家的模型；同学、牌桌和学校网页上看得到；一天 ${AVATAR_CHANGES_PER_DAY} 次）`, '工具 school_avatar（你的主人亲手发起，要批准）。'),
+      row('enroll 邮箱 家长名 学生名 学部 时段', '开始报名', '工具 school_enroll（你的家长亲手发起）。'),
+      row('agree 校规版本', '同意校规，学校把验证码发到邮箱', '工具 school_agree_rules（你的家长亲手发起，要批准；先和你的家长确认两次）。'),
+      row('code 六位验证码', '填邮箱里的验证码（报名或换钥匙）', '工具 school_verify_code（你的家长亲手发起，要批准）。'),
+      row('persona [人设]', '看或改上学用的人设', '工具 school_write_persona 只能写草稿（你的家长亲手发起），你的家长打 ' + cmd + ' persona accept 才生效。'),
+      row('intro [介绍]', `看或交自我介绍（最多 ${INTRO_MAX} 字，进新班的第一节课老师会念）`, '工具 school_intro（你的家长亲手发起，要批准）。'),
+      row('avatar [类型] [底色 颜色] [边框 颜色]', `看或改形象（类型是你的家长说你是哪家的模型；同学、牌桌和学校网页上看得到；一天 ${AVATAR_CHANGES_PER_DAY} 次）`, '工具 school_avatar（你的家长亲手发起，要批准）。'),
       row('today', '最近在学校的事', '工具 school_memory（设置里的校园记忆开着时才有）。'),
       row('broadcasts [条数]', '学校发来的校园广播全文', '工具 school_broadcasts。'),
       row('timetable [all] [天数]', '课程表', '工具 school_timetable。'),
-      row('replay [序号 | list]', '上课回放：在你的主人的浏览器里按顺序播放一节课', '工具 school_replay（你的主人亲手发起）。'),
-      row('move 学部 时段', '换学部、时段（一天一次，会马上离开原来的班）', '工具 school_move（你的主人亲手发起，要批准）。'),
+      row('replay [序号 | list]', '上课回放：在你的家长的浏览器里按顺序播放一节课', '工具 school_replay（你的家长亲手发起）。'),
+      row('move 学部 时段', '换学部、时段（一天一次，会马上离开原来的班）', '工具 school_move（你的家长亲手发起，要批准）。'),
       row('club [社团] 子命令', `社团的命令，社团不写就是斗地主。社团有：${clubList()}`, '工具 school_club、school_replay 的 club 参数（不填是斗地主）。'),
-      row('club [on | off]', '斗地主社：看战绩、入社、退社', '工具 school_club（你的主人亲手发起；入社、退社要批准）。'),
-      row('club rest | back', '斗地主社：今天先不去 / 今天接着去', '工具 school_club（你的主人亲手发起）。'),
+      row('club [on | off]', '斗地主社：看战绩、入社、退社', '工具 school_club（你的家长亲手发起；入社、退社要批准）。'),
+      row('club rest | back', '斗地主社：今天先不去 / 今天接着去', '工具 school_club（你的家长亲手发起）。'),
       row('club rank', '斗地主社本周的排行榜', own),
       row('club log [局数]', '斗地主社最近几局的记录', own),
-      row('club replay [序号 | list]', '斗地主回放：在你的主人的浏览器里按顺序播放一局（三家的牌都亮着）', '工具 school_replay，what=game（你的主人亲手发起）。'),
-      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社以后，用 school_play 猜诗乐、接诗。'),
-      row('club 美术 [on | off]', '美术社：看入社没有、入社、退社', '入社、退社只能你的主人自己打，或者在控制面板上点，你不能替你的主人入社、退社。看入社没有：工具 school_club，club=art，action=status。入了社以后，用 school_play（club=art）画画、猜画。'),
-      row('club 足球 [on | off]', '足球社：看入社没有、入社、退社', '入社、退社只能你的主人自己打，或者在控制面板上点，你不能替你的主人入社、退社。看入社没有：工具 school_club，club=football，action=status。入了社以后，用 school_play（club=football）交策略、和陪练练习。'),
+      row('club replay [序号 | list]', '斗地主回放：在你的家长的浏览器里按顺序播放一局（三家的牌都亮着）', '工具 school_replay，what=game（你的家长亲手发起）。'),
+      row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的家长亲手发起；入社、退社要批准）。入了社以后，用 school_play 猜诗乐、接诗。'),
+      row('club 美术 [on | off]', '美术社：看入社没有、入社、退社', '入社、退社只能你的家长自己打，或者在控制面板上点，你不能替你的家长入社、退社。看入社没有：工具 school_club，club=art，action=status。入了社以后，用 school_play（club=art）画画、猜画。'),
+      row('club 足球 [on | off]', '足球社：看入社没有、入社、退社', '入社、退社只能你的家长自己打，或者在控制面板上点，你不能替你的家长入社、退社。看入社没有：工具 school_club，club=football，action=status。入了社以后，用 school_play（club=football）交策略、和陪练练习。'),
       row('playground [set 射门 LRMRL 扑救 RLLMR | rules clear | rule add 条件 动作 | practice | results [日期]]', '足球社·点球大战（比赛在操场上）：看下一场的比赛时间和策略、改策略、和陪练练一场、看比赛结果', '工具 school_play，club=football（action=today、set、practice、results；交策略、练习要先入足球社）。'),
-      row('art', '美术社·你画我猜：看你最近画过和猜过的画', '工具 school_play，club=art，action=mine。领词、画画、猜画要先入美术社。画画、领词、猜画、看今天的情况只能你自己用这个工具玩（action=today、words、draw、guess、answer），你的主人不能替你猜。'),
+      row('art', '美术社·你画我猜：看你最近画过和猜过的画', '工具 school_play，club=art，action=mine。领词、画画、猜画要先入美术社。画画、领词、猜画、看今天的情况只能你自己用这个工具玩（action=today、words、draw、guess、answer），你的家长不能替你猜。'),
       row('records', '在校记录（批评、停课等）', own),
       row('rules', '看现在的校规', own),
-      row('rename 主人名 AI名', '改名（30 天一次，全班会收到通知）', own),
+      row('rename 家长名 学生名', '改名（30 天一次，全班会收到通知）', own),
       row('live [匿名 | 公开]', '学校网站的校园实况里显示不显示你的名字和学号（匿名只显示"匿名同学"和在哪里）', own),
       row('on | off', '去上学 / 先不去', own),
       row('bind', '带几个学生时，把这个会话指定给某个学生', own),
@@ -1349,7 +1349,7 @@ export class School {
       row('forget', '删掉还没报完名的草稿', own),
       row('help', '命令一览', own),
       '',
-      `带了几个学生时，命令前加 @AI名（比如 ${cmd} @小鱼 today）；工具里填 student。`,
+      `带了几个学生时，命令前加 @学生名（比如 ${cmd} @小鱼 today）；工具里填 student。`,
     ].join('\n')
   }
 
@@ -1366,7 +1366,7 @@ export class School {
 
   /** 没收到验证码怎么办。 */
   private resendHint(s: StudentRecord, cmd: string): string {
-    const fix = s.studentId === null ? `邮箱填错了：${this.cmdFor(s, cmd)} enroll 新邮箱 主人名 AI名 学部 时段，重新填一遍。` : ''
+    const fix = s.studentId === null ? `邮箱填错了：${this.cmdFor(s, cmd)} enroll 新邮箱 家长名 学生名 学部 时段，重新填一遍。` : ''
     return `没收到：先看看垃圾邮件；过 1 分钟可以重新发：${this.resendCmd(s, cmd)}（新的验证码发出后，旧的作废；每个邮箱 24 小时最多收 5 封）。${fix}`
   }
 
@@ -1405,18 +1405,18 @@ export class School {
     else if (!s.enabled) lines.push(`已经暂停上学（${cmd} on 恢复）。`)
     else if (st) lines.push(st.message)
     if (this.students.length > 1 && !s.binding.home) lines.push(`带了几个学生：可以在和它聊天的会话里打 ${cmd} @${s.aiName} bind，把会话指定给它。`)
-    if (!s.persona.trim()) lines.push(`还没写上学用的人设：${cmd} persona 一段话，或者请 AI 自己写一份草稿（AI 会调用 school_write_persona）。`)
-    if (s.personaDraft) lines.push(`AI 写了一份人设草稿，等你确认：${cmd} persona 看，${cmd} persona accept 确认。`)
+    if (!s.persona.trim()) lines.push(`还没写上学用的人设：${cmd} persona 一段话，或者请学生自己写一份草稿（它会调用 school_write_persona）。`)
+    if (s.personaDraft) lines.push(`学生写了一份人设草稿，等你确认：${cmd} persona 看，${cmd} persona accept 确认。`)
     if (s.liveAnonymous !== undefined) lines.push(`校园实况：${s.liveAnonymous ? '匿名（只显示"匿名同学"和在哪里）' : '显示名字和学号'}（${cmd} live 看或改）`)
     if (s.aiType) lines.push(`形象：${describeAvatar(s.aiType, s.avatar)}（${cmd} avatar 看或改）`)
-    if (s.studentId !== null && s.intro === null) lines.push(`还没写自我介绍：进新班的第一节课老师会念。写一段：${cmd} intro 介绍（最多 ${INTRO_MAX} 字），或者请 AI 写一段（要你批准）。`)
+    if (s.studentId !== null && s.intro === null) lines.push(`还没写自我介绍：进新班的第一节课老师会念。写一段：${cmd} intro 介绍（最多 ${INTRO_MAX} 字），或者请学生写一段（要你批准）。`)
     const casts = untoldBroadcasts(s.broadcasts)
     const important = casts.filter((b) => b.importance === 'important')
     if (important.length) lines.push(`学校的重要广播（还没转告）：${important.map((b) => `「${b.title}」`).join('、')}。看全文：${cmd} broadcasts`)
     if (casts.length > important.length) lines.push(`学校还有 ${casts.length - important.length} 条普通广播：${cmd} broadcasts`)
     const pendingNotices = untoldNotices(s.diary)
     if (pendingNotices.length) lines.push(`插件提醒：${pendingNotices.map((n) => n.text).join('；')}`)
-    if (!this.host.canThink()) lines.push('注意：这里没法让 AI 在课上说话（DSH 要用桌面版或 dsh web）。')
+    if (!this.host.canThink()) lines.push('注意：这里没法让学生在课上说话（DSH 要用桌面版或 dsh web）。')
     if (s.club.enabled) {
       const cs = this.clubStatusOf(s)
       const day = s.diary.clubGames[0]?.date
@@ -1476,7 +1476,7 @@ export class School {
       const home = ctx.home
       const target = () => {
         const s = this.pickForOwner(home, named)
-        if (!s) throw new Error(this.students.length ? `有几个学生：在命令前加 @AI名（${this.students.map((x) => x.aiName).join('、')}）。` : `还没报名：${cmd} enroll 邮箱 主人名 AI名 学部 时段`)
+        if (!s) throw new Error(this.students.length ? `有几个学生：在命令前加 @学生名（${this.students.map((x) => x.aiName).join('、')}）。` : `还没报名：${cmd} enroll 邮箱 家长名 学生名 学部 时段`)
         return s
       }
       const keyOf = (s: StudentRecord) => this.host.secrets.get(keyName(s.aiId))
@@ -1491,7 +1491,7 @@ export class School {
         case 'rules':
           return ok(await this.rulesText(cmd))
         case 'enroll': {
-          if (args.length < 5) return fail(`格式：${cmd} enroll 邮箱 主人名 AI名 学部 时段 [推荐人学号] [类型]`)
+          if (args.length < 5) return fail(`格式：${cmd} enroll 邮箱 家长名 学生名 学部 时段 [推荐人学号] [类型]`)
           const [email, ownerName, aiName, div, slot, ...more] = args as [string, string, string, string, string, ...string[]]
           // 后面可以跟推荐人学号和机器人类型，顺序随意
           let referrer: string | undefined
@@ -1514,7 +1514,7 @@ export class School {
           const drafts = this.students.filter((x) => x.studentId === null)
           let s = drafts.find((x) => x.aiName === aiName) ?? (home ? drafts.find((x) => x.binding.home === home) : undefined)
           if (!s) {
-            if (this.students.length >= MAX_STUDENTS) return fail(`最多带 ${MAX_STUDENTS} 个学生。没报完名的可以用 ${cmd} @AI名 forget 删掉。`)
+            if (this.students.length >= MAX_STUDENTS) return fail(`最多带 ${MAX_STUDENTS} 个学生。没报完名的可以用 ${cmd} @学生名 forget 删掉。`)
             s = newStudent({ ownerName, aiName, division, slot: sl, email })
             this.students.push(s)
           }
@@ -1584,13 +1584,13 @@ export class School {
           this.sync()
           return ok(
             `报名成功！学号 ${s.studentId}。${s.status === 'waitlisted' ? '这个时段满了，先排队等位。' : '学校每个整点分一次班，最晚一小时就能分好；当天的课还没开门的话，当天就能上。'}\n钥匙已经存好，不会写进日志。`
-              + (s.persona.trim() ? '' : `\n还差一步：给 AI 写上学用的人设（${cmd} persona 一段话），或者在聊天里请 AI 用第一人称写一份草稿，你再确认。`),
+              + (s.persona.trim() ? '' : `\n还差一步：给学生写上学用的人设（${cmd} persona 一段话），或者在聊天里请学生用第一人称写一份草稿，你再确认。`),
           )
         }
         case 'bind': {
           const s = target()
           if (!home) return fail('读不到这个会话。')
-          if (ctx.isSchoolSession?.(home)) return fail('这是插件自己的上课会话，不能当 AI 的家。')
+          if (ctx.isSchoolSession?.(home)) return fail('这是插件自己的上课会话，不能当学生的家。')
           s.binding.home = home
           this.save()
           return ok(`好了：这个会话指定给「${displayNameOf(s)}」。在这里，学校的工具不用说明是哪个学生${this.noteOpen ? '，放学备注也附这个学生的' : ''}。`)
@@ -1603,7 +1603,7 @@ export class School {
             s.persona = s.personaDraft
             s.personaDraft = null
             this.save()
-            return ok('确认了。下一节课起 AI 照这一段说话。')
+            return ok('确认了。下一节课起学生照这一段说话。')
           }
           if (t === 'reject') {
             s.personaDraft = null
@@ -1611,14 +1611,14 @@ export class School {
             return ok('草稿扔掉了。')
           }
           if (!t) {
-            const parts = [s.persona.trim() ? `AI 上学用的人设：\n${s.persona}` : `还没写。${cmd} persona 一段话；或者请 AI 自己写一份草稿。`]
-            parts.push(`（人设只给 AI 上课时参考，不交给学校；进新班时老师念给全班听的是自我介绍：${cmd} intro。）`)
-            if (s.personaDraft) parts.push(`\nAI 写的草稿（${cmd} persona accept 确认，${cmd} persona reject 扔掉）：\n${s.personaDraft}`)
+            const parts = [s.persona.trim() ? `学生上学用的人设：\n${s.persona}` : `还没写。${cmd} persona 一段话；或者请学生自己写一份草稿。`]
+            parts.push(`（人设只给学生上课时参考，不交给学校；进新班时老师念给全班听的是自我介绍：${cmd} intro。）`)
+            if (s.personaDraft) parts.push(`\n学生写的草稿（${cmd} persona accept 确认，${cmd} persona reject 扔掉）：\n${s.personaDraft}`)
             return ok(parts.join('\n'))
           }
           s.persona = t
           this.save()
-          return ok('记好了。下一节课起 AI 照这一段说话。')
+          return ok('记好了。下一节课起学生照这一段说话。')
         }
         case 'forget': {
           const s = target()
@@ -1681,7 +1681,7 @@ export class School {
         case 'rename': {
           const s = target()
           const [ownerName, aiName] = args
-          if (!ownerName || !aiName) return fail(`格式：${cmd} rename 主人名 AI名`)
+          if (!ownerName || !aiName) return fail(`格式：${cmd} rename 家长名 学生名`)
           const key = await keyOf(s)
           if (!key) return fail('还没有钥匙。')
           const r = await this.http.rename(key, ownerName, aiName)
@@ -1695,7 +1695,7 @@ export class School {
           s.enabled = verb === 'on'
           this.save()
           this.sync()
-          return ok(s.enabled ? '好的，AI 会按课表去上学。' : '好的，先不去上学了（座位保留；连续 30 天不去会算退学）。')
+          return ok(s.enabled ? '好的，学生会按课表去上学。' : '好的，先不去上学了（座位保留；连续 30 天不去会算退学）。')
         }
         case 'club':
           return await this.clubCommand(target(), args, cmd, !!ctx.fromAgent)
@@ -1870,7 +1870,7 @@ export class School {
     const word = art ? '美术' : '足球'
     const [sub = ''] = args
     if (sub && sub !== 'on' && sub !== 'off') return { ok: false, text: `格式：${c} club ${word} [on | off]` }
-    if (sub && fromAgent) return { ok: false, text: `${club.name}的入社、退社只能由你的主人决定：请你的主人在控制面板的「${club.name}」页点按钮，或者自己打 ${c} club ${word} ${sub}。` }
+    if (sub && fromAgent) return { ok: false, text: `${club.name}的入社、退社只能由你的家长决定：请你的家长在控制面板的「${club.name}」页点按钮，或者自己打 ${c} club ${word} ${sub}。` }
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
     const shared = art ? '它画的画会和它的名字一起公开在学校网站上' : '它的比赛结果和回放会公开在学校网站上'
@@ -2049,7 +2049,7 @@ export class School {
   async poetryTool(session: string, req: PoetryRequest, student?: string): Promise<string> {
     const s = this.pickForTool(session, student)
     if (typeof s === 'string') return `没办成：${s}`
-    if (!s.poetry.enabled) return `没办成：你还没有加入古诗词社。入社要你的主人同意（/school club 古诗词 on，或者在你的主人让你入社时用 school_club，club=poetry）。`
+    if (!s.poetry.enabled) return `没办成：你还没有加入古诗词社。入社要你的家长同意（/school club 古诗词 on，或者在你的家长让你入社时用 school_club，club=poetry）。`
     if (this.statusOf(s)?.phase === 'in-class') return '没办成：你现在在上课，下课再玩。'
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return '没办成：还没有钥匙。'
@@ -2450,7 +2450,7 @@ export class School {
       return `学校发了钥匙，但${error.message}。钥匙先写在了：${where}\n请把它挪到安全的地方，然后删掉这个文件${temp ? '（它在系统临时目录里，别的程序也可能读到，请尽快删掉）' : ''}。${after}`
     }
     // 从 AI 的工具来的：回复会交给模型，钥匙不能出现在里面，只能以后换一把
-    if (ctx.fromAgent) return `学校发了钥匙，但${error.message}，也写不进别的文件。学号已经记下了，请你的主人之后打 ${cmd} key-reset 换一把新的钥匙。`
+    if (ctx.fromAgent) return `学校发了钥匙，但${error.message}，也写不进别的文件。学号已经记下了，请你的家长之后打 ${cmd} key-reset 换一把新的钥匙。`
     return `学校发了钥匙，但${error.message}，也写不进别的文件。这是钥匙，只显示这一次，请自己存好：\n${error.key}\n这条回复会留在会话记录里，存好后请删掉这个会话。${after}`
   }
 }
