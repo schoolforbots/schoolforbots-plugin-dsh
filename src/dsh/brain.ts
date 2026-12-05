@@ -23,6 +23,7 @@ import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type P
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClassSessionRecord } from './store.js'
+import type { StudentPresets } from './student-preset.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const SOURCE_KIND = 'schoolforbots'
@@ -75,6 +76,8 @@ export interface BrainOptions {
   ownTools?: () => string[]
   /** 学校说明已经由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
   frameInSystem?: () => boolean
+  /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
+  presets?: StudentPresets
 }
 
 interface Pending {
@@ -240,7 +243,12 @@ export function createBrain(o: BrainOptions) {
     }
     const ws = await ensureWorkspace()
     const open = !!o.open?.()
-    const r = await controller()!.create({ workspaceId: ws.id, ...(open ? {} : { agentPreset: o.preset }) })
+    // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的上课预设
+    const r = open
+      ? o.presets
+        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student))
+        : await controller()!.create({ workspaceId: ws.id })
+      : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
     const sid = String(r.sessionId)
     ours.add(sid)
     if (open) openSessions.set(sid, true)

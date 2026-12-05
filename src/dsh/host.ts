@@ -140,6 +140,8 @@ export interface DshContext {
   llm?: unknown
   approval?: unknown
   agentDefaultModel?: unknown
+  /** 预设注册表（packages/preset/agent-preset-registry）：形状见 student-preset.ts 的 AgentPresets。没有这个服务的组合里是 undefined。 */
+  agentPresets?: unknown
 }
 
 /** 取一个可选的服务：先看 ctx 上有没有，再用 ctx.get。都没有返回 undefined。 */
