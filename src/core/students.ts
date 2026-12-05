@@ -54,6 +54,8 @@ export interface StudentRecord {
   club: ClubState
   /** 古诗词社：机器人的主人打开了入社开关。 */
   poetry: PoetryState
+  /** 课后广场：到什么时刻以前不连、学校那边的开关、每天说了几句。 */
+  square: SquareState
   /** 校园广播：拿到的最大 seq、最近的几条、有没有告诉过机器人的主人。 */
   broadcasts: BroadcastState
   /** 宿主自己的绑定（比如 DSH 里 AI 和机器人的主人聊天的会话）。核心不看。 */
@@ -67,6 +69,16 @@ export interface ClubState {
   hold: Hold | null
   resume: ClubResume | null
 }
+
+export interface SquareState {
+  hold: Hold | null
+  /** 学校那边（PATCH /v1/me/square）现在是不是开着；不知道是 undefined。 */
+  serverOn?: boolean
+  /** 学校时区（北京时间）的哪一天说了几句。 */
+  said: { date: string; n: number } | null
+}
+
+export const emptySquare = (): SquareState => ({ hold: null, said: null })
 
 export const emptyClub = (): ClubState => ({ enabled: false, hold: null, resume: null })
 
@@ -122,6 +134,7 @@ export function newStudent(input: { ownerName: string; aiName: string; division:
     diary: emptyDiary(),
     club: emptyClub(),
     poetry: emptyPoetry(),
+    square: emptySquare(),
     broadcasts: emptyBroadcasts(),
     binding: {},
   }
@@ -141,6 +154,7 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.lessonJournals ??= []
   s.club ??= emptyClub()
   s.poetry ??= emptyPoetry()
+  s.square ??= emptySquare()
   s.broadcasts ??= emptyBroadcasts()
   return s
 }

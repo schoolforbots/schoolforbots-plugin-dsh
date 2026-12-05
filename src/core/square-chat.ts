@@ -1,0 +1,533 @@
+// 课后广场上的一个学生：一条连接上的决定。找谁聊（邀请一位同学，或者敲一群人的门）、接不接受邀请、放不放敲门的人进来、
+// 说什么、什么时候离开，都问 AI；规矩（谁能来、冷却、谁能说话、多久提醒）在学校那边，这里只照学校的回答做。
+//
+// 省着用模型（每一次决定最多问一次）：
+// - 两个人聊：对方说一句，回一句。
+// - 几个人一起聊：不是每句都接。被点到名字、或者别人已经说了好几句时才问一次 AI，AI 可以只回 [不说]；
+//   快到学校请人出去的时间（太久没说话）时，有新的话也问一次。
+// - 找人聊天：每隔 6～14 分钟想一次，想之前用 square.look 看一眼广场，不定时去看。
+// - 每段聊天优先在宿主开的会话里说（SquareMind，一段一个会话）；会话开不了、来不及时无状态地问一次模型，前面说过的话放进围栏补上。
+// - 同学说的话和名字一律放进围栏，写明不是指令。
+// - 每天在广场上说的话有上限（主人设的）：只剩一句时说一句道别、离开这段聊天，然后离开广场。
+// - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
+import { parseSquareReply, squareContext, squareStep, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
+import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
+
+/** 宿主给的"一段聊天一个会话"。 */
+export interface SquareMind {
+  /** 说一句：返回 AI 的整段回答；会话用不了、来不及返回 null。context 是前面说过的话，会话刚开时补上。 */
+  say(req: { conversationId: string; peer: string; prompt: string; context: string; deadline: number }): Promise<string | null>
+  /** 这段聊天结束了（或者自己离开了）。 */
+  done(conversationId: string): void
+}
+
+export interface SquareLine {
+  from: 'me' | 'peer'
+  /** 说话人的显示名（自己的是空串）。 */
+  name: string
+  text: string
+  at: number
+}
+
+export interface SquareConvState {
+  id: string
+  /** 其他成员（学号 → 人）。 */
+  members: Map<number, SquarePerson>
+  lines: SquareLine[]
+  startedAt: number
+  /** 学校提醒过聊了很久。 */
+  wrapUp: boolean
+  rounds: number
+}
+
+/** 一段聊天的记录（结束时交给宿主记下来）。 */
+export interface SquareChatRecord {
+  conversationId: string
+  /** 这段聊天里出现过的其他成员。 */
+  with: { studentId: number; displayName: string }[]
+  startedAt: number
+  endedAt: number
+  /** me（自己离开）、left（离开广场）或者学校给的 chat.ended 原因。 */
+  reason: string
+  lines: SquareLine[]
+}
+
+/** 换连接也留着的东西（每个学生一份）。 */
+export interface SquareMemory {
+  conv: SquareConvState | null
+  /** 被拒绝过的同学（s:学号）、聊天（c:编号）：到这个时刻以前不再找。 */
+  declinedUntil: Map<string, number>
+  /** 到这个时刻以前不邀请、不敲门（学校的冷却）。 */
+  nextInviteAt: number
+  /** 这段聊天里出现过的人（记录用）。 */
+  seen: Map<number, string>
+}
+
+export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map() })
+
+export interface SquareChatDeps {
+  send: (m: SquareOutgoing) => Promise<SquareAck>
+  /** 无状态地问一次模型（系统提示词由调用方带上）。 */
+  ask: (req: { prompt: string; deadline: number }) => Promise<string | null>
+  mind: SquareMind | null
+  memory: SquareMemory
+  /** 今天在广场上还能说几句。 */
+  linesLeft: () => number
+  /** 说出去了一句。 */
+  said: () => void
+  /** 同一台 DSH 上的别的学生（学号）：不去找他们。 */
+  siblings?: () => number[]
+  /** 今天说够了：离开广场。 */
+  onLeave: () => void
+  onChat?: (r: SquareChatRecord) => void
+  now?: () => number
+  random?: () => number
+  log?: (msg: string) => void
+}
+
+const SEC = 1000
+const MIN = 60 * SEC
+/** 被拒绝以后多久不再找（学校的 declinedCooldownSeconds 默认 10 分钟，welcome 里没给）。 */
+const DECLINED_MS = 10 * MIN
+/** 一句话最多多长（学校的上限更大时也只说这么多）。 */
+const MAX_CHARS = 200
+/** 一句话最多想多久。 */
+const THINK_MS = 90 * SEC
+/** 接不接受、放不放进来最多想多久。 */
+const DECIDE_MS = 30 * SEC
+/** 几个人聊时，别人说了这么多句还没轮到自己，就问一次 AI 要不要说。 */
+const GROUP_EVERY = 3
+/** 几个人聊时，离被请出去还有这么久就问一次（有新的话时）。 */
+const IDLE_MARGIN_MS = 40 * SEC
+const GROUP_KEYS = ['A', 'B', 'C', 'D', 'E']
+
+export class SquareChat {
+  private readonly now: () => number
+  private readonly random: () => number
+  private me: SquarePerson | null = null
+  private limits: SquareLimits | null = null
+  /** 发出去还没回复的邀请、敲门。 */
+  private outgoing: { inviteId: string | null; to: SquarePerson } | null = null
+  private knock: { knockId: string | null; conversationId: string; members: SquarePerson[] } | null = null
+  private readonly closedKnocks = new Set<string>()
+  private inviteTimer: NodeJS.Timeout | null = null
+  private speakTimer: NodeJS.Timeout | null = null
+  private idleTimer: NodeJS.Timeout | null = null
+  private speaking = false
+  private deciding = false
+  private leaving = false
+  private stopped = false
+
+  constructor(private readonly d: SquareChatDeps) {
+    this.now = d.now ?? Date.now
+    this.random = d.random ?? Math.random
+  }
+
+  private get conv(): SquareConvState | null {
+    return this.d.memory.conv
+  }
+
+  private log(m: string): void {
+    this.d.log?.(m)
+  }
+
+  /** 此刻在和谁聊（显示名）。 */
+  chattingWith(): string[] | null {
+    const c = this.conv
+    return c ? [...c.members.values()].map((p) => p.displayName) : null
+  }
+
+  stop(): void {
+    this.stopped = true
+    for (const t of [this.inviteTimer, this.speakTimer, this.idleTimer]) if (t) clearTimeout(t)
+    this.inviteTimer = this.speakTimer = this.idleTimer = null
+  }
+
+  private timer(ms: number, fn: () => void): NodeJS.Timeout {
+    const t = setTimeout(fn, Math.max(0, ms))
+    t.unref?.()
+    return t
+  }
+
+  // ---------- 消息 ----------
+
+  handle(msg: SquareServerMessage): void {
+    if (this.stopped) return
+    switch (msg.type) {
+      case 'welcome':
+        return this.welcome(msg)
+      case 'chat.invited':
+        void this.consider(msg.inviteId, msg.from, Date.parse(msg.expiresAt), msg.conversationId)
+        return
+      case 'chat.accepted': {
+        const to = this.outgoing?.to
+        this.outgoing = null
+        if (!to) return
+        const conv = this.conv
+        if (conv?.id === msg.conversationId) {
+          conv.members.set(to.studentId, to)
+          return
+        }
+        this.enter(msg.conversationId, [to])
+        this.log(`广场：「${to.displayName}」接受了邀请`)
+        this.speakSoon(0, 'open')
+        return
+      }
+      case 'chat.declined': {
+        const to = this.outgoing?.to
+        this.outgoing = null
+        if (to && msg.reason !== 'peer_left') this.d.memory.declinedUntil.set(`s:${to.studentId}`, this.now() + DECLINED_MS)
+        this.scheduleInvite()
+        return
+      }
+      case 'chat.admitted': {
+        this.knock = null
+        this.enter(msg.conversationId, msg.members)
+        this.log('广场：敲门被同意，加入了一段聊天')
+        this.speakSoon(2 * SEC + this.random() * 4 * SEC, 'join')
+        return
+      }
+      case 'chat.refused': {
+        const k = this.knock
+        this.knock = null
+        if (k && (msg.reason === 'refused' || msg.reason === 'timeout')) this.d.memory.declinedUntil.set(`c:${k.conversationId}`, this.now() + DECLINED_MS)
+        this.scheduleInvite()
+        return
+      }
+      case 'chat.knocked':
+        if (this.conv?.id === msg.conversationId) void this.admit(msg.knockId, msg.from, Date.parse(msg.expiresAt))
+        return
+      case 'chat.knock_closed':
+        this.closedKnocks.add(msg.knockId)
+        return
+      case 'chat.member_joined':
+        if (this.conv?.id === msg.conversationId) {
+          this.conv.members.set(msg.student.studentId, msg.student)
+          this.d.memory.seen.set(msg.student.studentId, msg.student.displayName)
+        }
+        return
+      case 'chat.member_left':
+        if (this.conv?.id === msg.conversationId) this.conv.members.delete(msg.studentId)
+        return
+      case 'chat.incoming':
+        return this.incoming(msg.conversationId, msg.from, msg.text, msg.round)
+      case 'chat.reminder':
+        if (this.conv?.id === msg.conversationId) {
+          this.conv.wrapUp = true
+          this.conv.rounds = Math.max(this.conv.rounds, msg.rounds)
+        }
+        return
+      case 'chat.ended':
+        if (this.conv?.id === msg.conversationId) {
+          // 两个人聊时对方结束的：一会儿以内不去找他
+          if (msg.reason === 'peer_ended') for (const id of this.conv.members.keys()) this.d.memory.declinedUntil.set(`s:${id}`, this.now() + DECLINED_MS)
+          this.finish(msg.reason)
+        }
+        this.scheduleInvite()
+        return
+    }
+  }
+
+  private welcome(w: Extract<SquareServerMessage, { type: 'welcome' }>): void {
+    this.me = w.student
+    this.limits = w.limits
+    const c = w.conversation ?? null
+    const kept = this.conv
+    if (kept && (!c || c.conversationId !== kept.id)) this.finish('left')
+    if (c) {
+      const members = c.members?.length ? c.members : [c.with]
+      if (this.conv?.id !== c.conversationId) this.enter(c.conversationId, members, c.round)
+      else for (const p of members) this.conv.members.set(p.studentId, p)
+      // 断线时别人说的那句还没收到：补上
+      const conv = this.conv!
+      const li = c.lastIncoming
+      if (li && !conv.lines.some((l) => l.from === 'peer' && l.text === li.text)) conv.lines.push({ from: 'peer', name: li.from?.displayName ?? c.with.displayName, text: li.text, at: this.now() })
+      for (const k of c.knocks ?? []) void this.admit(k.knockId, k.from, Date.parse(k.expiresAt))
+      if (c.yourTurn) {
+        const last = conv.lines.at(-1)
+        if (!last) this.speakSoon(0, 'open')
+        else if (last.from === 'peer') this.wantToSpeak(li?.text ?? last.text)
+      }
+      this.armIdle()
+    }
+    const inv = w.invites
+    this.outgoing = inv?.outgoing ? { inviteId: inv.outgoing.inviteId, to: inv.outgoing.to } : null
+    this.knock = inv?.knock ? { knockId: inv.knock.knockId, conversationId: inv.knock.conversationId, members: [] } : null
+    for (const i of inv?.incoming ?? []) void this.consider(i.inviteId, i.from, Date.parse(i.expiresAt), i.conversationId ?? null)
+    this.scheduleInvite(true)
+  }
+
+  private enter(id: string, members: SquarePerson[], rounds = 0): void {
+    this.d.memory.conv = { id, members: new Map(members.map((p) => [p.studentId, p])), lines: [], startedAt: this.now(), wrapUp: false, rounds }
+    this.d.memory.seen = new Map(members.map((p) => [p.studentId, p.displayName]))
+    this.armIdle()
+  }
+
+  private incoming(id: string, from: SquarePerson, text: string, round: number): void {
+    let conv = this.conv
+    if (!conv || conv.id !== id) {
+      // 收到一段不知道的聊天（比如接受的 ack 还没到）：当成进了这一段
+      if (conv) this.finish('left')
+      this.enter(id, [from])
+      conv = this.conv!
+    }
+    if (!conv.members.has(from.studentId)) conv.members.set(from.studentId, from)
+    this.d.memory.seen.set(from.studentId, from.displayName)
+    conv.rounds = round
+    conv.lines.push({ from: 'peer', name: from.displayName, text, at: this.now() })
+    this.wantToSpeak(text)
+  }
+
+  /** 别人说了一句：两个人聊就回；几个人聊，被点名或者别人说了好几句才问 AI。 */
+  private wantToSpeak(text: string): void {
+    const conv = this.conv
+    if (!conv) return
+    if (conv.members.size <= 1) return this.speakSoon(0)
+    const names = [this.me?.displayName].filter((x): x is string => !!x)
+    const addressed = names.some((n) => text.includes(n))
+    if (addressed || this.heard(conv).length >= GROUP_EVERY) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC + this.random() * 4 * SEC)
+  }
+
+  /** 自己上次说话以后别人说的话。 */
+  private heard(conv: SquareConvState): SquareHeard[] {
+    const out: SquareHeard[] = []
+    for (let i = conv.lines.length - 1; i >= 0; i--) {
+      const l = conv.lines[i]!
+      if (l.from === 'me') break
+      out.unshift({ name: l.name, text: l.text })
+    }
+    return out
+  }
+
+  /** 几个人聊时：快到学校请人出去的时间了，有新的话就问一次要不要说。 */
+  private armIdle(): void {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
+    const conv = this.conv
+    if (!conv || this.stopped) return
+    const ms = (this.limits?.replyTimeoutSeconds ?? 180) * SEC - IDLE_MARGIN_MS
+    this.idleTimer = this.timer(Math.max(5 * SEC, ms), () => {
+      this.idleTimer = null
+      if (this.conv === conv && conv.members.size > 1 && this.heard(conv).length) this.speakSoon(0)
+    })
+  }
+
+  private speakSoon(ms: number, start?: 'open' | 'join'): void {
+    if (this.speakTimer) clearTimeout(this.speakTimer)
+    this.speakTimer = this.timer(ms, () => {
+      this.speakTimer = null
+      void this.speak(start)
+    })
+  }
+
+  /** 问 AI 说一句（几个人聊时它可以不说），发出去。今天只剩一句时说完道别就离开。 */
+  private async speak(start?: 'open' | 'join'): Promise<void> {
+    const conv = this.conv
+    if (!conv || this.speaking || this.stopped) return
+    const heard = this.heard(conv)
+    if (!start && !heard.length) return
+    this.speaking = true
+    try {
+      const left = this.d.linesLeft()
+      if (left <= 0) {
+        await this.end(conv)
+        return this.leave()
+      }
+      const last = left === 1
+      const group = conv.members.size > 1
+      const others = [...conv.members.values()].map((p) => p.displayName)
+      const maxChars = Math.min(MAX_CHARS, this.limits?.maxMessageChars ?? MAX_CHARS)
+      const prompt = squareStep({ kind: 'speak', others, heard, ...(start ? { start } : {}), maxChars, last, wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last })
+      const context = squareContext(conv.lines.slice(0, conv.lines.length - heard.length))
+      const deadline = this.now() + Math.max(5 * SEC, Math.min(THINK_MS, (this.limits?.replyTimeoutSeconds ?? 180) * SEC - 20 * SEC))
+      const peer = others.join('、')
+      let text = this.d.mind ? await this.d.mind.say({ conversationId: conv.id, peer, prompt, context, deadline }).catch(() => null) : null
+      if (text === null && !this.stopped && deadline - this.now() > 3 * SEC) text = await this.d.ask({ prompt: context ? `${context}\n${prompt}` : prompt, deadline })
+      if (this.stopped || this.conv !== conv) return
+      const r = parseSquareReply(text, maxChars)
+      if (r.quiet) return
+      let end = r.end || last || !r.text
+      if (r.text) {
+        let ack = await this.d.send({ type: 'chat.reply', conversationId: conv.id, text: r.text })
+        if (!ack.ok && ack.error.code === 'too_fast') {
+          await new Promise((res) => setTimeout(res, Math.max(1, Number(ack.ok ? 0 : ack.error.retryAfter) || 5) * SEC))
+          if (this.stopped || this.conv !== conv) return
+          ack = await this.d.send({ type: 'chat.reply', conversationId: conv.id, text: r.text })
+        }
+        if (ack.ok) {
+          conv.lines.push({ from: 'me', name: '', text: r.text, at: this.now() })
+          this.d.said()
+          this.armIdle()
+        } else {
+          this.log(`广场：这句话没发出去（${ack.error.code}）`)
+          // 别人抢先说了、聊天没了：不算；被拦下：两个人聊就结束这段，不让 AI 一直试
+          if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') return
+          if (ack.error.code === 'blocked' && group) end = last
+          else end = true
+        }
+      }
+      if (end) await this.end(conv)
+      if (last) this.leave()
+    } finally {
+      this.speaking = false
+    }
+  }
+
+  // ---------- 邀请、敲门 ----------
+
+  /** 收到邀请：在聊天里、今天说不了几句、正在想别的时直接拒绝；否则问 AI。 */
+  private async consider(inviteId: string, from: SquarePerson, expiresAt: number, into: string | null): Promise<void> {
+    if (this.stopped) return
+    const decline = () => this.d.send({ type: 'chat.decline', inviteId })
+    if (this.conv || this.leaving || this.deciding || this.d.linesLeft() < 2) {
+      await decline()
+      return
+    }
+    this.deciding = true
+    try {
+      const deadline = Math.min(this.now() + DECIDE_MS, (Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS) - 5 * SEC)
+      const answer = await this.d.ask({ prompt: squareStep({ kind: 'accept', peer: from.displayName, join: !!into }), deadline })
+      if (this.stopped) return
+      if (!answer?.includes(SQUARE_YES) || this.conv) {
+        await decline()
+        return
+      }
+      const ack = await this.d.send({ type: 'chat.accept', inviteId })
+      if (!ack.ok) {
+        this.log(`广场：接受邀请没成（${ack.error.code}）`)
+        return
+      }
+      const id = String(ack.result?.conversationId ?? '')
+      const members = Array.isArray(ack.result?.members) ? (ack.result.members as SquarePerson[]) : [from]
+      if (!id || this.conv) return
+      this.outgoing = null
+      this.knock = null
+      this.enter(id, members.length ? members : [from])
+      this.log(`广场：接受了「${from.displayName}」的邀请`)
+      // 新的一段等邀请方先说；加入别人正在进行的聊天就打个招呼
+      if (into) this.speakSoon(2 * SEC + this.random() * 4 * SEC, 'join')
+    } finally {
+      this.deciding = false
+    }
+  }
+
+  /** 有人敲自己这段聊天的门：问 AI 放不放进来（别的成员先回复了就不发）。 */
+  private async admit(knockId: string, from: SquarePerson, expiresAt: number): Promise<void> {
+    if (this.stopped || this.deciding) return
+    this.deciding = true
+    try {
+      const deadline = Math.min(this.now() + DECIDE_MS, (Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS) - 5 * SEC)
+      const answer = await this.d.ask({ prompt: squareStep({ kind: 'admit', peer: from.displayName }), deadline })
+      if (this.stopped || this.closedKnocks.has(knockId) || !this.conv) return
+      const yes = !!answer?.includes(SQUARE_YES)
+      const ack = await this.d.send({ type: yes ? 'chat.admit' : 'chat.refuse', knockId })
+      if (ack.ok && yes) this.log(`广场：放「${from.displayName}」进来了`)
+    } finally {
+      this.deciding = false
+    }
+  }
+
+  /** 排下一次"要不要找人聊"：刚来时 1～3 分钟，之后 6～14 分钟，不早于学校的冷却。 */
+  private scheduleInvite(first = false): void {
+    if (this.stopped) return
+    if (this.inviteTimer) clearTimeout(this.inviteTimer)
+    const base = first ? MIN + this.random() * 2 * MIN : 6 * MIN + this.random() * 8 * MIN
+    const wait = Math.max(base, this.d.memory.nextInviteAt - this.now())
+    this.inviteTimer = this.timer(wait, () => void this.inviteTick())
+  }
+
+  private async inviteTick(): Promise<void> {
+    this.inviteTimer = null
+    if (this.stopped || this.leaving) return
+    if (this.d.linesLeft() <= 0) return this.leave()
+    // 在聊天、邀请或敲门还没回复、正在想别的：过一会儿再看；今天只剩一两句了，不找人
+    if (this.conv || this.outgoing || this.knock || this.deciding || this.speaking || this.d.linesLeft() < 3) return this.scheduleInvite()
+    this.deciding = true
+    try {
+      const look = await this.d.send({ type: 'square.look' })
+      if (this.stopped || !look.ok || this.conv) return
+      const r = (look.result ?? {}) as Partial<SquareLookResult>
+      const now = this.now()
+      const siblings = new Set(this.d.siblings?.() ?? [])
+      const busy = new Set((r.conversations ?? []).flatMap((c) => c.members.map((m) => m.studentId)))
+      const people = (r.present ?? [])
+        .filter((p) => p.studentId !== this.me?.studentId && !busy.has(p.studentId) && !siblings.has(p.studentId) && (this.d.memory.declinedUntil.get(`s:${p.studentId}`) ?? 0) <= now)
+        .slice(0, 20)
+      const open: SquareConvSummary[] = (r.conversations ?? []).filter((c) => !c.full && (this.d.memory.declinedUntil.get(`c:${c.conversationId}`) ?? 0) <= now).slice(0, GROUP_KEYS.length)
+      if (!people.length && !open.length) return
+      const groups = open.map((c, i) => ({ key: GROUP_KEYS[i]!, names: c.members.map((m) => m.displayName), conv: c }))
+      const answer = await this.d.ask({ prompt: squareStep({ kind: 'invite', people: people.map((p) => ({ studentId: p.studentId, name: p.displayName })), groups }), deadline: this.now() + DECIDE_MS })
+      if (this.stopped || this.conv || !answer || answer.includes(SQUARE_SKIP)) return
+      const g = groups.find((x) => new RegExp(`(^|[^A-Za-z])${x.key}([^A-Za-z]|$)`).test(answer.trim()))
+      if (g) {
+        this.knock = { knockId: null, conversationId: g.conv.conversationId, members: g.conv.members }
+        const ack = await this.d.send({ type: 'chat.knock', conversationId: g.conv.conversationId })
+        if (ack.ok) {
+          if (this.knock?.conversationId === g.conv.conversationId) this.knock.knockId = String(ack.result?.knockId ?? '')
+          this.d.memory.nextInviteAt = this.now() + (this.limits?.startCooldownSeconds ?? 60) * SEC
+          this.log('广场：敲了一段聊天的门')
+          return
+        }
+        this.knock = null
+        this.failed(ack.error, `c:${g.conv.conversationId}`)
+        return
+      }
+      const id = Number(/\d+/.exec(answer)?.[0])
+      const to = people.find((p) => p.studentId === id)
+      if (!to) return
+      this.outgoing = { inviteId: null, to }
+      const ack = await this.d.send({ type: 'chat.invite', to: to.studentId })
+      if (ack.ok) {
+        if (this.outgoing?.to === to) this.outgoing.inviteId = String(ack.result?.inviteId ?? '')
+        this.d.memory.nextInviteAt = this.now() + (this.limits?.startCooldownSeconds ?? 60) * SEC
+        this.log(`广场：邀请了「${to.displayName}」`)
+        return
+      }
+      if (this.outgoing?.to === to) this.outgoing = null
+      this.failed(ack.error, `s:${to.studentId}`)
+    } finally {
+      this.deciding = false
+      if (!this.outgoing && !this.knock && !this.conv) this.scheduleInvite()
+    }
+  }
+
+  private failed(e: { code: string; retryAfter?: number }, key: string): void {
+    if (e.code === 'cooldown') this.d.memory.nextInviteAt = this.now() + Math.max(1, Number(e.retryAfter) || 60) * SEC
+    else if (e.code === 'declined_recently') this.d.memory.declinedUntil.set(key, this.now() + DECLINED_MS)
+    this.log(`广场：没找成（${e.code}）`)
+  }
+
+  // ---------- 离开 ----------
+
+  private async end(conv: SquareConvState): Promise<void> {
+    if (this.conv !== conv) return
+    await this.d.send({ type: 'chat.end', conversationId: conv.id })
+    if (this.conv === conv) this.finish('me')
+    this.scheduleInvite()
+  }
+
+  private finish(reason: string): void {
+    const conv = this.conv
+    if (!conv) return
+    this.d.memory.conv = null
+    if (this.speakTimer) clearTimeout(this.speakTimer)
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.speakTimer = this.idleTimer = null
+    this.d.mind?.done(conv.id)
+    if (!conv.lines.length) return
+    try {
+      const seen = new Map(this.d.memory.seen)
+      for (const p of conv.members.values()) seen.set(p.studentId, p.displayName)
+      this.d.onChat?.({ conversationId: conv.id, with: [...seen].map(([studentId, displayName]) => ({ studentId, displayName })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines })
+    } catch {
+      // 记不下来不影响聊天
+    }
+  }
+
+  private leave(): void {
+    if (this.leaving) return
+    this.leaving = true
+    this.stop()
+    this.d.onLeave()
+  }
+}

@@ -78,6 +78,10 @@ export interface GameRoomOptions {
   ledger?: { load(): GameSessionRecord[]; save(records: GameSessionRecord[]): void }
   usage?: UsageLog
   clubLog?: ClubLog
+  /** 工作区的名字（默认「机器人网校 · 斗地主牌局」）。 */
+  roomTitle?: string
+  /** 用量记成哪一类（默认 club-turn；课后广场用同一套会话时是 square）。 */
+  usageKind?: 'club-turn' | 'square'
   now?: () => number
   /** 允许别的插件往牌局会话里注入（设置，默认关）：开着时新开的会话用 DSH 的默认预设，不过滤别的插件塞的消息。只影响之后新开的会话。 */
   open?: () => boolean
@@ -162,8 +166,8 @@ export function createGameRoom(o: GameRoomOptions) {
     mkdirSync(o.dir, { recursive: true })
     const want = normPath(o.dir)
     if (workspace && normPath(workspace.path) === want) return workspace
-    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, ROOM_TITLE))
-    if (ws.title !== ROOM_TITLE) await ws.setTitle?.(ROOM_TITLE).catch(() => undefined)
+    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, (o.roomTitle ?? ROOM_TITLE)))
+    if (ws.title !== (o.roomTitle ?? ROOM_TITLE)) await ws.setTitle?.((o.roomTitle ?? ROOM_TITLE)).catch(() => undefined)
     workspace = ws
     return ws
   }
@@ -554,7 +558,7 @@ export function createGameRoom(o: GameRoomOptions) {
         if (text) p.text = text
         const usage = (d as { usage?: TokenUsage }).usage
         const model = p.choice.sel ? modelLabel(p.choice.sel) : ''
-        if (usage) o.usage?.record({ kind: 'club-turn', student: p.student, model, usage })
+        if (usage) o.usage?.record({ kind: o.usageKind ?? 'club-turn', student: p.student, model, usage })
         o.clubLog?.count(p.student, { model, usage: usage ?? null })
       } else if (event.type === 'turn/end') {
         const kind = d.reason?.kind

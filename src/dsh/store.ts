@@ -30,6 +30,8 @@ export interface PluginState {
   classSessions?: ClassSessionRecord[]
   /** 插件开过、还没归档的牌局会话（game-room.ts）。 */
   gameSessions?: GameSessionRecord[]
+  /** 插件开过、还没归档的课后广场会话（一段聊天一个，和牌局会话同一套管理）。 */
+  squareSessions?: GameSessionRecord[]
 }
 
 export function dshHome(): string {

@@ -39,7 +39,7 @@ export interface AskerOptions {
   clubLog?: ClubLog
 }
 
-type AskReq = { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' }
+type AskReq = { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }
 
 /** 模型调用出错（不是超时）：带着错误码。 */
 class ModelFailed {
@@ -85,8 +85,9 @@ export function createAsker(o: AskerOptions) {
       return new ModelFailed((error as { code?: string })?.code ?? '')
     } finally {
       clearTimeout(timer)
-      if (usage) o.usage?.record({ kind: req.purpose === 'react' ? 'club-react' : 'club-turn', student, model: modelLabel(sel), usage })
-      o.clubLog?.count(student, { model: modelLabel(sel), usage, fallback })
+      if (usage) o.usage?.record({ kind: req.purpose === 'square' ? 'square' : req.purpose === 'react' ? 'club-react' : 'club-turn', student, model: modelLabel(sel), usage })
+      // 课后广场的用量不算进下一局牌的记录
+      if (req.purpose !== 'square') o.clubLog?.count(student, { model: modelLabel(sel), usage, fallback })
     }
     return text.trim() || null
   }
