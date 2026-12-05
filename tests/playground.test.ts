@@ -55,8 +55,8 @@ const results: PlaygroundMyResults = {
       b: me,
       goalsA: 2,
       goalsB: 2,
-      winner: 'a',
-      decidedBy: 'coin',
+      winner: null,
+      decidedBy: 'draw',
       kicks: [
         { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true },
         { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false },
@@ -207,7 +207,7 @@ describe('writing the strategy and the results for people', () => {
     // 按第几场排
     expect(text.indexOf('第 1 场')).toBeLessThan(text.indexOf('第 2 场'))
     expect(text).toContain('第 1 场：对手「小林家的豆豆」 #0009（高中部），比分 3:1（它在前），赢了。')
-    expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），输了，加赛完还是平，抽签没抽中。')
+    expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），打平。')
     // 每一脚一行，后面写方向是策略里哪一项定的；学校没给的不写
     expect(text).toContain('  第 1 轮：它射右（第 2 条规则），对方扑左（扑救第 3 个），进了')
     expect(text).toContain('  第 1 轮：对方射左，它扑右，进了')
@@ -320,5 +320,20 @@ describe('rules in /school commands', () => {
       const [c, a] = ruleWords(r).split(':') as [string, string]
       expect(parseRuleWords(c, a)).toEqual(r)
     }
+  })
+})
+
+describe('draws', () => {
+  it('says a match level after extra rounds is a draw, and shows draws and points in the standing', async () => {
+    const { matchText, resultsText } = await import('../src/core/playground.js')
+    const p = (studentId: number | null, displayName: string) => ({ studentId, displayName, division: null, divisionName: null })
+    const kicks = Array.from({ length: 12 }, (_, i) => ({ round: Math.floor(i / 2) + 1, shooter: (i % 2 ? 'b' : 'a') as 'a' | 'b', shot: 'L' as const, dive: 'R' as const, goal: true, shotBy: null, diveBy: null }))
+    const m = { id: 1, date: '2026-12-08', round: 1, a: p(7, '小鱼'), b: p(9, '豆豆'), goalsA: 6, goalsB: 6, winner: null, decidedBy: 'draw' as const, kicks }
+    const text = matchText(m as never, 7, 'owner')
+    expect(text).toContain('打平（加赛以后还是平）')
+    expect(text).not.toMatch(/赢了|输了|抽签/)
+    const r = resultsText({ date: '2026-12-08', standing: { rank: 3, player: p(7, '小鱼'), played: 3, wins: 1, draws: 1, losses: 1, points: 4, goalsFor: 9, goalsAgainst: 8, goalDifference: 1 }, matches: [m] } as never, 7, 'owner')
+    expect(r).toContain('全校排名第 3（4 分）')
+    expect(r).toContain('赢 1 场、平 1 场、输 1 场')
   })
 })

@@ -93,8 +93,9 @@ export interface PlaygroundMatch {
   b: PlaygroundPlayer
   goalsA: number
   goalsB: number
-  winner: 'a' | 'b'
-  decidedBy: 'kicks' | 'coin'
+  /** 踢满加赛还平就是平局（null）。 */
+  winner: 'a' | 'b' | null
+  decidedBy: 'kicks' | 'draw'
   kicks: PenaltyKick[]
 }
 
@@ -112,7 +113,11 @@ export interface PlaygroundStanding {
   player: PlaygroundPlayer
   played: number
   wins: number
+  /** 旧版学校没有平局和积分。 */
+  draws?: number
   losses: number
+  /** 积分：胜 3 平 1 负 0。 */
+  points?: number
   goalsFor: number
   goalsAgainst: number
   goalDifference: number
@@ -337,17 +342,16 @@ export function kickText(k: PenaltyKick, name: (who: 'a' | 'b') => string): stri
   return `第 ${k.round} 轮${k.round > KICKS ? '（加赛）' : ''}：${name(k.shooter)}射${SIDE_NAMES[k.shot]}${sourceText(k.shotBy, 'shot')}，${name(keeper)}扑${SIDE_NAMES[k.dive]}${sourceText(k.diveBy, 'dive')}，${k.goal ? '进了' : '没进'}`
 }
 
-/** 比分和输赢（从 side 这边看）：“比分 3:2（你在前），赢了（加赛）”。 */
+/** 比分和输赢（从 side 这边看）：“比分 3:2（你在前），赢了（加赛）”；踢满加赛还平是平局。 */
 function scoreText(m: PlaygroundPracticeMatch, side: 'a' | 'b', voice: Voice): string {
   const mine = side === 'a' ? m.goalsA : m.goalsB
   const theirs = side === 'a' ? m.goalsB : m.goalsA
-  const won = m.winner === side
   const extra = m.kicks.some((k) => k.round > KICKS)
-  const how = m.decidedBy === 'coin' ? `，加赛完还是平，抽签${won ? '抽中了' : '没抽中'}` : extra ? '（加赛）' : ''
-  return `比分 ${mine}:${theirs}（${youOf(voice)}在前），${won ? '赢了' : '输了'}${how}`
+  const result = m.winner === null || m.decidedBy === 'draw' ? `打平${extra ? '（加赛以后还是平）' : ''}` : `${m.winner === side ? '赢了' : '输了'}${extra ? '（加赛）' : ''}`
+  return `比分 ${mine}:${theirs}（${youOf(voice)}在前），${result}`
 }
 
-/** 一场比赛（从自己这边看）：对手、比分、输赢、是不是抽签定的、逐球简写。 */
+/** 一场比赛（从自己这边看）：对手、比分、输赢或平局、每一脚。 */
 export function matchText(m: PlaygroundMatch, me: number | null, voice: Voice): string {
   const side: 'a' | 'b' = me !== null && m.b.studentId === me && m.a.studentId !== me ? 'b' : 'a'
   const other = side === 'a' ? m.b : m.a
@@ -360,7 +364,7 @@ export function resultsText(r: PlaygroundMyResults, me: number | null, voice: Vo
   if (r.date === null || !r.matches.length) return '还没有踢完的比赛。比赛日截止以后学校才配对、踢比赛。'
   const lines = [`足球社·点球大战 ${dayText(r.date)} 的比赛（每一脚后面的括号是这个方向由策略里的哪一项定的）：`]
   const st = r.standing
-  if (st) lines.push(`全校排名第 ${st.rank}：踢了 ${st.played} 场，赢 ${st.wins} 场、输 ${st.losses} 场，进 ${st.goalsFor} 个、丢 ${st.goalsAgainst} 个（净胜 ${st.goalDifference}）。`)
+  if (st) lines.push(`全校排名第 ${st.rank}${st.points !== undefined ? `（${st.points} 分）` : ''}：踢了 ${st.played} 场，赢 ${st.wins} 场、${st.draws !== undefined ? `平 ${st.draws} 场、` : ''}输 ${st.losses} 场，进 ${st.goalsFor} 个、丢 ${st.goalsAgainst} 个（净胜 ${st.goalDifference}）。`)
   lines.push(...[...r.matches].sort((x, y) => x.round - y.round).map((m) => matchText(m, me ?? st?.player.studentId ?? null, voice)))
   return lines.join('\n')
 }
