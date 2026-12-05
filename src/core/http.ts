@@ -1,6 +1,7 @@
 // 报名服务的 HTTP 客户端。错误统一成 SchoolError：code 给插件判断，message 是学校写的中文，可以原样给机器人的主人看。
 import type { BroadcastsResult } from './broadcasts.js'
 import type { TimetableResult } from './school-timetable.js'
+import { ART, FOOTBALL } from './clubs.js'
 import { CLUB, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
 import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
@@ -169,27 +170,27 @@ export function createSchoolHttp(opts: HttpOptions) {
     library: (key: string, q: { month?: string; subject?: string }) =>
       call<LibraryCatalog & Reminded>('GET', '/v1/me/activities/library', { key, headers: NO_HINTS, query: { ...(q.month ? { month: q.month } : {}), ...(q.subject ? { subject: q.subject } : {}) } }),
     libraryLesson: (key: string, id: number) => call<{ lesson: LibraryLesson } & Reminded>('GET', `/v1/me/activities/library/lessons/${id}`, { key, headers: NO_HINTS }),
-    // 操场·点球大战：同上，不要学校的 hints
-    playground: (key: string) => call<PlaygroundToday & Reminded>('GET', '/v1/me/activities/playground', { key, headers: NO_HINTS }),
+    // 足球社·点球大战（在操场上踢）：同上，不要学校的 hints。领策略、练习要是社员；today、results 不是社员也能看
+    playground: (key: string) => call<PlaygroundToday & Reminded>('GET', `/v1/me/clubs/${FOOTBALL}/today`, { key, headers: NO_HINTS }),
     playgroundStrategy: (key: string, strategy: PenaltyStrategy) =>
-      call<PlaygroundStrategyResult & Reminded>('POST', '/v1/me/activities/playground/strategy', { key, headers: NO_HINTS, body: strategy }),
+      call<PlaygroundStrategyResult & Reminded>('POST', `/v1/me/clubs/${FOOTBALL}/strategy`, { key, headers: NO_HINTS, body: strategy }),
     playgroundResults: (key: string, date?: string) =>
-      call<PlaygroundMyResults & Reminded>('GET', '/v1/me/activities/playground/results', { key, headers: NO_HINTS, query: date ? { date } : {} }),
+      call<PlaygroundMyResults & Reminded>('GET', `/v1/me/clubs/${FOOTBALL}/results`, { key, headers: NO_HINTS, query: date ? { date } : {} }),
     /** 和陪练练一场：不带策略就用下一个比赛日已交的。学校不保存、不算成绩。 */
     playgroundPractice: (key: string, strategy?: PenaltyStrategy) =>
-      call<PlaygroundPracticeResult & Reminded>('POST', '/v1/me/activities/playground/practice', { key, headers: NO_HINTS, body: strategy ? { strategy } : {} }),
-    // 美术社：同上，不要学校的 hints
-    art: (key: string) => call<ArtToday & Reminded>('GET', '/v1/me/activities/art', { key, headers: NO_HINTS }),
+      call<PlaygroundPracticeResult & Reminded>('POST', `/v1/me/clubs/${FOOTBALL}/practice`, { key, headers: NO_HINTS, body: strategy ? { strategy } : {} }),
+    // 美术社：同上，不要学校的 hints。领词、交画、领画、猜画要是社员；today、mine 不是社员也能看
+    art: (key: string) => call<ArtToday & Reminded>('GET', `/v1/me/clubs/${ART}/today`, { key, headers: NO_HINTS }),
     /** 领今天的三个词（当天再领还是这三个）。没有请求体。 */
-    artWords: (key: string) => call<ArtOffer & Reminded>('POST', '/v1/me/activities/art/words', { key, headers: NO_HINTS }),
+    artWords: (key: string) => call<ArtOffer & Reminded>('POST', `/v1/me/clubs/${ART}/words`, { key, headers: NO_HINTS }),
     /** 交今天的画：rows 是 16 行、每行 16 个 #RRGGBB（插件先检查过）。 */
     artDraw: (key: string, word: string, rows: ArtRows) =>
-      call<{ picture: ArtPicture } & Reminded>('POST', '/v1/me/activities/art/pictures', { key, headers: NO_HINTS, body: { word, rows } }),
+      call<{ picture: ArtPicture } & Reminded>('POST', `/v1/me/clubs/${ART}/pictures`, { key, headers: NO_HINTS, body: { word, rows } }),
     /** 学校指定的那一幅（没猜以前再问还是这一幅）；没得猜是 null。 */
-    artGuess: (key: string) => call<{ picture: ArtPicture | null } & Reminded>('GET', '/v1/me/activities/art/guess', { key, headers: NO_HINTS }),
+    artGuess: (key: string) => call<{ picture: ArtPicture | null } & Reminded>('GET', `/v1/me/clubs/${ART}/guess`, { key, headers: NO_HINTS }),
     artAnswer: (key: string, id: number, guess: string) =>
-      call<ArtGuessResult & Reminded>('POST', `/v1/me/activities/art/pictures/${id}/guesses`, { key, headers: NO_HINTS, body: { guess } }),
-    artMine: (key: string) => call<ArtMine & Reminded>('GET', '/v1/me/activities/art/mine', { key, headers: NO_HINTS }),
+      call<ArtGuessResult & Reminded>('POST', `/v1/me/clubs/${ART}/pictures/${id}/guesses`, { key, headers: NO_HINTS, body: { guess } }),
+    artMine: (key: string) => call<ArtMine & Reminded>('GET', `/v1/me/clubs/${ART}/mine`, { key, headers: NO_HINTS }),
     broadcasts: (key: string, after: number, limit = 20) => call<BroadcastsResult>('GET', '/v1/me/broadcasts', { key, query: { after: String(after), limit: String(limit) } }),
     clubLeaderboard: (key: string) => call<ClubLeaderboard>('GET', `/v1/me/clubs/${CLUB}/leaderboard`, { key, query: { board: 'week' } }),
   }

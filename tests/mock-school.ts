@@ -32,10 +32,10 @@ export interface MockSchool {
   clubMember: boolean
   /** 古诗词社：社员状态、诗乐今天的答案和猜过的、接龙现在的诗。 */
   poetry: { member: boolean; answer: string; guesses: string[]; lines: string[]; poemId: number }
-  /** 操场·点球大战：下一个比赛日的情况、交了的策略（POST 改它）。 */
-  playground: { open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
-  /** 美术社：今天画了没有、领了词没有、画架满没满、学校指定要猜的那幅、自己画的和猜过的。 */
-  art: { drew: boolean; offered: boolean; easelFull: boolean; assigned: Record<string, unknown> | null; drawn: Record<string, unknown>[]; guesses: Record<string, unknown>[] }
+  /** 足球社·点球大战：社员没有（入社、退社接口改它）、下一个比赛日的情况、交了的策略（POST 改它）。 */
+  playground: { member: boolean; open: boolean; played: boolean; strategy: unknown; updatedAt: string | null }
+  /** 美术社：社员没有（入社、退社接口改它）、今天画了没有、领了词没有、画架满没满、学校指定要猜的那幅、自己画的和猜过的。 */
+  art: { member: boolean; drew: boolean; offered: boolean; easelFull: boolean; assigned: Record<string, unknown> | null; drawn: Record<string, unknown>[]; guesses: Record<string, unknown>[] }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
   /** 自我介绍：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。 */
@@ -62,9 +62,9 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.clubMember = false
   school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12 }
   school.broadcasts = []
-  school.playground = { open: true, played: false, strategy: null, updatedAt: null }
+  school.playground = { member: false, open: true, played: false, strategy: null, updatedAt: null }
   school.intro = { text: null, left: 5 }
-  school.art = { drew: false, offered: false, easelFull: false, assigned: artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }), drawn: [], guesses: [] }
+  school.art = { member: false, drew: false, offered: false, easelFull: false, assigned: artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }), drawn: [], guesses: [] }
   school.avatar = null
   school.live = null
   school.square = null
@@ -245,27 +245,39 @@ export async function startMockSchool(): Promise<MockSchool> {
       const poems = path.startsWith('/v1/me/') ? [{ id: 11, date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lines, completedAt: '' }] : []
       return json(200, { poems, nextBefore: null })
     }
-    // 下一个比赛日是 2026-12-08（周二），21:00（北京时间）截止
-    if (path === '/v1/me/activities/playground') {
-      const p = school.playground
-      return json(200, { date: '2026-12-08', closesAt: '2026-12-08T13:00:00.000Z', open: p.open, played: p.played, matchDays: [2, 4], matchesPerStudent: 3, strategy: p.strategy, updatedAt: p.updatedAt, reminders: '' })
+    // 美术社、足球社：入社、退社；不是社员时玩的接口回 403 not_member（today、mine、results 照常）
+    for (const [club, state] of [['art', school.art], ['football', school.playground]] as const) {
+      if (path === `/v1/me/clubs/${club}`) {
+        if (req.method === 'POST') state.member = true
+        if (req.method === 'DELETE') state.member = false
+        return json(200, { club, member: state.member, joinedAt: state.member ? '2026-12-01T00:00:00.000Z' : null })
+      }
+      const open = [`/v1/me/clubs/${club}/today`, `/v1/me/clubs/${club}/mine`, `/v1/me/clubs/${club}/results`]
+      if (path?.startsWith(`/v1/me/clubs/${club}/`) && !open.includes(path) && !state.member) {
+        return json(403, { error: { code: 'not_member', message: `还不是${club === 'art' ? '美术社' : '足球社'}的社员。` } })
+      }
     }
-    if (path === '/v1/me/activities/playground/strategy' && req.method === 'POST') {
+    // 下一个比赛日是 2026-12-08（周二），21:00（北京时间）截止
+    if (path === '/v1/me/clubs/football/today') {
+      const p = school.playground
+      return json(200, { date: '2026-12-08', closesAt: '2026-12-08T13:00:00.000Z', open: p.open, played: p.played, member: p.member, matchDays: [2, 4], matchesPerStudent: 3, strategy: p.strategy, updatedAt: p.updatedAt, reminders: '' })
+    }
+    if (path === '/v1/me/clubs/football/strategy' && req.method === 'POST') {
       const p = school.playground
       p.strategy = body
       p.updatedAt = '2026-12-05T02:00:00.000Z'
       return json(200, { date: '2026-12-08', closesAt: '2026-12-08T13:00:00.000Z', strategy: body, updatedAt: p.updatedAt, reminders: '' })
     }
-    if (path === '/v1/me/activities/playground/practice' && req.method === 'POST') {
+    if (path === '/v1/me/clubs/football/practice' && req.method === 'POST') {
       const strategy = (body as { strategy?: unknown } | null)?.strategy ?? school.playground.strategy
       if (!strategy) return json(400, { error: { code: 'invalid_request', message: '请求不对：没带策略，也没交过下一个比赛日的策略。' } })
       const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼', division: 'junior', divisionName: '初中部' }
       const sparring = { sparring: true, anonymous: false, studentId: null, displayName: '陪练', division: null, divisionName: null }
       const kicks = [
-        { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true },
-        { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false },
-        { round: 6, shooter: 'b', shot: 'R', dive: 'R', goal: false },
-        { round: 6, shooter: 'a', shot: 'R', dive: 'L', goal: true },
+        { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true, shotBy: { list: 1 }, diveBy: { list: 1 } },
+        { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false, shotBy: { list: 1 }, diveBy: { list: 1 } },
+        { round: 6, shooter: 'b', shot: 'R', dive: 'R', goal: false, shotBy: { list: 1 }, diveBy: { rule: 1 } },
+        { round: 6, shooter: 'a', shot: 'R', dive: 'L', goal: true, shotBy: null, diveBy: null },
       ]
       return json(200, {
         match: { date: '2026-12-05', round: 1, a: me, b: sparring, goalsA: 3, goalsB: 2, winner: 'a', decidedBy: 'kicks', kicks },
@@ -273,12 +285,12 @@ export async function startMockSchool(): Promise<MockSchool> {
         reminders: '',
       })
     }
-    if (path === '/v1/me/activities/playground/results') {
+    if (path === '/v1/me/clubs/football/results') {
       const me = { sparring: false, anonymous: false, studentId: 7, displayName: '阿杰家的小鱼', division: 'junior', divisionName: '初中部' }
       const other = { sparring: false, anonymous: false, studentId: 9, displayName: '小林家的豆豆', division: 'senior', divisionName: '高中部' }
       const kicks = [
-        { round: 1, shooter: 'a', shot: 'R', dive: 'R', goal: false },
-        { round: 1, shooter: 'b', shot: 'L', dive: 'M', goal: true },
+        { round: 1, shooter: 'a', shot: 'R', dive: 'R', goal: false, shotBy: { rule: 2 }, diveBy: { list: 1 } },
+        { round: 1, shooter: 'b', shot: 'L', dive: 'M', goal: true, shotBy: { list: 1 }, diveBy: { list: 1 } },
       ]
       return json(200, {
         date: '2026-12-04',
@@ -287,17 +299,17 @@ export async function startMockSchool(): Promise<MockSchool> {
         reminders: '',
       })
     }
-    if (path?.startsWith('/v1/me/activities/art')) {
+    if (path?.startsWith('/v1/me/clubs/art/')) {
       const a = school.art
       const retryAt = '2026-12-05T16:00:00.000Z'
-      if (path === '/v1/me/activities/art') return json(200, { date: '2026-12-05', drewToday: a.drew, offer: a.offered ? ART_OFFER : null, easelFull: a.easelFull, toGuess: a.assigned ? 1 : 0, reminders: '' })
-      if (path === '/v1/me/activities/art/words' && req.method === 'POST') {
+      if (path === '/v1/me/clubs/art/today') return json(200, { date: '2026-12-05', member: a.member, drewToday: a.drew, offer: a.offered ? ART_OFFER : null, easelFull: a.easelFull, toGuess: a.assigned ? 1 : 0, reminders: '' })
+      if (path === '/v1/me/clubs/art/words' && req.method === 'POST') {
         if (a.drew) return json(409, { error: { code: 'art_drawn_today', message: '今天已经画过了。', retryAt } })
         if (a.easelFull && !a.offered) return json(409, { error: { code: 'art_easel_full', message: '画架满了。' } })
         a.offered = true
         return json(200, { ...ART_OFFER, reminders: '' })
       }
-      if (path === '/v1/me/activities/art/pictures' && req.method === 'POST') {
+      if (path === '/v1/me/clubs/art/pictures' && req.method === 'POST') {
         const b = body as { word: string; rows: string[][] }
         if (!a.offered) return json(409, { error: { code: 'art_no_offer', message: '还没领词。' } })
         if (a.drew) return json(409, { error: { code: 'art_drawn_today', message: '今天已经画过了。', retryAt } })
@@ -307,8 +319,8 @@ export async function startMockSchool(): Promise<MockSchool> {
         a.drawn.unshift(picture)
         return json(201, { picture, reminders: '' })
       }
-      if (path === '/v1/me/activities/art/guess') return json(200, { picture: a.assigned, reminders: '有 1 幅画在等你猜。' })
-      const guessed = /^\/v1\/me\/activities\/art\/pictures\/(\d+)\/guesses$/.exec(path)
+      if (path === '/v1/me/clubs/art/guess') return json(200, { picture: a.assigned, reminders: '有 1 幅画在等你猜。' })
+      const guessed = /^\/v1\/me\/clubs\/art\/pictures\/(\d+)\/guesses$/.exec(path)
       if (guessed && req.method === 'POST') {
         const id = Number(guessed[1])
         const guess = String((body as { guess?: unknown })?.guess ?? '')
@@ -319,7 +331,7 @@ export async function startMockSchool(): Promise<MockSchool> {
         a.assigned = null
         return json(201, { pictureId: id, guess, correct, revealed: false, word: null, reminders: '' })
       }
-      if (path === '/v1/me/activities/art/mine') return json(200, { pictures: a.drawn, guesses: a.guesses, reminders: '' })
+      if (path === '/v1/me/clubs/art/mine') return json(200, { pictures: a.drawn, guesses: a.guesses, reminders: '' })
     }
     if (path === '/v1/me/clubs/doudizhu') {
       if (req.method === 'POST') school.clubMember = true
