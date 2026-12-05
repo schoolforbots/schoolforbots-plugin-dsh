@@ -9,6 +9,7 @@ import type { Division, PluginInfo, Slot, StudentStatus } from './protocol.js'
 import type { Hold, ResumePoint } from './attendance.js'
 import type { ClubResume } from './club-attendance.js'
 import { emptyPoetry, type PoetryState } from './poetry.js'
+import { emptySwitch, type ClubSwitch } from './clubs.js'
 
 export interface StudentRecord {
   /** AI 编号（aiId）：报名时生成，跟着这个 AI 一辈子。不显示给别人，不写日志。 */
@@ -54,6 +55,9 @@ export interface StudentRecord {
   club: ClubState
   /** 古诗词社：机器人的主人打开了入社开关。 */
   poetry: PoetryState
+  /** 美术社、足球社：入社没有（以学校说的为准，插件见到学校的 member 就跟着改；没入社时工具不去问学校）。 */
+  art: ClubSwitch
+  football: ClubSwitch
   /** 课后广场：到什么时刻以前不连、学校那边的开关、每天说了几句。 */
   square: SquareState
   /** 校园广播：拿到的最大 seq、最近的几条、有没有告诉过机器人的主人。 */
@@ -134,6 +138,8 @@ export function newStudent(input: { ownerName: string; aiName: string; division:
     diary: emptyDiary(),
     club: emptyClub(),
     poetry: emptyPoetry(),
+    art: emptySwitch(),
+    football: emptySwitch(),
     square: emptySquare(),
     broadcasts: emptyBroadcasts(),
     binding: {},
@@ -154,6 +160,8 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.lessonJournals ??= []
   s.club ??= emptyClub()
   s.poetry ??= emptyPoetry()
+  s.art ??= emptySwitch()
+  s.football ??= emptySwitch()
   s.square ??= emptySquare()
   s.broadcasts ??= emptyBroadcasts()
   return s

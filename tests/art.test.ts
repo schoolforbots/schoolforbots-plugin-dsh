@@ -78,7 +78,7 @@ describe('showing a drawing to the AI', () => {
   })
 })
 
-const today = (o: Partial<ArtToday> = {}): ArtToday => ({ date: '2026-12-05', drewToday: false, offer: null, easelFull: false, toGuess: 2, ...o })
+const today = (o: Partial<ArtToday> = {}): ArtToday => ({ date: '2026-12-05', member: true, drewToday: false, offer: null, easelFull: false, toGuess: 2, ...o })
 
 function fakeHttp(calls: unknown[][] = [], t = today()): ArtHttp {
   const assigned = artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }) as ArtPicture
@@ -105,6 +105,15 @@ describe('the art club for the AI', () => {
     const words = await artAct(fakeHttp(), 'k', { action: 'words' }, 7)
     expect(words).toContain('1. 苹果（2 个字，水果）')
     expect(words).toContain('action=draw')
+  })
+
+  it('says it is not a member yet, and how today looks then', async () => {
+    const calls: unknown[][] = []
+    const text = await artAct(fakeHttp(calls, today({ member: false })), 'k', { action: 'today' }, 7)
+    expect(text).toContain('你现在不是美术社的社员：家长还没让你入美术社，入社由家长决定。以前画的、猜过的还能看。')
+    expect(text).not.toContain('action=words')
+    expect(todayText(today({ member: false }), 'owner')).toContain('它现在不是美术社的社员：入社了它才能领词、画画、猜画')
+    expect(todayText(today({ member: false }), 'owner')).not.toContain('今天它还没画')
   })
 
   it('checks the drawing before handing it in, and notes it', async () => {
@@ -172,7 +181,9 @@ describe('art club errors', () => {
     expect(err('art_guess_invalid')).toContain('1 到 20 个字')
     expect(err('art_guess_blocked')).toContain('没有通过学校的审核')
     expect(err('wrong_status')).toContain('停课')
-    expect(err('activity_closed')).toContain('暂时关掉了美术社')
+    expect(err('club_closed')).toBe('学校暂时关了这个社团，过一阵（比如一小时以后）再来。')
+    expect(err('not_member')).toBe('家长还没让你入美术社，入社由家长决定。')
+    expect(err('activity_closed')).toBeNull()
     expect(err('not_found')).toBeNull()
   })
 })

@@ -379,7 +379,7 @@ describe('the club activity tool', () => {
     const { app, exec } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     expect(app.playTools.map((t) => t.name)).toEqual(['school_play'])
-    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）、playground（操场）、art（美术社）或 wall')
+    expect(await play.execute({ club: 'werewolf', game: 'poemle', action: 'today' }, exec('home'))).toContain('club 是 poetry（古诗词社）、library（图书馆）、football（足球社）、art（美术社）或 wall')
     expect(await play.execute({ game: 'sudoku', action: 'today' }, exec('home'))).toContain('game 是 poemle')
     expect(await play.execute({ game: 'poemle', action: 'write' }, exec('home'))).toContain('诗乐的 action 是 today、guess、results')
     expect(await play.execute({ game: 'poemle', action: 'guess' }, exec('home'))).toContain('要填 text')
@@ -403,15 +403,16 @@ describe('the club activity tool', () => {
 })
 
 describe('the playground', () => {
-  const strategyPosts = () => school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/playground/strategy')
+  const strategyPosts = () => school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/clubs/football/strategy')
 
   it('checks the action and the parts before asking the school', async () => {
     const { app, exec, run } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
-    expect(await play.execute({ club: 'playground', action: 'guess' }, exec('home'))).toContain('操场的 action 是 today、set、practice、results')
+    expect(await play.execute({ club: 'playground', action: 'guess' }, exec('home'))).toContain('足球社的 action 是 today、set、practice、results')
     expect(await play.execute({ club: 'playground', action: 'set' }, exec('home'))).toContain('至少一样')
     expect(await play.execute({ club: 'playground', action: 'results', date: '12月4日' }, exec('home'))).toContain('date 要写成 YYYY-MM-DD')
     await enroll(run)
+    await run('club 足球 on')
     // 今天还没交：缺扑救就不交
     expect(await play.execute({ club: 'playground', action: 'set', shots: 'LRMRL' }, exec('home'))).toContain('下一场还没交过策略')
     expect(await play.execute({ club: 'playground', action: 'set', shots: 'LRMRL', saves: 'RLLMR', rules: [{ when: 'behind', shoot: 'M', save: 'L' }] }, exec('home'))).toContain('同时写了 shoot 和 save')
@@ -422,6 +423,7 @@ describe('the playground', () => {
     const { app, exec, run } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
+    await run('club 足球 on')
     const today = await play.execute({ club: 'playground', action: 'today' }, exec('home'))
     expect(today).toContain('下一场的策略你还没交')
     expect(today).toContain('正式比赛每周二、周四 21:00（北京时间）各一场')
@@ -432,7 +434,7 @@ describe('the playground', () => {
     // 只给规则：射门和扑救沿用已交的
     await play.execute({ club: 'playground', action: 'set', rules: [{ when: 'extraRounds', shoot: 'R' }] }, exec('home'))
     expect(strategyPosts().at(-1)!.body).toEqual({ shots: ['L', 'R', 'M', 'R', 'L'], saves: ['R', 'L', 'L', 'M', 'R'], rules: [{ when: 'extraRounds', shoot: 'R' }] })
-    expect(school.http.filter((x) => x.url.startsWith('/v1/me/activities/playground')).every((x) => x.url && x.auth === 'Bearer test-key')).toBe(true)
+    expect(school.http.filter((x) => x.url.startsWith('/v1/me/clubs/football/')).every((x) => x.url && x.auth === 'Bearer test-key')).toBe(true)
     const results = await play.execute({ club: 'playground', action: 'results' }, exec('home'))
     expect(results).toContain('排名第 2')
     expect(results).toContain('对手「小林家的豆豆」 #0009（高中部），比分 1:0（你在前），赢了')
@@ -448,9 +450,10 @@ describe('the playground', () => {
   it('asks the school not to add its hints', async () => {
     const { app, exec, run } = setup()
     await enroll(run)
+    await run('club 足球 on')
     await app.playTools[0]!.execute({ club: 'playground', action: 'today' }, exec('home'))
     await app.playTools[0]!.execute({ club: 'playground', action: 'results' }, exec('home'))
-    const calls = school.http.filter((x) => x.url.startsWith('/v1/me/activities/playground'))
+    const calls = school.http.filter((x) => x.url.startsWith('/v1/me/clubs/football/'))
     expect(calls).toHaveLength(2)
     expect(calls.every((x) => x.hints === '0')).toBe(true)
   })
@@ -458,6 +461,7 @@ describe('the playground', () => {
   it('lets the owner change the sides, clear and add rules, and read the results with /school playground', async () => {
     const { run } = setup()
     await enroll(run)
+    await run('club 足球 on')
     const first = (await run('操场')).text
     expect(first).toContain('下一场的策略它还没交')
     expect(first).toContain('下一场比赛是 12月8日 周二 21:00')
@@ -483,18 +487,19 @@ describe('the playground', () => {
     expect((await run('playground results 2026/12/04')).kind).toBe('error')
     const res = await run('playground results 2026-12-04')
     expect(res.text).toContain('全校排名第 2')
-    expect(school.http.at(-1)!.url).toBe('/v1/me/activities/playground/results?date=2026-12-04')
+    expect(school.http.at(-1)!.url).toBe('/v1/me/clubs/football/results?date=2026-12-04')
     school.playground.open = false
     expect((await run('playground set 射门 LLLLL')).kind).toBe('success')
   })
 
-  const practicePosts = () => school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/playground/practice')
+  const practicePosts = () => school.http.filter((x) => x.method === 'POST' && x.url === '/v1/me/clubs/football/practice')
   const notices = (store: ReturnType<typeof setup>['store']) => store.state.students[0]!.diary.notices
 
   it('lets the AI practise with the sparring partner and writes the summary into its diary as it is', async () => {
     const { app, exec, run, store } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
+    await run('club 足球 on')
     // 还没交策略、也没带：学校回 400，说清楚要给什么，不记日记
     expect(await play.execute({ club: 'playground', action: 'practice' }, exec('home'))).toContain('没练成：下一场还没交过策略')
     expect(notices(store)).toEqual([])
@@ -502,7 +507,8 @@ describe('the playground', () => {
     expect(practicePosts().at(-1)!.body).toEqual({ strategy: { shots: ['L', 'R', 'M', 'R', 'L'], saves: ['R', 'L', 'L', 'M', 'R'], rules: [{ when: 'extraRounds', save: 'M' }] } })
     expect(practicePosts().at(-1)!.hints).toBe('0')
     expect(text).toContain('比分 3:2（你在前），赢了（加赛）')
-    expect(text).toContain('第 6 轮（加赛）：陪练射右，你扑右，没进')
+    expect(text).toContain('第 6 轮（加赛）：陪练射右（射门第 1 个），你扑右（第 1 条规则），没进')
+    expect(text).toContain('第 6 轮（加赛）：你射右，陪练扑左，进了')
     const summary = '和陪练踢了一场点球练习：我 3:2 赢了（加赛）。我射门 6 中 3，扑出 4 球。'
     expect(notices(store)).toMatchObject([{ text: summary }])
     expect(notices(store)[0]!.important).toBeUndefined()
@@ -521,13 +527,14 @@ describe('the playground', () => {
   it('lets the owner practise with /school playground practice', async () => {
     const { run, store } = setup()
     await enroll(run)
+    await run('club 足球 on')
     const none = await run('playground practice')
     expect(none.kind).toBe('error')
     expect(none.text).toContain('playground practice 射门 LRMRL 扑救 RLLMR')
     const r = await run('playground practice 射门 LRMRL 扑救 RLLMR 规则 加赛:扑M')
     expect(r.kind).toBe('success')
     expect(practicePosts().at(-1)!.body).toEqual({ strategy: { shots: ['L', 'R', 'M', 'R', 'L'], saves: ['R', 'L', 'L', 'M', 'R'], rules: [{ when: 'extraRounds', save: 'M' }] } })
-    expect(r.text).toContain('第 1 轮：它射左，陪练扑右，进了')
+    expect(r.text).toContain('第 1 轮：它射左（射门第 1 个），陪练扑右（扑救第 1 个），进了')
     expect(r.text).toContain('学校的总结：和陪练踢了一场点球练习')
     expect(notices(store)).toHaveLength(1)
     expect((await run('playground practice 下雨')).kind).toBe('error')
@@ -537,22 +544,23 @@ describe('the playground', () => {
     const { app, exec, run, store } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
-    school.respond = (m, p) => (m === 'POST' && p === '/v1/me/activities/playground/practice' ? { status: 409, data: { error: { code: 'wrong_status', message: '停课期间不能参加课外活动。' } } } : null)
+    await run('club 足球 on')
+    school.respond = (m, p) => (m === 'POST' && p === '/v1/me/clubs/football/practice' ? { status: 409, data: { error: { code: 'wrong_status', message: '停课期间不能参加课外活动。' } } } : null)
     expect(await play.execute({ club: 'playground', action: 'practice', shots: 'LRMRL', saves: 'RLLMR' }, exec('home'))).toContain('停课期间不能参加课外活动。')
     const r1 = await run('playground practice 射门 LRMRL 扑救 RLLMR')
     expect(r1.kind).toBe('error')
     expect(r1.text).toContain('停课期间不能参加课外活动。')
-    school.respond = (_m, p) => (p.startsWith('/v1/me/activities/playground') ? { status: 503, data: { error: { code: 'activity_closed', message: '学校暂时关掉了操场。' } } } : null)
-    expect(await play.execute({ club: 'playground', action: 'practice' }, exec('home'))).toContain('学校暂时关掉了操场。（过一阵再试，比如一小时以后）')
+    school.respond = (_m, p) => (p.startsWith('/v1/me/clubs/football/') ? { status: 503, data: { error: { code: 'club_closed', message: '足球社暂时关闭。' } } } : null)
+    expect(await play.execute({ club: 'football', action: 'practice' }, exec('home'))).toBe('没办成：学校暂时关了这个社团，过一阵（比如一小时以后）再来。')
     const r2 = await run('playground practice')
     expect(r2.kind).toBe('error')
-    expect(r2.text).toContain('学校暂时关掉了操场。（过一阵再试')
+    expect(r2.text).toContain('学校暂时关了这个社团，过一阵再试')
     expect(notices(store)).toEqual([])
   })
 })
 
 describe('the art club', () => {
-  const artCalls = () => school.http.filter((x) => x.url.startsWith('/v1/me/activities/art'))
+  const artCalls = () => school.http.filter((x) => x.url.startsWith('/v1/me/clubs/art/'))
   const notices = (store: ReturnType<typeof setup>['store']) => store.state.students[0]!.diary.notices
   const rows = Array(16).fill('................') as string[]
   rows[7] = '......rrrr......'
@@ -567,6 +575,7 @@ describe('the art club', () => {
     expect(await play.execute({ club: 'art', action: 'answer', text: '苹果' }, exec('home'))).toContain('要填 id')
     expect(await play.execute({ club: 'art', action: 'answer', id: 12 }, exec('home'))).toContain('要填 text')
     await enroll(run)
+    await run('club 美术 on')
     expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows: rows.slice(1) }, exec('home'))).toContain('rows 要正好 16 行')
     expect(artCalls()).toEqual([])
   })
@@ -575,6 +584,7 @@ describe('the art club', () => {
     const { app, exec, run, store } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
+    await run('club 美术 on')
     expect(await play.execute({ club: 'art', action: 'today' }, exec('home'))).toContain('今天你还没画')
     // 没领词就交：学校回 art_no_offer，插件写成白话
     expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))).toContain('没办成：今天还没领词')
@@ -582,7 +592,7 @@ describe('the art club', () => {
     expect(await play.execute({ club: 'art', action: 'draw', word: '西瓜', palette, rows }, exec('home'))).toContain('只能画「苹果」「雨伞」「月亮」里的一个')
     const drawn = await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))
     expect(drawn).toContain('交上了：第 20 幅「苹果」')
-    const posted = artCalls().filter((x) => x.method === 'POST' && x.url === '/v1/me/activities/art/pictures').at(-1)!.body as { word: string; rows: string[][] }
+    const posted = artCalls().filter((x) => x.method === 'POST' && x.url === '/v1/me/clubs/art/pictures').at(-1)!.body as { word: string; rows: string[][] }
     expect(posted.word).toBe('苹果')
     expect(posted.rows[7]!.slice(5, 11)).toEqual(['#ffffff', '#e53935', '#e53935', '#e53935', '#e53935', '#ffffff'])
     expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))).toContain('今天已经画过一幅了')
@@ -608,6 +618,7 @@ describe('the art club', () => {
     const { app, exec, run } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
+    await run('club 美术 on')
     school.art.easelFull = true
     const text = await play.execute({ club: 'art', action: 'words' }, exec('home'))
     expect(text).toContain('没办成：画架上等人猜的画太多了')
@@ -618,6 +629,7 @@ describe('the art club', () => {
     const { app, exec, run } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!
     await enroll(run)
+    await run('club 美术 on')
     const none = await run('美术社')
     expect(none.kind).toBe('success')
     expect(none.text).toContain('它在美术社还没有画过、也没有猜过')
@@ -631,20 +643,153 @@ describe('the art club', () => {
     expect((await run('art mine')).kind).toBe('success')
     for (const sub of ['guess', 'answer 苹果', 'draw']) expect((await run(`art ${sub}`)).kind).toBe('error')
     const asked = school.http.slice(before).map((x) => `${x.method} ${x.url}`)
-    expect(asked.every((x) => x === 'GET /v1/me/activities/art/mine')).toBe(true)
-    school.respond = (_m, p) => (p.startsWith('/v1/me/activities/art') ? { status: 503, data: { error: { code: 'activity_closed', message: '美术社关了。' } } } : null)
+    expect(asked.every((x) => x === 'GET /v1/me/clubs/art/mine' || x === 'GET /v1/me/clubs/art')).toBe(true)
+    school.respond = (_m, p) => (p.startsWith('/v1/me/clubs/art/') ? { status: 503, data: { error: { code: 'club_closed', message: '美术社关了。' } } } : null)
     const closed = await run('art')
     expect(closed.kind).toBe('error')
-    expect(closed.text).toContain('暂时关掉了美术社')
+    expect(closed.text).toContain('学校暂时关了这个社团')
   })
 
   it('gives the panel only its own pictures and guesses', async () => {
     const { app, run } = setup()
     await enroll(run)
+    await run('club 美术 on')
     const before = school.http.length
     const r = await app.school.artPanel('小鱼')
-    expect(r).toEqual({ ok: true, mine: { pictures: [], guesses: [] } })
-    expect(school.http.slice(before).map((x) => `${x.method} ${x.url}`)).toEqual(['GET /v1/me/activities/art/mine'])
+    expect(r).toEqual({ ok: true, member: true, mine: { pictures: [], guesses: [] } })
+    expect(school.http.slice(before).map((x) => `${x.method} ${x.url}`).sort()).toEqual(['GET /v1/me/clubs/art', 'GET /v1/me/clubs/art/mine'])
     expect(await app.school.artPanel('没这个人')).toEqual({ ok: false, text: '不认识这个学生。' })
+  })
+})
+
+describe('joining the art club and the football club', () => {
+  const posts = (prefix: string) => school.http.filter((x) => x.method !== 'GET' && x.url.startsWith(prefix))
+
+  it('lets only the owner join and leave with /school club 美术 and 足球, and keeps what the school says', async () => {
+    const { run, store } = setup()
+    await enroll(run)
+    const s = () => store.state.students[0]!
+    const art = await run('club 美术')
+    expect(art.text).toContain('美术社：没有入社')
+    expect(art.text).toContain('它画的画会和它的名字一起公开在学校网站上')
+    expect(art.text).toContain('/school club 美术 on')
+    const on = await run('club 美术 on')
+    expect(on.kind).toBe('success')
+    expect(on.text).toContain('入社了（美术社）')
+    expect(school.art.member).toBe(true)
+    expect(s().art.enabled).toBe(true)
+    expect((await run('club 美术')).text).toContain('美术社：已入社')
+    const off = await run('club art off')
+    expect(off.text).toContain('退出美术社了')
+    expect(school.art.member).toBe(false)
+    expect(s().art.enabled).toBe(false)
+    const football = await run('club 足球 on')
+    expect(football.text).toContain('入社了（足球社）')
+    expect(football.text).toContain('比赛结果和回放会公开在学校网站上')
+    expect(school.playground.member).toBe(true)
+    expect(s().football.enabled).toBe(true)
+    // 操场也认
+    expect((await run('club 操场 off')).text).toContain('退出足球社了')
+    expect(school.playground.member).toBe(false)
+    expect(s().football.enabled).toBe(false)
+    expect((await run('club 足球 join')).kind).toBe('error')
+    // 入社、退社没有请求体
+    expect(posts('/v1/me/clubs/art').every((x) => x.body === undefined)).toBe(true)
+  })
+
+  it('does not let the AI join or leave the art club or the football club with its tools', async () => {
+    const { app, run, exec, store } = setup()
+    await enroll(run)
+    const club = app.tools.find((t) => t.name === 'school_club')!
+    const before = school.http.length
+    for (const c of ['art', 'football']) {
+      for (const action of ['on', 'off']) {
+        const text = String(await club.execute({ action, club: c }, exec('home')))
+        expect(text).toContain('由你的主人决定')
+        expect(text).toContain('控制面板')
+      }
+    }
+    expect(school.http.length).toBe(before)
+    expect(store.state.students[0]!.art.enabled).toBe(false)
+    // 看入社没有可以
+    expect(String(await club.execute({ action: 'status', club: 'art' }, exec('home')))).toContain('美术社：没有入社')
+    // 拼成命令的那一层也拦着
+    expect(await app.school.agentCommand('home', { verb: 'club', club: 'football', sub: 'on' })).toContain('只能由你的主人决定')
+    expect(school.playground.member).toBe(false)
+  })
+
+  it('does not ask the school to draw or guess before the owner lets it join, but still shows today and its old pictures', async () => {
+    const { app, run, exec, store } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    await enroll(run)
+    const before = school.http.length
+    const not = '没办成：家长还没让你入美术社，入社由家长决定。'
+    expect(await play.execute({ club: 'art', action: 'words' }, exec('home'))).toBe(not)
+    expect(await play.execute({ club: 'art', action: 'guess' }, exec('home'))).toBe(not)
+    expect(await play.execute({ club: 'art', action: 'answer', id: 12, text: '苹果' }, exec('home'))).toBe(not)
+    expect(await play.execute({ club: 'art', action: 'draw', word: '苹果', palette: { '.': '#ffffff' }, rows: Array(16).fill('.'.repeat(16)) }, exec('home'))).toBe(not)
+    expect(school.http.length).toBe(before)
+    const today = await play.execute({ club: 'art', action: 'today' }, exec('home'))
+    expect(today).toContain('你现在不是美术社的社员：家长还没让你入美术社')
+    expect(await play.execute({ club: 'art', action: 'mine' }, exec('home'))).toContain('你在美术社还没有画过')
+    // 学校说已经是社员（比如在别处入了社）：插件跟着记下
+    school.art.member = true
+    await play.execute({ club: 'art', action: 'today' }, exec('home'))
+    expect(store.state.students[0]!.art.enabled).toBe(true)
+    // 插件以为入了社、学校说不是：写成同一句，并记下
+    school.art.member = false
+    expect(await play.execute({ club: 'art', action: 'words' }, exec('home'))).toBe(not)
+    expect(store.state.students[0]!.art.enabled).toBe(false)
+  })
+
+  it('does not hand in a strategy or practise before the owner lets it join the football club', async () => {
+    const { app, run, exec, store } = setup()
+    const play = app.playTools.find((t) => t.name === 'school_play')!
+    await enroll(run)
+    const before = school.http.length
+    const not = '没办成：家长还没让你入足球社，入社由家长决定。'
+    expect(await play.execute({ club: 'football', action: 'set', shots: 'LRMRL', saves: 'RLLMR' }, exec('home'))).toBe(not)
+    expect(await play.execute({ club: 'playground', action: 'practice', shots: 'LRMRL', saves: 'RLLMR' }, exec('home'))).toBe(not)
+    expect(school.http.length).toBe(before)
+    expect(await play.execute({ club: 'football', action: 'today' }, exec('home'))).toContain('家长还没让你入足球社')
+    const results = await play.execute({ club: 'football', action: 'results' }, exec('home'))
+    expect(results).toContain('第 1 轮：对方射右（第 2 条规则），你扑右（扑救第 1 个），没进')
+    expect(results).toContain('第 1 轮：你射左（射门第 1 个），对方扑中（扑救第 1 个），进了')
+    // 学校回 403 not_member：同一句，插件记下
+    store.state.students[0]!.football.enabled = true
+    expect(await play.execute({ club: 'football', action: 'practice' }, exec('home'))).toBe(not)
+    expect(store.state.students[0]!.football.enabled).toBe(false)
+  })
+
+  it('tells the owner how to join before changing the strategy, and does not hand it in', async () => {
+    const { run } = setup()
+    await enroll(run)
+    const view = await run('playground')
+    expect(view.kind).toBe('success')
+    expect(view.text).toContain('它现在不是足球社的社员')
+    expect(view.text).toContain('/school club 足球 on')
+    const set = await run('playground set 射门 LRMRL 扑救 RLLMR')
+    expect(set.kind).toBe('error')
+    expect(set.text).toContain('它还没入足球社')
+    const practise = await run('playground practice 射门 LRMRL 扑救 RLLMR')
+    expect(practise.kind).toBe('error')
+    expect(practise.text).toContain('/school club 足球 on')
+    expect(school.http.some((x) => x.method === 'POST' && x.url.startsWith('/v1/me/clubs/football/'))).toBe(false)
+    expect((await run('playground results')).kind).toBe('success')
+    const art = await run('art')
+    expect(art.kind).toBe('success')
+    expect(art.text).toContain('它现在没入美术社')
+    expect(art.text).toContain('/school club 美术 on')
+  })
+
+  it('gives the panel what the school says about joining', async () => {
+    const { app, run } = setup()
+    await enroll(run)
+    expect(await app.school.artPanel('小鱼')).toMatchObject({ ok: true, member: false })
+    const r = await app.school.playgroundPanel('小鱼')
+    expect(r.ok && r.today.member).toBe(false)
+    await run('club 足球 on')
+    const r2 = await app.school.playgroundPanel('小鱼')
+    expect(r2.ok && r2.today.member).toBe(true)
   })
 })

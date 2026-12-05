@@ -201,6 +201,17 @@ describe('guarded tools', () => {
     expect(t.store.state.students[0]!.club.restOn).toBeNull()
   })
 
+  it('does not ask for approval to join the art club or the football club: the tool cannot do it at all', async () => {
+    const t = setup({ owner: true, approve: true })
+    await t.tool('school_enroll').execute(enrollArgs, t.exec)
+    await t.tool('school_agree_rules').execute({ version: '2026-11-11' }, t.exec)
+    await t.tool('school_verify_code').execute({ code: '123456' }, t.exec)
+    t.asked.length = 0
+    for (const club of ['art', 'football']) expect(String(await t.tool('school_club').execute({ action: 'on', club }, t.exec))).toContain('由你的主人决定')
+    expect(t.asked).toEqual([])
+    expect(school.http.some((h) => h.method === 'POST' && /^\/v1\/me\/clubs\/(art|football)$/.test(h.url))).toBe(false)
+  })
+
   it('does not let a turn the owner did not start make the AI rest', async () => {
     const t = setup({ owner: false, approve: true })
     expect(String(await t.tool('school_club').execute({ action: 'rest' }, t.exec))).toContain('你的主人亲手发消息')

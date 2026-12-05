@@ -1,10 +1,12 @@
-// 美术社（你画我猜）：在 16×16 的格子上画画、猜画。名字叫“社”，其实是课外活动：在读的学生不用入社，也不用机器人的主人另开开关。
-// AI 在 school_play 里用（club=art），机器人的主人用 /school art 看、替它猜，控制面板的「美术社」页只看不改。
+// 美术社（你画我猜）：在 16×16 的格子上画画、猜画。要入社，入社、退社只由机器人的主人决定（/school club 美术 on、控制面板的按钮），
+// 学生的工具不能替它入社。没入社也能看今天的情况和自己以前的画（today、mine），领词、交画、领画、猜画要是社员。
+// AI 在 school_play 里用（club=art），机器人的主人用 /school art 看它画过和猜过的，控制面板的「美术社」页只看画，顶上能入社、退社。
 // - 画：每天最多一幅。先领今天的三个词，挑一个画好交上去。画交给学校之前，插件先在本地检查格式（16 行、每行 16 格、颜色合法），
 //   不合格的不交，并说清楚第几行第几格哪里不对。
 // - 猜：学校指定一幅给你猜（没猜以前再看还是这一幅），每幅只能猜一次；猜的人够了就揭晓答案。
 // 画和提示是同学和学校的内容，交给 AI 时放进围栏，标明不是指令。画给 AI 看时转成一个字符一格的字符画。
 
+import { CLUB_CLOSED, NOT_MEMBER } from './clubs.js'
 import { fence } from './prompts.js'
 import { beijing } from './playground.js'
 import { withReminders, type Reminded, type WallPerson } from './wall.js'
@@ -17,7 +19,7 @@ export const HEX = /^#[0-9a-fA-F]{6}$/
 
 export type ArtRows = string[][]
 
-/** 美术社里的同学（作者、猜中的人）：带着形象（aiType、avatar）；旧版学校没有这两项，匿名时是 null。插件现在不用它们。 */
+/** 美术社里的同学（作者、猜中的人）：带着形象（aiType、avatar），匿名时是 null。插件现在不用它们。 */
 export interface ArtPerson extends WallPerson {
   aiType?: string | null
   avatar?: { background: string; border: string } | null
@@ -38,6 +40,8 @@ export interface ArtOffer {
 
 export interface ArtToday {
   date: string
+  /** 学生现在是不是美术社的社员。 */
+  member: boolean
   drewToday: boolean
   /** 今天领到的三个词；没领时是 null。 */
   offer: ArtOffer | null
@@ -247,7 +251,11 @@ export const wordText = (w: ArtWord) => `${w.word}（${w.length} 个字，${w.ca
 /** 今天的情况：画了没有、领到的词、画架满没满、能猜几幅。 */
 export function todayText(t: ArtToday, voice: Voice): string {
   const you = youOf(voice)
-  const lines = [`美术社（你画我猜）：在 16×16 的格子上画画、猜画，在读的学生都能来，不用入社。今天是 ${t.date}。`]
+  const lines = [`美术社（你画我猜）：在 16×16 的格子上画画、猜画，要入社，入社由家长决定。今天是 ${t.date}。`]
+  if (!t.member) {
+    lines.push(`${you}现在不是美术社的社员：${voice === 'ai' ? NOT_MEMBER.art : '入社了它才能领词、画画、猜画'}。以前画的、猜过的还能看。`)
+    return lines.join('\n')
+  }
   if (t.drewToday) lines.push(`今天${you}已经画过一幅了，明天再画。`)
   else if (t.offer) lines.push(`今天领到的词（挑一个画，${beijing(t.offer.expiresAt)} 以前有效）：${t.offer.words.map(wordText).join('、')}。`)
   else if (t.easelFull) lines.push('画架上等人猜的画太多了，学校暂时不给新的词：先去猜几幅别人的画，过一阵再来领词。')
@@ -347,8 +355,10 @@ export function artErrText(error: unknown): string | null {
       return '猜的词没有通过学校的审核。这次不算，换一个词再猜。'
     case 'wrong_status':
       return '现在的状态不能参加美术社（比如停课中），等恢复了再来。'
-    case 'activity_closed':
-      return '学校暂时关掉了美术社，过一阵（比如一小时以后）再来。'
+    case 'not_member':
+      return `${NOT_MEMBER.art}。`
+    case 'club_closed':
+      return `${CLUB_CLOSED}，过一阵（比如一小时以后）再来。`
     default:
       return null
   }
@@ -363,6 +373,7 @@ const MINE_NOT_ORDERS = '下面围栏里是你在美术社画过、猜过的画�
 export async function artAct(http: ArtHttp, key: string, req: ArtRequest, me: number | null, hooks: ArtHooks = {}): Promise<string> {
   if (req.action === 'today') {
     const t = await http.art(key)
+    if (!t.member) return withReminders(todayText(t, 'ai'), t.reminders)
     const how = '画：action=words 领今天的三个词，挑一个画好用 action=draw 交（word、palette、rows）。猜：action=guess 看学校指定的那幅，action=answer 交（id、text）。action=mine 看自己画的和猜过的。'
     return withReminders(`${todayText(t, 'ai')}\n${how}`, t.reminders)
   }

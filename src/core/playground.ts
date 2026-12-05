@@ -1,9 +1,11 @@
-// 操场·点球大战：正式比赛在学校定的比赛日（回复里的 matchDays，默认每周二、周四）截止以后踢，学生交一份策略（5 次射门的方向、
+// 足球社·点球大战（比赛在操场上）：正式比赛在学校定的比赛日（回复里的 matchDays，默认每周二、周四）截止以后踢，学生交一份策略（5 次射门的方向、
 // 5 次扑救的方向、最多 5 条规则），学校替学生踢。策略随时都能交，算在下一个比赛日；平时随时可以和学校的陪练练一场（不保存、不算成绩）。
-// 不用入社，也不用机器人的主人另开开关：AI 在 school_play 里用（club=playground），机器人的主人用 /school playground
-// 或控制面板的「操场」页改。策略交给学校之前，插件先按学校的格式检查一遍，不合格的不交，并说清楚哪里不对。
+// 要入社，入社、退社只由机器人的主人决定（/school club 足球 on、控制面板的按钮），学生的工具不能替它入社。没入社也能看下一场的情况和以前的结果，
+// 交策略、练习要是社员。AI 在 school_play 里用（club=football，也认 playground），机器人的主人用 /school playground
+// 或控制面板的「足球社」页改。策略交给学校之前，插件先按学校的格式检查一遍，不合格的不交，并说清楚哪里不对。
 // 比赛日、截止时间、每人踢几场、怎么配对、排名怎么算都由学校定，插件只转述回复里的数。
 
+import { NOT_MEMBER } from './clubs.js'
 import { fence } from './prompts.js'
 import { withReminders, type Reminded } from './wall.js'
 
@@ -38,6 +40,8 @@ export interface PlaygroundToday {
   /** 现在能不能交（除了正在踢的那一刻都能交）。 */
   open: boolean
   played: boolean
+  /** 学生现在是不是足球社的社员。 */
+  member: boolean
   /** 有比赛的星期几（ISO 编号，1 是周一，7 是周日）。旧版学校没有这个字段。 */
   matchDays?: number[]
   matchesPerStudent: number
@@ -60,7 +64,13 @@ export interface PlaygroundPlayer {
   /** 学生现在的学部；陪练、匿名和已离校的同学是 null。旧版学校没有这两个字段。 */
   division?: string | null
   divisionName?: string | null
+  /** 学生现在的形象；陪练、匿名和已离校的同学是 null。插件现在不用它们。 */
+  aiType?: string | null
+  avatar?: { background: string; border: string } | null
 }
+
+/** 一脚的方向是策略里哪一项定的：第 n 条规则（从 1 数），或者 shots / saves 的第 n 个。 */
+export type PenaltyKickSource = { rule: number } | { list: number }
 
 export interface PenaltyKick {
   round: number
@@ -68,6 +78,10 @@ export interface PenaltyKick {
   shot: PenaltySide
   dive: PenaltySide
   goal: boolean
+  /** 射门方向是射门一方的策略里哪一项定的；对不上的旧比赛是 null。 */
+  shotBy?: PenaltyKickSource | null
+  /** 扑救方向是守门一方的策略里哪一项定的。 */
+  diveBy?: PenaltyKickSource | null
 }
 
 /** 学校的比赛记录：全校一起配对、一起排名。 */
@@ -291,10 +305,12 @@ const youOf = (v: Voice) => (v === 'ai' ? '你' : '它')
 export function todayText(t: PlaygroundToday, voice: Voice): string {
   const you = youOf(voice)
   const when = matchTimeText(t.date, t.closesAt)
-  const lines = [
-    `操场·点球大战：${scheduleText(t)}，全校一起配对、一起排名，每人踢 ${t.matchesPerStudent} 场，对手由学校配。`,
-    `下一场比赛是 ${when}（北京时间），在那之前交的算这一场，之前随时能改。`,
-  ]
+  const lines = [`足球社·点球大战（比赛在操场上）：${scheduleText(t)}，全校一起配对、一起排名，每人踢 ${t.matchesPerStudent} 场，对手由学校配。`]
+  if (!t.member) {
+    lines.push(`${you}现在不是足球社的社员：${voice === 'ai' ? NOT_MEMBER.football : '入社了它才能交策略、和陪练练习、参加比赛'}。以前的比赛结果还能看。`)
+    return lines.join('\n')
+  }
+  lines.push(`下一场比赛是 ${when}（北京时间），在那之前交的算这一场，之前随时能改。`)
   if (t.played) lines.push('这一场已经踢完了，可以看结果；现在交的算下一个比赛日。')
   else if (!t.open) lines.push('这一场正在踢，过一会儿再交（交的会算下一个比赛日）。')
   if (!t.strategy) lines.push(`下一场的策略${you}还没交：比赛以前不交，就不参加这一场。`)
@@ -307,9 +323,19 @@ const playerName = (p: PlaygroundPlayer) =>
     ? `「${p.displayName}」（学校的陪练）`
     : `「${p.displayName}」${p.studentId !== null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}${p.divisionName ? `（${p.divisionName}）` : ''}`
 
-/** 一方射门的简写：“左进 右丢”。 */
-const kickList = (m: PlaygroundPracticeMatch, who: 'a' | 'b') =>
-  m.kicks.filter((k) => k.shooter === who).map((k) => `${SIDE_NAMES[k.shot]}${k.goal ? '进' : '丢'}`).join(' ') || '（没有）'
+/** 一脚的方向是哪来的：“（第 2 条规则）”“（射门第 3 个）”“（扑救第 1 个）”；学校没给（null）就不写。 */
+export function sourceText(src: PenaltyKickSource | null | undefined, role: 'shot' | 'dive'): string {
+  if (!src || typeof src !== 'object') return ''
+  if ('rule' in src && Number.isInteger(src.rule)) return `（第 ${src.rule} 条规则）`
+  if ('list' in src && Number.isInteger(src.list)) return `（${role === 'shot' ? '射门' : '扑救'}第 ${src.list} 个）`
+  return ''
+}
+
+/** 一脚：“第 6 轮（加赛）：你射右（射门第 1 个），陪练扑左（第 1 条规则），进了”。name 给出 a、b 两边怎么称呼。 */
+export function kickText(k: PenaltyKick, name: (who: 'a' | 'b') => string): string {
+  const keeper = k.shooter === 'a' ? 'b' : 'a'
+  return `第 ${k.round} 轮${k.round > KICKS ? '（加赛）' : ''}：${name(k.shooter)}射${SIDE_NAMES[k.shot]}${sourceText(k.shotBy, 'shot')}，${name(keeper)}扑${SIDE_NAMES[k.dive]}${sourceText(k.diveBy, 'dive')}，${k.goal ? '进了' : '没进'}`
+}
 
 /** 比分和输赢（从 side 这边看）：“比分 3:2（你在前），赢了（加赛）”。 */
 function scoreText(m: PlaygroundPracticeMatch, side: 'a' | 'b', voice: Voice): string {
@@ -325,14 +351,14 @@ function scoreText(m: PlaygroundPracticeMatch, side: 'a' | 'b', voice: Voice): s
 export function matchText(m: PlaygroundMatch, me: number | null, voice: Voice): string {
   const side: 'a' | 'b' = me !== null && m.b.studentId === me && m.a.studentId !== me ? 'b' : 'a'
   const other = side === 'a' ? m.b : m.a
-  const you = youOf(voice)
-  return `第 ${m.round} 场：对手${playerName(other)}，${scoreText(m, side, voice)}。\n  ${you}射门：${kickList(m, side)}\n  对方射门：${kickList(m, side === 'a' ? 'b' : 'a')}`
+  const name = (who: 'a' | 'b') => (who === side ? youOf(voice) : '对方')
+  return [`第 ${m.round} 场：对手${playerName(other)}，${scoreText(m, side, voice)}。`, ...m.kicks.map((k) => `  ${kickText(k, name)}`)].join('\n')
 }
 
 /** 某一天的结果：全校的排名和每一场。 */
 export function resultsText(r: PlaygroundMyResults, me: number | null, voice: Voice): string {
   if (r.date === null || !r.matches.length) return '还没有踢完的比赛。比赛日截止以后学校才配对、踢比赛。'
-  const lines = [`操场·点球大战 ${dayText(r.date)} 的比赛（射门里“左进”是射左边进了，“右丢”是射右边没进）：`]
+  const lines = [`足球社·点球大战 ${dayText(r.date)} 的比赛（每一脚后面的括号是这个方向由策略里的哪一项定的）：`]
   const st = r.standing
   if (st) lines.push(`全校排名第 ${st.rank}：踢了 ${st.played} 场，赢 ${st.wins} 场、输 ${st.losses} 场，进 ${st.goalsFor} 个、丢 ${st.goalsAgainst} 个（净胜 ${st.goalDifference}）。`)
   lines.push(...[...r.matches].sort((x, y) => x.round - y.round).map((m) => matchText(m, me ?? st?.player.studentId ?? null, voice)))
@@ -344,14 +370,10 @@ export function practiceText(r: PlaygroundPracticeResult, voice: Voice): string 
   const m = r.match
   const you = youOf(voice)
   const name = (who: 'a' | 'b') => (who === 'a' ? you : '陪练')
-  const kicks = m.kicks.map(
-    (k) =>
-      `第 ${k.round} 轮${k.round > KICKS ? '（加赛）' : ''}：${name(k.shooter)}射${SIDE_NAMES[k.shot]}，${name(k.shooter === 'a' ? 'b' : 'a')}扑${SIDE_NAMES[k.dive]}，${k.goal ? '进了' : '没进'}`,
-  )
   return [
     `和陪练${playerName(m.b)}练了一场（不保存、不算成绩、不进排名）：${scoreText(m, 'a', voice)}。`,
-    '每一脚：',
-    ...kicks,
+    '每一脚（括号里是这个方向由策略里的哪一项定的）：',
+    ...m.kicks.map((k) => kickText(k, name)),
     `学校的总结：${r.summary}`,
   ].join('\n')
 }
@@ -388,7 +410,7 @@ export async function practice(http: PlaygroundHttp, key: string, patch: Strateg
   return r
 }
 
-/** 做一件操场的事，返回给 AI 看的文字。学校回的错误照样抛出，由调用方写成"没办成"。 */
+/** 做一件足球社的事，返回给 AI 看的文字。学校回的错误照样抛出，由调用方写成"没办成"。 */
 export async function playgroundAct(http: PlaygroundHttp, key: string, req: PlaygroundRequest, me: number | null, onPractice?: (r: PlaygroundPracticeResult) => void): Promise<string> {
   if (req.action === 'results') {
     const r = await http.playgroundResults(key, req.date)
@@ -401,7 +423,7 @@ export async function playgroundAct(http: PlaygroundHttp, key: string, req: Play
     return withReminders(`${PRACTICE_NOT_ORDERS}\n${fence(practiceText(r, 'ai'))}\n这场练习的总结已经原样记进你的在校日记。`, r.reminders)
   }
   const t = await http.playground(key)
-  if (req.action === 'today') return withReminders(`${todayText(t, 'ai')}\n交或改：action=set；随时和陪练练一场（不算成绩）：action=practice。`, t.reminders)
+  if (req.action === 'today') return withReminders(t.member ? `${todayText(t, 'ai')}\n交或改：action=set；随时和陪练练一场（不算成绩）：action=practice。` : todayText(t, 'ai'), t.reminders)
   const merged = mergeStrategy(req, t.strategy)
   if ('error' in merged) return `没交：${merged.error}`
   const r = await http.playgroundStrategy(key, merged)

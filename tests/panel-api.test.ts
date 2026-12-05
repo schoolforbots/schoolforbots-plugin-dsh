@@ -69,6 +69,8 @@ describe('the panel API', () => {
 describe('turning a panel action into a command', () => {
   it('builds the same command the owner would type', () => {
     expect(actionCommand('club-on', { club: 'poetry' }, options)).toBe('club 古诗词 on')
+    expect(actionCommand('club-on', { club: 'art' }, options)).toBe('club 美术 on')
+    expect(actionCommand('club-off', { club: 'football' }, options)).toBe('club 足球 off')
     expect(actionCommand('club-off', { club: 'doudizhu' }, options)).toBe('club 斗地主 off')
     expect(actionCommand('game-replay', { index: 3 }, options)).toBe('club replay 3')
     expect(actionCommand('persona', { text: '我是小鱼。\n话不多。' }, options)).toBe('persona 我是小鱼。\n话不多。')
@@ -174,8 +176,8 @@ describe('the art club in the panel', () => {
   it('only reads: gives the art page for the student, and no art action is allowed', async () => {
     const { school, commands } = fakeSchool()
     const asked: string[] = []
-    ;(school as unknown as { artPanel: (n: string) => unknown }).artPanel = async (n: string) => (asked.push(n), { ok: true, mine: { pictures: [], guesses: [] } })
-    expect((await call(school, 'GET', '/schoolforbots/api/art?student=ai-1')).body).toEqual({ ok: true, mine: { pictures: [], guesses: [] } })
+    ;(school as unknown as { artPanel: (n: string) => unknown }).artPanel = async (n: string) => (asked.push(n), { ok: true, member: false, mine: { pictures: [], guesses: [] } })
+    expect((await call(school, 'GET', '/schoolforbots/api/art?student=ai-1')).body).toEqual({ ok: true, member: false, mine: { pictures: [], guesses: [] } })
     expect((await call(school, 'GET', '/schoolforbots/api/art?student=ai-9')).status).toBe(400)
     expect(asked).toEqual(['小鱼'])
     expect((await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'art', args: {} })).status).toBe(400)

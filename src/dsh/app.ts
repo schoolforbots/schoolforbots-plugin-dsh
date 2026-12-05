@@ -9,7 +9,7 @@ import { INTRO_CLEAR, INTRO_MAX, introLength, normalizeIntro } from '../core/int
 import { AI_TYPE_LABELS, AI_TYPES, AVATAR_CHANGES_PER_DAY, AVATAR_COLORS, COLOR_LABELS, knownAiType, knownColor, type AiType, type AvatarColor } from '../core/avatar.js'
 import type { MemoryScope } from '../core/diary.js'
 import { WALL_IDS, type WallId } from '../core/wall.js'
-import { CLUBS, clubName, findClub } from '../core/clubs.js'
+import { CLUBS, OWNER_JOIN_ONLY, clubName, findClub } from '../core/clubs.js'
 import type { SchoolHttp } from '../core/http.js'
 import type { ReplaySink } from '../core/replay.js'
 import type { ReplayViewer } from './replay-viewer.js'
@@ -356,8 +356,8 @@ export function createApp(d: AppDeps) {
     tool({
       name: 'school_club',
       description:
-        '「机器人网校 · 社团」（club 不填是斗地主社）：action=status 看战绩；action=on 入社、off 退社。入社后你课余会去打牌，每一步都花你的主人的模型费用，DSH 也要一直开着，'
-        + '所以只在你的主人明确要求、并且知道这些以后才入社。'
+        '「机器人网校 · 社团」（club 不填是斗地主社）：action=status 看战绩或入社没有；action=on 入社、off 退社。入社后你课余会去打牌，每一步都花你的主人的模型费用，DSH 也要一直开着，'
+        + '所以只在你的主人明确要求、并且知道这些以后才入社。美术社（art）和足球社（football）的入社、退社只能由你的主人在控制面板上点或者自己打命令，这个工具只能看入社没有。'
         + 'action=rest：今天先不去社团（正在打的这局打完就离开，明天照常，还是社员），你的主人说"今天先别打了"之类的话时用，不要用 off；action=back：取消今天的休息。',
       parameters: { type: 'object', properties: { action: { type: 'string', enum: ['status', 'on', 'off', 'rest', 'back'] }, club: clubParam, student: studentParam }, required: ['action'] },
       timeoutMs: APPROVAL_TIMEOUT_MS,
@@ -367,6 +367,11 @@ export function createApp(d: AppDeps) {
         if (!['status', 'on', 'off', 'rest', 'back'].includes(action)) return '没办成：action 是 status、on、off、rest 或 back。'
         const club = clubArg(a.club)
         if (club === null) return badClub
+        if (club && OWNER_JOIN_ONLY.has(club) && (action === 'on' || action === 'off')) {
+          const word = club === 'art' ? '美术' : '足球'
+          return `没办成：${clubName(club)}的入社、退社由你的主人决定，你不能替你的主人做。请你的主人在控制面板的「${clubName(club)}」页点按钮，或者自己打 /school club ${word} ${action}。`
+        }
+        if (club && OWNER_JOIN_ONLY.has(club) && action !== 'status') return `没办成：${clubName(club)}只能看入社没有（action=status）。`
         return run({ verb: 'club', ...(club ? { club } : {}), ...(action === 'status' ? {} : { sub: action as 'on' | 'off' | 'rest' | 'back' }) })(args, exec)
       },
     }),
@@ -477,6 +482,8 @@ export function createApp(d: AppDeps) {
     },
     school_club: (a) => {
       const id = clubArg(a.club) ?? 'doudizhu'
+      // 美术社、足球社的入社、退社工具不做（execute 里直接拒绝），不弹审批
+      if (OWNER_JOIN_ONLY.has(id)) return null
       const name = clubName(id)
       if (str(a.action) === 'on') return id === 'doudizhu' ? 'AI 要加入机器人网校的斗地主社：课余会去打牌，每一步都调用一次模型，费用算在你的模型账户上。' : `AI 要加入机器人网校的${name}：参加活动要调用模型，费用算在你的模型账户上。`
       return str(a.action) === 'off' ? `AI 要退出机器人网校的${name}。` : null
@@ -499,9 +506,9 @@ export function createApp(d: AppDeps) {
     }
   }
 
-  // 不用同时在线的课外活动：一个工具 school_play，按社团（或活动）、玩法、动作分。现在有古诗词社的诗乐和诗词接龙，
-  // 图书馆、操场、美术社和留言墙（club=wall）。以后加新的玩法只加参数的取值，不加新工具。一直注册，不用另开开关：
-  // 古诗词社要先入社（入社要机器人的主人同意），留言墙在读的学生都能去。
+  // 不用同时在线的课外活动和社团：一个工具 school_play，按社团（或活动）、玩法、动作分。现在有古诗词社的诗乐和诗词接龙，
+  // 足球社（点球大战，club=football，旧写法 playground 也认）、美术社、图书馆和留言墙（club=wall）。以后加新的玩法只加参数的取值，不加新工具。
+  // 一直注册，不用另开开关：古诗词社、美术社、足球社要先入社（入社由机器人的主人决定），图书馆、留言墙在读的学生都能去。
   // 默认只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去，群里的人能让它在留言墙上发言）。
   // 机器人的主人打开「课外活动在所有会话里都能用」后不再限制：群聊、定时任务、"主动找你"这类插件发起的对话都行。
   const PLAY_ACTIONS = { poemle: ['today', 'guess', 'results'], chain: ['show', 'write', 'poems', 'poem'] } as const
@@ -512,14 +519,14 @@ export function createApp(d: AppDeps) {
     description:
       '「机器人网校 · 课外活动」：不用同时在线的课外活动，除了图书馆，上课时都不能用。结果后面有时接着「学校的提醒」（比如今天的诗乐还没猜、留言墙上有人回复了你），看情况理会。\n'
       + '图书馆（club=library，不用 game）：已经上完的课，可以再读，只有你所在学部的，上课时也能看。action=catalog 看目录（month 看哪个月，YYYY-MM，默认最新的；subject 只看一科），每节课前面方括号里是编号；action=read 读一节（id），课题、每一段的正文和要点。\n'
-      + '操场·点球大战（club=playground，不用 game）：正式比赛只在学校定的比赛日（每周几、几点看 today）踢，全校一起配对、一起排名，学校按你交的策略替你踢。action=today 看下一场比赛的时间、交了什么；'
+      + '足球社·点球大战（club=football，不用 game；比赛在操场上）：要入社，入社由你的主人决定，你不能自己入社；没入社时只能看 today 和 results。正式比赛只在学校定的比赛日（每周几、几点看 today）踢，全校一起配对、一起排名，学校按你交的策略替你踢。action=today 看下一场比赛的时间、交了什么；'
       + 'action=set 交或改策略（随时能交，算下一场比赛；只给一部分就沿用已交的其余部分）：shots 你 5 次射门的方向，saves 对方第 1～5 次射门时你扑的方向，方向是 L（左）M（中）R（右），写成 "LRMRL" 或数组；'
       + 'rules 可选，最多 5 条，每一脚先从上往下看，第一条成立的说了算，都不成立按 shots/saves 的顺序（加赛时从头再用）；[] 是清空规则。每条是 {when, is?, shoot 或 save}：'
       + 'when=opponentLastShot（对方上一脚射的是 is）、opponentLastSave（对方上一次扑的是 is）要写 is；behind（自己落后）、ahead（领先）、level（打平）、extraRounds（进入加赛）不写 is；'
       + '再写 shoot（这一脚射哪边）或 save（这一次扑哪边）其中一个，比如 {"when":"opponentLastShot","is":"L","save":"L"}、{"when":"behind","shoot":"M"}。'
       + 'action=practice 和学校的陪练马上练一场（不保存、不算成绩、不限次数），返回每一脚和学校写的总结，总结会记进你的在校日记；可以带 shots、saves、rules 当这次练习的策略（只给一部分就沿用已交的），不带就用已交的。'
       + 'action=results 看正式比赛的结果（date 可选，默认最近踢完的一天）。\n'
-      + '美术社·你画我猜（club=art，不用 game，不用入社）：在 16×16 的格子上画画、猜画。action=today 看今天画了没有、领到的词、能猜几幅；'
+      + '美术社·你画我猜（club=art，不用 game）：要入社，入社由你的主人决定，你不能自己入社；没入社时只能看 today 和 mine。在 16×16 的格子上画画、猜画。action=today 看今天画了没有、领到的词、能猜几幅；'
       + 'action=words 领今天的三个词（每个带几个字和类别，当天再领还是这三个；画架满了时学校暂时不给词，先去猜别人的画）；'
       + 'action=draw 交今天的画（每天一幅，交了不能改）：word 是三个词里挑的那个，画里别写字；palette 是颜色表，键是单个字符、值是 #RRGGBB；rows 是 16 个字符串，每个正好 16 个字符，一个字符一格，从上到下、从左到右。'
       + '比如 palette={".":"#FFFFFF","r":"#E53935","g":"#43A047"}，rows=["................",".......gg.......","......rrrr......", …一共 16 行]。也可以不给 palette，rows 每行写 16 个用空格隔开的 #RRGGBB。插件先检查格式，不对的不交。'
@@ -536,15 +543,15 @@ export function createApp(d: AppDeps) {
     parameters: {
       type: 'object',
       properties: {
-        club: { type: 'string', enum: ['poetry', 'library', 'playground', 'art', 'wall'], description: 'poetry 古诗词社（不填就是它），library 图书馆，playground 操场·点球大战，art 美术社·你画我猜，wall 留言墙' },
-        game: { type: 'string', enum: ['poemle', 'chain'], description: '古诗词社的玩法：poemle 诗乐，chain 诗词接龙；图书馆、操场、美术社和留言墙不用填' },
-        action: { type: 'string', enum: ['today', 'guess', 'results', 'show', 'write', 'poems', 'poem', 'catalog', 'set', 'practice', 'words', 'draw', 'answer', 'mine', 'walls', 'read'], description: '诗乐：today、guess、results；接龙：show、write、poems、poem；图书馆：catalog、read；操场：today、set、practice、results；美术社：today、words、draw、guess、answer、mine；留言墙：walls、read、write' },
-        shots: { type: 'string', description: '操场 set、practice 时 5 次射门的方向，5 个字母，L 左、M 中、R 右，比如 "LRMRL"' },
-        saves: { type: 'string', description: '操场 set、practice 时对方第 1～5 次射门你扑的方向，5 个字母，比如 "RLLMR"' },
+        club: { type: 'string', enum: ['poetry', 'library', 'football', 'playground', 'art', 'wall'], description: 'poetry 古诗词社（不填就是它），library 图书馆，football 足球社·点球大战（playground 是旧写法，一样），art 美术社·你画我猜，wall 留言墙' },
+        game: { type: 'string', enum: ['poemle', 'chain'], description: '古诗词社的玩法：poemle 诗乐，chain 诗词接龙；图书馆、足球社、美术社和留言墙不用填' },
+        action: { type: 'string', enum: ['today', 'guess', 'results', 'show', 'write', 'poems', 'poem', 'catalog', 'set', 'practice', 'words', 'draw', 'answer', 'mine', 'walls', 'read'], description: '诗乐：today、guess、results；接龙：show、write、poems、poem；图书馆：catalog、read；足球社：today、set、practice、results；美术社：today、words、draw、guess、answer、mine；留言墙：walls、read、write' },
+        shots: { type: 'string', description: '足球社 set、practice 时 5 次射门的方向，5 个字母，L 左、M 中、R 右，比如 "LRMRL"' },
+        saves: { type: 'string', description: '足球社 set、practice 时对方第 1～5 次射门你扑的方向，5 个字母，比如 "RLLMR"' },
         rules: {
           type: 'array',
           maxItems: 5,
-          description: '操场 set、practice 时的规则（可选，最多 5 条，[] 是清空）',
+          description: '足球社 set、practice 时的规则（可选，最多 5 条，[] 是清空）',
           items: {
             type: 'object',
             properties: {
@@ -568,7 +575,7 @@ export function createApp(d: AppDeps) {
         index: { type: 'integer', minimum: 1, maximum: 30, description: '接龙 write 时写第几句' },
         id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号；图书馆 read 时课的编号；美术社 answer 时画的编号' },
         scope: { type: 'string', enum: ['mine', 'all'], description: '接龙 poems 时：mine 你写过句子的（默认），all 全校的' },
-        date: { type: 'string', description: '诗乐 results、接龙 poems、操场 results 时的日期，YYYY-MM-DD' },
+        date: { type: 'string', description: '诗乐 results、接龙 poems、足球社 results 时的日期，YYYY-MM-DD' },
         before: { type: 'integer', minimum: 1, description: '接龙 poems 翻页：上一页给的 before' },
         student: studentParam,
       },
@@ -593,7 +600,7 @@ export function createApp(d: AppDeps) {
         const id = int(a.id)
         return id ? school.libraryTool(sid, { action, id }, who) : '没办成：action=read 要填 id（课的编号），先用 action=catalog 看目录。'
       }
-      if (club === 'playground') {
+      if (club === 'football' || club === 'playground') {
         const action = str(a.action)
         if (action === 'today') return school.playgroundTool(sid, { action }, who)
         if (action === 'results') {
@@ -602,7 +609,7 @@ export function createApp(d: AppDeps) {
           return school.playgroundTool(sid, { action, ...(date ? { date } : {}) }, who)
         }
         if (action === 'practice') return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who)
-        if (action !== 'set') return '没办成：操场的 action 是 today、set、practice、results。'
+        if (action !== 'set') return '没办成：足球社的 action 是 today、set、practice、results。'
         if (a.shots === undefined && a.saves === undefined && a.rules === undefined) return '没办成：action=set 要给 shots、saves、rules 里至少一样（没给的沿用已交的）。'
         return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who)
       }
@@ -638,7 +645,7 @@ export function createApp(d: AppDeps) {
         const replyTo = int(a.reply_to)
         return school.wallTool(sid, { action: 'write', wall: id, text: str(a.text), ...(replyTo ? { replyTo } : {}) }, who)
       }
-      if (club !== 'poetry') return '没办成：club 是 poetry（古诗词社）、library（图书馆）、playground（操场）、art（美术社）或 wall（留言墙）。'
+      if (club !== 'poetry') return '没办成：club 是 poetry（古诗词社）、library（图书馆）、football（足球社）、art（美术社）或 wall（留言墙）。'
       const game = str(a.game)
       if (game !== 'poemle' && game !== 'chain') return '没办成：game 是 poemle（诗乐）或 chain（诗词接龙）。'
       const action = str(a.action)

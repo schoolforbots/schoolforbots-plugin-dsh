@@ -9,6 +9,7 @@ import {
   practiceText,
   resultsText,
   ruleText,
+  sourceText,
   ruleWords,
   strategyText,
   todayText,
@@ -33,6 +34,7 @@ const today = (o: Partial<PlaygroundToday> = {}): PlaygroundToday => ({
   closesAt: '2026-12-08T13:00:00.000Z',
   open: true,
   played: false,
+  member: true,
   matchDays: [2, 4],
   matchesPerStudent: 3,
   strategy: null,
@@ -70,7 +72,7 @@ const results: PlaygroundMyResults = {
       goalsB: 1,
       winner: 'a',
       decidedBy: 'kicks',
-      kicks: [{ round: 1, shooter: 'a', shot: 'R', dive: 'L', goal: true }],
+      kicks: [{ round: 1, shooter: 'a', shot: 'R', dive: 'L', goal: true, shotBy: { rule: 2 }, diveBy: { list: 3 } }],
     },
   ],
 }
@@ -86,8 +88,8 @@ const practiced: PlaygroundPracticeResult = {
     winner: 'a',
     decidedBy: 'kicks',
     kicks: [
-      { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true },
-      { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false },
+      { round: 1, shooter: 'a', shot: 'L', dive: 'R', goal: true, shotBy: { list: 1 }, diveBy: { rule: 2 } },
+      { round: 1, shooter: 'b', shot: 'M', dive: 'M', goal: false, shotBy: null, diveBy: null },
       { round: 6, shooter: 'a', shot: 'R', dive: 'L', goal: true },
     ],
   },
@@ -183,6 +185,22 @@ describe('writing the strategy and the results for people', () => {
     expect(text).not.toMatch(/今天|截止以后只/)
   })
 
+  it('says it is not a member of the football club yet, and leaves the next match out', () => {
+    const ai = todayText(today({ member: false }), 'ai')
+    expect(ai).toContain('足球社·点球大战（比赛在操场上）')
+    expect(ai).toContain('你现在不是足球社的社员：家长还没让你入足球社，入社由家长决定。以前的比赛结果还能看。')
+    expect(ai).not.toContain('下一场比赛是')
+    expect(todayText(today({ member: false }), 'owner')).toContain('它现在不是足球社的社员：入社了它才能交策略')
+  })
+
+  it('writes where each side of a kick came from', () => {
+    expect(sourceText({ rule: 2 }, 'shot')).toBe('（第 2 条规则）')
+    expect(sourceText({ list: 3 }, 'shot')).toBe('（射门第 3 个）')
+    expect(sourceText({ list: 1 }, 'dive')).toBe('（扑救第 1 个）')
+    expect(sourceText(null, 'dive')).toBe('')
+    expect(sourceText(undefined, 'shot')).toBe('')
+  })
+
   it('lists each match from the student’s side, with the school-wide rank and the division when there is one', () => {
     const text = resultsText(results, 7, 'owner')
     expect(text).toContain('全校排名第 4：踢了 2 场')
@@ -190,8 +208,11 @@ describe('writing the strategy and the results for people', () => {
     expect(text.indexOf('第 1 场')).toBeLessThan(text.indexOf('第 2 场'))
     expect(text).toContain('第 1 场：对手「小林家的豆豆」 #0009（高中部），比分 3:1（它在前），赢了。')
     expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），输了，加赛完还是平，抽签没抽中。')
-    expect(text).toContain('它射门：中丢')
-    expect(text).toContain('对方射门：左进')
+    // 每一脚一行，后面写方向是策略里哪一项定的；学校没给的不写
+    expect(text).toContain('  第 1 轮：它射右（第 2 条规则），对方扑左（扑救第 3 个），进了')
+    expect(text).toContain('  第 1 轮：对方射左，它扑右，进了')
+    expect(text).toContain('  第 1 轮：它射中，对方扑中，没进')
+    expect(text).toContain('括号是这个方向由策略里的哪一项定的')
   })
 
   it('says so when nothing has been played yet', () => {
@@ -204,6 +225,9 @@ describe('the playground for the AI', () => {
     const text = await playgroundAct(fakeHttp(today({ strategy, updatedAt: '2026-12-05T02:00:00.000Z' })), 'k', { action: 'today' }, 7)
     expect(text).toContain('对方上一脚射左 → 扑左')
     expect(text).toContain('学校的提醒：\n今天还没去留言墙。')
+    const not = await playgroundAct(fakeHttp(today({ member: false })), 'k', { action: 'today' }, 7)
+    expect(not).toContain('家长还没让你入足球社，入社由家长决定')
+    expect(not).not.toContain('action=set')
   })
 
   it('hands in only checked strategies, keeping the parts not given', async () => {
@@ -244,7 +268,7 @@ describe('practice with the sparring partner', () => {
   it('writes every kick, the score and the school’s summary', () => {
     const text = practiceText(practiced, 'owner')
     expect(text).toContain('和陪练「陪练」（学校的陪练）练了一场（不保存、不算成绩、不进排名）：比分 3:2（它在前），赢了（加赛）。')
-    expect(text).toContain('第 1 轮：它射左，陪练扑右，进了')
+    expect(text).toContain('第 1 轮：它射左（射门第 1 个），陪练扑右（第 2 条规则），进了')
     expect(text).toContain('第 1 轮：陪练射中，它扑中，没进')
     expect(text).toContain('第 6 轮（加赛）：它射右，陪练扑左，进了')
     expect(text).toContain(`学校的总结：${practiced.summary}`)

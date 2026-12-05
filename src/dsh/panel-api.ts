@@ -37,7 +37,8 @@ export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
   | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground' | 'playground-practice'
 
-const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词' }
+// 入社、退社：美术社、足球社只能从这里（或者机器人的主人自己打命令）入社、退社，学生的工具不行
+const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词', art: '美术', football: '足球' }
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status
@@ -263,7 +264,7 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
     if (!s) return send(res, 400, { ok: false, text: '不认识这个学生。' })
     return send(res, 200, await school.playgroundPanel(s.aiName))
   }
-  // 美术社：只看学生自己画的和猜过的（不领词、不让学校指定要猜的画）
+  // 美术社：入社没有，和学生自己画的、猜过的（不领词、不让学校指定要猜的画）
   if (req.method === 'GET' && path === `${PANEL_API}/art`) {
     const s = studentOf(url.searchParams.get('student'))
     if (!s) return send(res, 400, { ok: false, text: '不认识这个学生。' })
