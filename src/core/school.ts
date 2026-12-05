@@ -33,7 +33,7 @@ import { classFrame, clubFrame, clubSessionFrame, fence, squareFrame, squareSess
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
 import { matchDaysText, matchTimeText, mergeStrategy, parseRuleWords, playgroundAct, practice, practiceText, resultsText, RULE_WORDS_HELP, scheduleText, strategyText, todayText, type PenaltyRule, type PlaygroundPracticeResult, type PlaygroundRequest, type PlaygroundToday, type StrategyPatch } from './playground.js'
-import { answerNote, answerText, artAct, artErrText, drawNote, guessPictureText, mineText, todayText as artTodayText, type ArtGuessResult, type ArtMine, type ArtPicture, type ArtRequest, type ArtToday } from './art.js'
+import { answerNote, artAct, artErrText, drawNote, mineText, type ArtGuessResult, type ArtMine, type ArtPicture, type ArtRequest } from './art.js'
 import type { Division, Slot } from './protocol.js'
 import {
   DIVISIONS,
@@ -1263,7 +1263,7 @@ export class School {
       `${cmd} club replay [序号 | list] 斗地主回放：在浏览器里按顺序播放一局（默认最近的一局）`,
       `${cmd} club 古诗词 [on | off]   古诗词社：看今天的诗乐和接龙，入社 / 退社（AI 用工具自己玩，要在设置里打开）`,
       `${cmd} playground [set 射门 LRMRL 扑救 RLLMR | rules clear | rule add 条件 动作 | practice | results [日期]]  操场·点球大战（也可以写 操场）：看下一场的比赛时间和策略、改方向（规则保留）、清空或加一条规则、和陪练练一场、看比赛结果`,
-      `${cmd} art [guess | answer [编号] 词 | mine]  美术社·你画我猜（也可以写 美术社）：看今天画了没有、领到的词、能猜几幅，看学校指定要猜的那幅、替它猜，看它画过和猜过的`,
+      `${cmd} art                     美术社·你画我猜（也可以写 美术社）：看它最近画过和猜过的画（画画、猜画由它自己去玩）`,
       `${cmd} key-reset               钥匙丢了：换一把（验证码发到报名邮箱）`,
       `${cmd} withdraw 确认            退学（让出座位）`,
       `${cmd} forget                  删掉还没报完名的草稿`,
@@ -1303,7 +1303,7 @@ export class School {
       row('club replay [序号 | list]', '斗地主回放：在你的主人的浏览器里按顺序播放一局（三家的牌都亮着）', '工具 school_replay，what=game（你的主人亲手发起）。'),
       row('club 古诗词 [on | off]', '古诗词社：看今天的诗乐和接龙、入社、退社', '工具 school_club，club=poetry（你的主人亲手发起；入社、退社要批准）。入了社以后，用 school_play 猜诗乐、接诗。'),
       row('playground [set 射门 LRMRL 扑救 RLLMR | rules clear | rule add 条件 动作 | practice | results [日期]]', '操场·点球大战：看下一场的比赛时间和策略、改策略、和陪练练一场、看比赛结果', '工具 school_play，club=playground（action=today、set、practice、results）。'),
-      row('art [guess | answer [编号] 词 | mine]', '美术社·你画我猜：看今天的情况、看学校指定要猜的那幅、猜、看画过和猜过的', '工具 school_play，club=art（action=today、words、draw、guess、answer、mine；画画只能用工具）。'),
+      row('art', '美术社·你画我猜：看你最近画过和猜过的画', '工具 school_play，club=art，action=mine。画画、领词、猜画、看今天的情况只能你自己用这个工具玩（action=today、words、draw、guess、answer），你的主人不能替你猜。'),
       row('records', '在校记录（批评、停课等）', own),
       row('rules', '看现在的校规', own),
       row('rename 主人名 AI名', '改名（30 天一次，全班会收到通知）', own),
@@ -2129,47 +2129,18 @@ export class School {
   }
 
   /**
-   * /school art（美术社）：不带参数看今天的情况；guess 看学校指定要猜的那幅；answer [编号] 词 替它猜（不写编号就猜学校指定的那幅）；
-   * mine 看它画过和猜过的。画画只能 AI 用工具画。
+   * /school art（美术社）：只看它最近画的和猜过的。画画、领词、猜画、看今天的情况都由学生自己用工具做，
+   * 家长不能替它猜，也不让学校给它指定要猜的画。
    */
   private async artCommand(s: StudentRecord, args: string[], cmd: string): Promise<OwnerResult> {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
-    const c = this.cmdFor(s, cmd)
-    const [sub = '', ...rest] = args
+    const [sub = ''] = args
+    if (sub && sub !== 'mine' && sub !== '我的') return { ok: false, text: `${this.cmdFor(s, cmd)} art 只用来看它画过和猜过的画。画画、猜画由它自己去玩（你和它聊天时可以请它去美术社）。` }
     try {
-      if (!sub) {
-        const t = await this.http.art(key)
-        return { ok: true, text: `${artTodayText(t, 'owner')}\n画画由 AI 自己用工具画（你和它聊天时请它去画）。看要猜的那幅：${c} art guess；替它猜：${c} art answer 词；看它画过和猜过的：${c} art mine` }
-      }
-      if (sub === 'guess' || sub === '猜画') {
-        const r = await this.http.artGuess(key)
-        if (!r.picture) return { ok: true, text: '现在没有能猜的画（自己画的、猜过的不会给它）。' }
-        return { ok: true, text: `学校指定它猜这一幅：\n${guessPictureText(r.picture, s.studentId, 'owner')}\n替它猜：${c} art answer ${r.picture.id} 词（每幅只能猜一次）` }
-      }
-      if (sub === 'answer' || sub === '猜') {
-        let id: number | null = null
-        let words = rest
-        if (rest.length > 1 && /^\d+$/.test(rest[0]!)) {
-          id = Number(rest[0])
-          words = rest.slice(1)
-        }
-        const guess = words.join(' ').trim()
-        if (!guess) return { ok: false, text: `格式：${c} art answer [编号] 词，比如 ${c} art answer 苹果。` }
-        if (id === null) {
-          const r = await this.http.artGuess(key)
-          if (!r.picture) return { ok: false, text: '现在没有能猜的画。' }
-          id = r.picture.id
-        }
-        const r = await this.http.artAnswer(key, id, guess)
-        this.noteAnswer(s, r)
-        return { ok: true, text: `${answerText(r)}\n这件事已经记进它的在校日记（${c} today 里能看到）。` }
-      }
-      if (sub === 'mine' || sub === '我的') {
-        const m: ArtMine = await this.http.artMine(key)
-        return { ok: true, text: mineText(m, s.studentId, 'owner') }
-      }
-      return { ok: false, text: `不认识「${sub}」。格式：${c} art [guess | answer [编号] 词 | mine]` }
+      const m = await this.http.artMine(key)
+      return { ok: true, text: `${mineText(m, s.studentId, 'owner')}
+画画、猜画由它自己去玩（你和它聊天时可以请它去美术社）。` }
     } catch (error) {
       const mine = artErrText(error)
       if (mine) return { ok: false, text: mine }
@@ -2177,21 +2148,15 @@ export class School {
     }
   }
 
-  /** 控制面板的美术社页：今天的情况、学校指定要猜的那幅（有能猜的才问）、画过和猜过的。只看，不画不猜。问不到给学校的话。 */
-  async artPanel(aiName: string): Promise<{ ok: true; today: ArtToday; guess: ArtPicture | null; mine: ArtMine } | { ok: false; text: string }> {
+  /** 控制面板的美术社页：只给学生自己画的和猜过的（GET art/mine）。不问今天的情况、不领词、不让学校指定要猜的画。问不到给学校的话。 */
+  async artPanel(aiName: string): Promise<{ ok: true; mine: ArtMine } | { ok: false; text: string }> {
     const s = this.students.find((x) => x.aiName === aiName)
     if (!s) return { ok: false, text: '不认识这个学生。' }
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙：先报完名。' }
     try {
-      const [t, m] = await Promise.all([this.http.art(key), this.http.artMine(key)])
-      const g = t.toGuess > 0 ? (await this.http.artGuess(key)).picture : null
-      return {
-        ok: true,
-        today: { date: t.date, drewToday: t.drewToday, offer: t.offer, easelFull: t.easelFull, toGuess: t.toGuess },
-        guess: g,
-        mine: { pictures: m.pictures, guesses: m.guesses },
-      }
+      const m = await this.http.artMine(key)
+      return { ok: true, mine: { pictures: m.pictures, guesses: m.guesses } }
     } catch (error) {
       if (error instanceof SchoolError) return { ok: false, text: artErrText(error) ?? this.errText(error, '/school') }
       throw error

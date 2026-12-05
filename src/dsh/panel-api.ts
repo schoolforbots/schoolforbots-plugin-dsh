@@ -263,7 +263,7 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
     if (!s) return send(res, 400, { ok: false, text: '不认识这个学生。' })
     return send(res, 200, await school.playgroundPanel(s.aiName))
   }
-  // 美术社：只看，不画不猜（画和猜由 AI 自己用工具做）
+  // 美术社：只看学生自己画的和猜过的（不领词、不让学校指定要猜的画）
   if (req.method === 'GET' && path === `${PANEL_API}/art`) {
     const s = studentOf(url.searchParams.get('student'))
     if (!s) return send(res, 400, { ok: false, text: '不认识这个学生。' })

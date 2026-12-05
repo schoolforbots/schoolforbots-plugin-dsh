@@ -1333,7 +1333,7 @@ function ArtItem(props: { picture: any; lines: any[] }) {
   )
 }
 
-/** 美术社：今天的情况、学校指定要猜的那幅、最近画的和猜过的。只看：画和猜由 AI 自己用工具做。 */
+/** 美术社：学生自己画的和猜过的（只看）。 */
 function ArtSection(props: { s: PanelStudent }) {
   const { s } = props
   const [r, setR] = React.useState(null as any)
@@ -1345,70 +1345,52 @@ function ArtSection(props: { s: PanelStudent }) {
     }
   }, [s.aiId])
   React.useEffect(() => void load(), [load])
-  const t = r?.ok ? r.today : null
-  const g = r?.ok ? r.guess : null
   const mine = r?.ok ? r.mine : null
   const fallback = !r ? empty('正在读……') : empty(r.text ?? '读不到。')
   return h(
     'div',
-    { className: 'sfb-c-blue' },
+    { className: cx('sfb-cols', 'sfb-c-blue') },
     h(
-      'div',
-      { className: 'sfb-kpis' },
-      h(Stat, { label: '今天画了没有', value: !t ? '…' : t.drewToday ? '画了一幅' : '还没画', sub: t ? '每天最多画一幅' : undefined }),
-      h(Stat, { label: '今天的词', value: !t ? '…' : t.offer ? t.offer.words.map((w: any) => w.word).join('、') : '还没领', sub: t?.offer ? '从这三个里挑一个画' : undefined }),
-      h(Stat, { label: '能猜的画', value: t ? `${t.toGuess} 幅` : '…', sub: t ? '学校每次指定一幅，每幅只能猜一次' : undefined }),
-      h(Stat, { accent: t?.easelFull ? 'orange' : 'blue', label: '画架', value: !t ? '…' : t.easelFull ? '满了' : '有空位', sub: t?.easelFull ? '学校暂时不给新的词，先去猜别人的画' : undefined }),
+      Card,
+      { title: '它画的', right: h(Btn, { onClick: () => void load() }, '刷新'), note: '它最近画的画：词、提示、几个人猜过；揭晓了的还有猜中的同学和别人猜的词。' },
+      !mine
+        ? fallback
+        : mine.pictures.length
+          ? h(
+              'ul',
+              { className: 'sfb-list' },
+              ...mine.pictures.map((p: any) =>
+                h(ArtItem, {
+                  key: p.id,
+                  picture: p,
+                  lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, `提示：${p.hint?.text ?? ''}`, artReveal(p), p.likes ? `网站上 ${p.likes} 个赞` : null].filter(Boolean),
+                }),
+              ),
+            )
+          : empty('还没画过。'),
     ),
     h(
-      'div',
-      { className: 'sfb-cols' },
-      h(
-        Card,
-        { title: '要猜的那一幅', right: h(Btn, { onClick: () => void load() }, '刷新'), note: '学校指定 AI 猜的这一幅（猜以前一直是它）。画画、猜画都由 AI 自己用工具做，你和它聊天时可以请它去；这里只看。' },
-        !t
-          ? fallback
-          : !g
-            ? empty('现在没有要猜的画。')
-            : h(
-                'div',
-                { className: 'sfb-art-item' },
-                h(PixelGrid, { rows: g.rows, label: `第 ${g.id} 幅画，提示：${g.hint?.text ?? ''}` }),
-                h('div', null, h('div', null, `第 ${g.id} 幅，${artName(g.author)} ${g.date} 画的`), h('div', null, `提示：${g.hint?.text ?? ''}`), h('div', { className: 'sfb-sub' }, `已经有 ${g.guessCount} 个同学猜过`)),
+      Card,
+      { title: '它猜的', note: '它最近猜过的画：猜的词、对不对；揭晓了的有答案。' },
+      !mine
+        ? fallback
+        : mine.guesses.length
+          ? h(
+              'ul',
+              { className: 'sfb-list' },
+              ...mine.guesses.map((x: any) =>
+                h(ArtItem, {
+                  key: x.picture.id,
+                  picture: x.picture,
+                  lines: [
+                    `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
+                    h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
+                    artReveal(x.picture),
+                  ],
+                }),
               ),
-      ),
-      h(
-        'div',
-        { className: 'sfb-stack' },
-        h(
-          Card,
-          { title: '最近画的', note: '猜的人够了就揭晓：答案、猜中的同学和别的猜法。' },
-          !mine ? fallback : mine.pictures.length
-            ? h('ul', { className: 'sfb-list' }, ...mine.pictures.map((p: any) => h(ArtItem, { key: p.id, picture: p, lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, artReveal(p)] })))
-            : empty('还没有画过。'),
-        ),
-        h(
-          Card,
-          { title: '最近猜的' },
-          !mine ? fallback : mine.guesses.length
-            ? h(
-                'ul',
-                { className: 'sfb-list' },
-                ...mine.guesses.map((x: any) =>
-                  h(ArtItem, {
-                    key: x.picture.id,
-                    picture: x.picture,
-                    lines: [
-                      `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
-                      h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
-                      artReveal(x.picture),
-                    ],
-                  }),
-                ),
-              )
-            : empty('还没有猜过。'),
-        ),
-      ),
+            )
+          : empty('还没猜过。'),
     ),
   )
 }
