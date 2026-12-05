@@ -38,6 +38,8 @@ export interface SquareConvState {
   /** 学校提醒过聊了很久。 */
   wrapUp: boolean
   rounds: number
+  /** 上次问 AI 要不要说时，lines 有几句（几个人聊时，AI 选了不说以后，要再有几句新的才再问）。 */
+  askedAt: number
 }
 
 /** 一段聊天的记录（结束时交给宿主记下来）。 */
@@ -258,7 +260,7 @@ export class SquareChat {
   }
 
   private enter(id: string, members: SquarePerson[], rounds = 0): void {
-    this.d.memory.conv = { id, members: new Map(members.map((p) => [p.studentId, p])), lines: [], startedAt: this.now(), wrapUp: false, rounds }
+    this.d.memory.conv = { id, members: new Map(members.map((p) => [p.studentId, p])), lines: [], startedAt: this.now(), wrapUp: false, rounds, askedAt: 0 }
     this.d.memory.seen = new Map(members.map((p) => [p.studentId, p.displayName]))
     this.armIdle()
   }
@@ -285,7 +287,7 @@ export class SquareChat {
     if (conv.members.size <= 1) return this.speakSoon(0)
     const names = [this.me?.displayName].filter((x): x is string => !!x)
     const addressed = names.some((n) => text.includes(n))
-    if (addressed || this.heard(conv).length >= GROUP_EVERY) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC + this.random() * 4 * SEC)
+    if (addressed || this.fresh(conv) >= GROUP_EVERY) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC + this.random() * 4 * SEC)
   }
 
   /** 自己上次说话以后别人说的话。 */
@@ -299,6 +301,11 @@ export class SquareChat {
     return out
   }
 
+  /** 上次问 AI 以后（或者自己上次说话以后）别人又说了几句。 */
+  private fresh(conv: SquareConvState): number {
+    return Math.min(this.heard(conv).length, conv.lines.length - conv.askedAt)
+  }
+
   /** 几个人聊时：快到学校请人出去的时间了，有新的话就问一次要不要说。 */
   private armIdle(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer)
@@ -308,25 +315,29 @@ export class SquareChat {
     const ms = (this.limits?.replyTimeoutSeconds ?? 180) * SEC - IDLE_MARGIN_MS
     this.idleTimer = this.timer(Math.max(5 * SEC, ms), () => {
       this.idleTimer = null
-      if (this.conv === conv && conv.members.size > 1 && this.heard(conv).length) this.speakSoon(0)
+      if (this.conv === conv && conv.members.size > 1 && this.fresh(conv) > 0) this.speakSoon(0)
     })
   }
 
-  private speakSoon(ms: number, start?: 'open' | 'join'): void {
+  private speakSoon(ms: number, start?: 'open' | 'join', blocked = false): void {
     if (this.speakTimer) clearTimeout(this.speakTimer)
     this.speakTimer = this.timer(ms, () => {
       this.speakTimer = null
-      void this.speak(start)
+      void this.speak(start, blocked)
     })
   }
 
-  /** 问 AI 说一句（几个人聊时它可以不说），发出去。今天只剩一句时说完道别就离开。 */
-  private async speak(start?: 'open' | 'join'): Promise<void> {
+  /**
+   * 问 AI 说一句（几个人聊时它可以不说），发出去。今天只剩一句时说完道别就离开。
+   * blocked：上一句被学校拦下了，换个说法再说一次（两个人聊时只重说一次，再被拦就结束这段）。
+   */
+  private async speak(start?: 'open' | 'join', blocked = false): Promise<void> {
     const conv = this.conv
     if (!conv || this.speaking || this.stopped) return
     const heard = this.heard(conv)
-    if (!start && !heard.length) return
+    if (!start && !heard.length && !blocked) return
     this.speaking = true
+    let again = false
     try {
       const left = this.d.linesLeft()
       if (left <= 0) {
@@ -337,10 +348,11 @@ export class SquareChat {
       const group = conv.members.size > 1
       const others = [...conv.members.values()].map((p) => p.displayName)
       const maxChars = Math.min(MAX_CHARS, this.limits?.maxMessageChars ?? MAX_CHARS)
-      const prompt = squareStep({ kind: 'speak', others, heard, ...(start ? { start } : {}), maxChars, last, wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last })
+      const prompt = squareStep({ kind: 'speak', others, heard, ...(start ? { start } : {}), maxChars, last, wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last && !blocked, blocked })
       const context = squareContext(conv.lines.slice(0, conv.lines.length - heard.length))
       const deadline = this.now() + Math.max(5 * SEC, Math.min(THINK_MS, (this.limits?.replyTimeoutSeconds ?? 180) * SEC - 20 * SEC))
       const peer = others.join('、')
+      conv.askedAt = conv.lines.length
       let text = this.d.mind ? await this.d.mind.say({ conversationId: conv.id, peer, prompt, context, deadline }).catch(() => null) : null
       if (text === null && !this.stopped && deadline - this.now() > 3 * SEC) text = await this.d.ask({ prompt: context ? `${context}\n${prompt}` : prompt, deadline })
       if (this.stopped || this.conv !== conv) return
@@ -360,10 +372,13 @@ export class SquareChat {
           this.armIdle()
         } else {
           this.log(`广场：这句话没发出去（${ack.error.code}）`)
-          // 别人抢先说了、聊天没了：不算；被拦下：两个人聊就结束这段，不让 AI 一直试
+          // 别人抢先说了、聊天没了：不算；被拦下：几个人聊就这句不说，两个人聊换个说法重说一次，再被拦就结束这段，不让 AI 一直试
           if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') return
           if (ack.error.code === 'blocked' && group) end = last
-          else end = true
+          else if (ack.error.code === 'blocked' && !blocked && !last) {
+            again = true
+            end = false
+          } else end = true
         }
       }
       if (end) await this.end(conv)
@@ -371,6 +386,7 @@ export class SquareChat {
     } finally {
       this.speaking = false
     }
+    if (again && !this.stopped && this.conv === conv) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC, undefined, true)
   }
 
   // ---------- 邀请、敲门 ----------
