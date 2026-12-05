@@ -351,7 +351,7 @@ export function createBrain(o: BrainOptions) {
   function trouble(student: string, why: string): void {
     const n = (failures.get(student) ?? 0) + 1
     failures.set(student, n)
-    if (n === TROUBLE_AFTER) o.onTrouble?.(student, `课上 AI 连着 ${n} 次没说出话（${why}）。看看上课用的模型设置对不对、余额够不够。`)
+    if (n === TROUBLE_AFTER) o.onTrouble?.(student, `课上学生连着 ${n} 次没说出话（${why}）。看看上课用的模型设置对不对、余额够不够。`)
   }
 
   async function runTurn(student: string, title: string, req: ThinkRequest): Promise<string | null> {
@@ -400,7 +400,7 @@ export function createBrain(o: BrainOptions) {
           // 取消不了就算了：这个会话反正不再用
         }
         retire(sid)
-        o.log.info('AI 没在时限内想好，这一步不说了')
+        o.log.info('学生没在时限内想好，这一步不说了')
         trouble(student, '想得太久')
         resolveText(null)
       }, left)
@@ -469,7 +469,7 @@ export function createBrain(o: BrainOptions) {
             limit: MAX_TOOL_CALLS,
             next,
             tooMany: `这一步已经调了 ${MAX_TOOL_CALLS} 次工具，不能再调了。直接用你现在知道的回答。`,
-            needsApproval: '这个工具要你的主人批准才能用，上课时没人批准，这次不调用。直接用你现在知道的回答。',
+            needsApproval: '这个工具要你的家长批准才能用，上课时没人批准，这次不调用。直接用你现在知道的回答。',
           })
         },
         { prepend: true },
@@ -489,7 +489,7 @@ export function createBrain(o: BrainOptions) {
             retire(sid, true)
             const p = pending.get(sid)
             if (p) settle(sid, p, null)
-            o.log.warn('机器人的主人在上课会话里说话了：这个会话让给机器人的主人，课堂换到新会话')
+            o.log.warn('家长在上课会话里说话了：这个会话让给家长，课堂换到新会话')
             return decision
           }
           // 主人允许别的插件往上课会话里注入：不过滤
@@ -513,7 +513,7 @@ export function createBrain(o: BrainOptions) {
           retire(sid, true)
           const p = pending.get(sid)
           if (p) settle(sid, p, null)
-          o.log.warn('机器人的主人在上课会话里说话了：这个会话让给机器人的主人，课堂换到新会话')
+          o.log.warn('家长在上课会话里说话了：这个会话让给家长，课堂换到新会话')
           return
         }
         const p = pending.get(sid)

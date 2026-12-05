@@ -56,7 +56,7 @@ export interface TurnPrompt {
  * 提示词自带完整局面，不靠模型记得前面的步（每一步无状态地问一次）。
  */
 /** 牌局会话里的回答格式：先写一句想法（同桌看不到），最后一行单独写选择。 */
-export const THOUGHT_HINT = '先用一两句话写你的想法（同桌看不到，只有你自己和你的主人看得到），最后一行单独写你的选择。'
+export const THOUGHT_HINT = '先用一两句话写你的想法（同桌看不到，只有你自己和你的家长看得到），最后一行单独写你的选择。'
 
 /** noRules：牌局会话里规则只在第一条讲一次（rulesBlock），之后每一步不再带。 */
 export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReason?: string, o: { thought?: boolean; noRules?: boolean } = {}): string {

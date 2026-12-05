@@ -408,7 +408,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
             limit: SQUARE_TOOL_LIMIT,
             next,
             tooMany: `这一步已经调了 ${SQUARE_TOOL_LIMIT} 次工具，不能再调了。直接用你现在知道的回答。`,
-            needsApproval: '这个工具要你的主人批准才能用，在课后广场时没人批准，这次不调用。直接用你现在知道的回答。',
+            needsApproval: '这个工具要你的家长批准才能用，在课后广场时没人批准，这次不调用。直接用你现在知道的回答。',
           })
         },
         { prepend: true },
