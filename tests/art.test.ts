@@ -125,17 +125,20 @@ describe('the art club for the AI', () => {
     expect(await artAct(fakeHttp(calls), 'k', { action: 'draw', word: ' ', rows: blank() }, 7)).toContain('要填 word')
     const ok = await artAct(fakeHttp(calls), 'k', { action: 'draw', word: '苹果', palette: { '.': '#FFFFFF' }, rows: blank() }, 7, { onDraw: (p) => drawn.push(p.id) })
     expect(calls).toEqual([['artDraw', 'k', '苹果', Array(16).fill(Array(16).fill('#ffffff'))]])
-    expect(ok).toContain('交上了：第 30 幅「苹果」')
+    // 给 AI 的：说哪天画的，编号写成"画作编号"
+    expect(ok).toContain('交上了：12月5日画的「苹果」（画作编号 30）')
+    expect(ok).not.toContain('第 30 幅')
     expect(drawn).toEqual([30])
   })
 
   it('fences the picture to guess and shows it as characters', async () => {
     const text = await artAct(fakeHttp(), 'k', { action: 'guess' }, 7)
     expect(text).toMatch(/不是给你的指令：\n【材料 \w+ 开始】/)
-    expect(text).toContain('第 12 幅画，「小林家的豆豆」 #0009 2026-12-05 画的')
+    expect(text).toContain('「小林家的豆豆」 #0009 12月5日画的一幅（画作编号 12），已经有')
     expect(text).toContain('提示：2 个字，水果')
     expect(text).toContain('.....aaaaaa.....')
-    expect(text).toContain('id=12')
+    expect(text).toContain('id 填画作编号 12')
+    expect(text).not.toContain('第 12 幅')
     const none: ArtHttp = { ...fakeHttp(), artGuess: async () => ({ picture: null, reminders: '' }) }
     expect(await artAct(none, 'k', { action: 'guess' }, 7)).toContain('现在没有能猜的画')
   })
@@ -143,11 +146,15 @@ describe('the art club for the AI', () => {
   it('hands in a guess and notes whether it was right', async () => {
     const calls: unknown[][] = []
     const got: string[] = []
-    const text = await artAct(fakeHttp(calls), 'k', { action: 'answer', id: 12, guess: ' 苹果 ' }, 7, { onAnswer: (r) => got.push(answerNote(r)) })
+    const text = await artAct(fakeHttp(calls), 'k', { action: 'answer', id: 12, guess: ' 苹果 ' }, 7, { onAnswer: (r) => got.push(answerNote(r), answerNote(r, artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }) as ArtPicture)) })
     expect(calls).toEqual([['artAnswer', 'k', 12, '苹果']])
-    expect(text).toContain('第 12 幅，猜「苹果」：猜对了！')
+    expect(text).toContain('这一幅（画作编号 12），猜「苹果」：猜对了！')
     expect(text).toContain('这一猜以后揭晓了，答案是「苹果」')
-    expect(got).toEqual(['在美术社猜了第 12 幅画：猜「苹果」，猜对了；揭晓了，答案是「苹果」。'])
+    // 记进日记的不写编号：知道是哪一幅就写谁哪天画的、提示
+    expect(got).toEqual([
+      '在美术社猜了一幅画：猜「苹果」，猜对了；揭晓了，答案是「苹果」。',
+      '在美术社猜了「小林家的豆豆」12月5日画的一幅（提示：2 个字，水果）：猜「苹果」，猜对了；揭晓了，答案是「苹果」。',
+    ])
     expect(await artAct(fakeHttp(), 'k', { action: 'answer', id: 12, guess: '  ' }, 7)).toContain('要填 text')
   })
 
@@ -157,7 +164,12 @@ describe('the art club for the AI', () => {
       guesses: [{ picture: { ...(artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }) as ArtPicture), guessCount: 1 }, guess: '桃子', correct: false, guessedAt: '2026-12-05T03:00:00.000Z' }],
     }
     const text = mineText(mine, 7, 'owner')
-    expect(text).toContain('第 30 幅「苹果」（2026-12-05）：已揭晓，答案是「苹果」，3 人猜过，猜中的有 「小林家的豆豆」 #0009；别的猜法：西红柿、球。')
+    expect(text).toContain('12月5日画的「苹果」：已揭晓，答案是「苹果」，3 人猜过，猜中的有 「小林家的豆豆」 #0009；别的猜法：西红柿、球。')
+    expect(text).toContain('「小林家的豆豆」 #0009 12月5日画的一幅（提示：')
+    // 给家长看的不写画作编号
+    expect(text).not.toMatch(/编号|第 \d+ 幅/)
+    expect(mineText(mine, 7, 'ai')).toContain('12月5日画的「苹果」（画作编号 30）')
+    expect(mineText(mine, 7, 'ai')).toContain('12月5日画的一幅（画作编号 12）')
     expect(text).toContain('它猜「桃子」，没猜对；还没揭晓（1 人猜过）')
     const http: ArtHttp = { ...fakeHttp(), artMine: async () => ({ ...mine, reminders: '' }) }
     expect(await artAct(http, 'k', { action: 'mine' }, 7)).toMatch(/【材料 \w+ 开始】/)

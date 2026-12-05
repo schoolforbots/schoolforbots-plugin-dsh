@@ -2281,7 +2281,7 @@ export class School {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return '没办成：还没有钥匙。'
     try {
-      return await artAct(this.watchMember(s), key, req, s.studentId, { onDraw: (p) => this.noteDraw(s, p), onAnswer: (r) => this.noteAnswer(s, r) })
+      return await artAct(this.watchMember(s), key, req, s.studentId, { onDraw: (p) => this.noteDraw(s, p), onGuess: (p) => this.artGuessing.set(s.aiId, p), onAnswer: (r) => this.noteAnswer(s, r) })
     } catch (error) {
       if (error instanceof SchoolError) {
         const mine = this.memberClubErr(s, ART, error) ?? artErrText(error)
@@ -2297,8 +2297,12 @@ export class School {
     this.save()
   }
 
+  /** 每个学生最近领到的要猜的那一幅（不存档）：猜完记日记时说是谁哪天画的。 */
+  private readonly artGuessing = new Map<string, ArtPicture>()
+
   private noteAnswer(s: StudentRecord, r: ArtGuessResult): void {
-    addNotice(s.diary, answerNote(r))
+    addNotice(s.diary, answerNote(r, this.artGuessing.get(s.aiId)))
+    this.artGuessing.delete(s.aiId)
     this.save()
   }
 

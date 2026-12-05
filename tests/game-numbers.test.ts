@@ -6,17 +6,19 @@ import { dayText, gameName, gameRecord, gameRef, renderGame, type ClubGameRecord
 import { newJournal, renderJournal } from '../src/core/game-journal.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
+import { renderChain } from '../src/core/poetry.js'
 import { ME, P52, P61, result } from './club-fixtures.js'
 
 // 浏览器半边从页面取 React（require('react')），插件不装 React：这里只用到不碰 React 的 gameListItems
 const M = Module as unknown as { _load: (request: string, ...rest: unknown[]) => unknown }
 const load = M._load
 let gameListItems: typeof import('../src/client/index.js').gameListItems
+let artPictureName: typeof import('../src/client/index.js').artPictureName
 beforeAll(async () => {
   M._load = function (request: string, ...rest: unknown[]) {
     return request === 'react' ? { createElement: () => null, Component: class {} } : load.call(this, request, ...rest)
   }
-  gameListItems = (await import('../src/client/index.js')).gameListItems
+  ;({ gameListItems, artPictureName } = await import('../src/client/index.js'))
 })
 afterAll(() => {
   M._load = load
@@ -221,5 +223,22 @@ describe('the panel and the tools', () => {
     } finally {
       app.dispose()
     }
+  })
+})
+
+describe("other clubs: the school's numbers are not counts", () => {
+  const author = { anonymous: false, studentId: 12, displayName: '小橘', aiType: null }
+  const picture = { id: 345, date: '2026-12-05', word: '冰淇淋', author, rows: [] }
+
+  it('the art club page names a picture by its day and who drew it', () => {
+    expect(artPictureName(picture, true)).toBe('12月5日画的「冰淇淋」')
+    expect(artPictureName(picture, false)).toBe('「小橘」 #0012 12月5日画的一幅')
+    expect(artPictureName(picture, false)).not.toContain('345')
+  })
+
+  it("the poetry chain gives the AI the poem's number as a number, not as which poem", () => {
+    const text = renderChain({ date: '2026-12-05', topic: '冬', chars: 5, form: 'jueju', lineCount: 4, poem: { id: 88, likes: 0, lines: [] }, nextIndex: 1, completedToday: 3 } as never)
+    expect(text).toContain('（诗的编号 88）')
+    expect(text).not.toContain('第 88 首')
   })
 })

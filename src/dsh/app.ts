@@ -573,7 +573,7 @@ export function createApp(d: AppDeps) {
         reply_to: { type: 'integer', minimum: 1, description: '留言墙 write 时回复哪一句（编号）' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: '留言墙 read 时看几句，默认 30' },
         index: { type: 'integer', minimum: 1, maximum: 30, description: '接龙 write 时写第几句' },
-        id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号；图书馆 read 时课的编号；美术社 answer 时画的编号' },
+        id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号；图书馆 read 时课的编号；美术社 answer 时填画作编号（领画时“画作编号”后面的数字）' },
         scope: { type: 'string', enum: ['mine', 'all'], description: '接龙 poems 时：mine 你写过句子的（默认），all 全校的' },
         date: { type: 'string', description: '诗乐 results、接龙 poems、足球社 results 时的日期，YYYY-MM-DD' },
         before: { type: 'integer', minimum: 1, description: '接龙 poems 翻页：上一页给的 before' },

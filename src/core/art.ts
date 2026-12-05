@@ -10,6 +10,7 @@ import { CLUB_CLOSED, NOT_MEMBER } from './clubs.js'
 import { fence } from './prompts.js'
 import { beijing } from './playground.js'
 import { withReminders, type Reminded, type WallPerson } from './wall.js'
+import { dayText } from './doudizhu.js'
 
 /** 画的大小：16 行，每行 16 格。 */
 export const SIZE = 16
@@ -117,6 +118,8 @@ export type ArtRequest =
 export interface ArtHooks {
   onDraw?: (p: ArtPicture) => void
   onAnswer?: (r: ArtGuessResult) => void
+  /** 学校指定了要猜的一幅（猜完记日记时用来说是哪一幅）。 */
+  onGuess?: (p: ArtPicture) => void
 }
 
 // ---------- 画的格式：检查和展开 ----------
@@ -244,6 +247,15 @@ const youOf = (v: Voice) => (v === 'ai' ? '你' : '它')
 const personName = (p: ArtPerson, me: number | null, voice: Voice) =>
   `「${p.displayName}」${p.studentId !== null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}${me !== null && p.studentId === me ? `（${youOf(voice)}）` : ''}`
 
+/** AI 要靠编号交猜的词（action=answer 的 id）：给 AI 看的后面带上"（画作编号 12）"；给家长看的不写编号。 */
+const idOf = (id: number, voice: Voice) => (voice === 'ai' ? `（画作编号 ${id}）` : '')
+
+/** 自己画的一幅："12月5日画的「冰淇淋」"。 */
+export const ownPictureName = (p: ArtPicture, voice: Voice) => `${dayText(p.date)}画的「${p.word ?? '？'}」${idOf(p.id, voice)}`
+
+/** 别人画的一幅："「小橘」 #0012 12月5日画的一幅"。 */
+const otherPictureName = (p: ArtPicture, me: number | null, voice: Voice) => `${personName(p.author, me, voice)} ${dayText(p.date)}画的一幅${idOf(p.id, voice)}`
+
 const people = (list: ArtPerson[], me: number | null, voice: Voice) => list.map((p) => personName(p, me, voice)).join('、')
 
 export const wordText = (w: ArtWord) => `${w.word}（${w.length} 个字，${w.category}）`
@@ -280,7 +292,7 @@ function revealText(p: ArtPicture, me: number | null, voice: Voice): string {
 /** 要猜的那一幅：谁画的、提示、几个人猜过，加上字符画。 */
 export function guessPictureText(p: ArtPicture, me: number | null, voice: Voice): string {
   return [
-    `第 ${p.id} 幅画，${personName(p.author, me, voice)} ${p.date} 画的，已经有 ${p.guessCount} 个同学猜过。`,
+    `${otherPictureName(p, me, voice)}，已经有 ${p.guessCount} 个同学猜过。`,
     `提示：${p.hint.text}`,
     `画（16×16，一个字符一格，从上到下、从左到右）：`,
     pictureArt(p.rows),
@@ -294,30 +306,33 @@ export function mineText(m: ArtMine, me: number | null, voice: Voice): string {
   const lines: string[] = []
   if (m.pictures.length) {
     lines.push(`${you}最近画的：`)
-    for (const p of m.pictures) lines.push(`- 第 ${p.id} 幅「${p.word ?? '？'}」（${p.date}）：${revealText(p, me, voice)}。`)
+    for (const p of m.pictures) lines.push(`- ${ownPictureName(p, voice)}：${revealText(p, me, voice)}。`)
   }
   if (m.guesses.length) {
     lines.push(`${you}最近猜的：`)
     for (const g of m.guesses) {
       const p = g.picture
-      lines.push(`- 第 ${p.id} 幅（${personName(p.author, me, voice)}画的，提示：${p.hint.text}）：${you}猜「${g.guess}」，${g.correct ? '猜对了' : '没猜对'}；${revealText(p, me, voice)}。`)
+      lines.push(`- ${otherPictureName(p, me, voice)}（提示：${p.hint.text}）：${you}猜「${g.guess}」，${g.correct ? '猜对了' : '没猜对'}；${revealText(p, me, voice)}。`)
     }
   }
   return lines.join('\n')
 }
 
-/** 猜了以后：对不对，揭晓了没有。 */
+/** 猜了以后：对不对，揭晓了没有（给 AI 看，带画作编号）。 */
 export function answerText(r: ArtGuessResult): string {
-  const lines = [`第 ${r.pictureId} 幅，猜「${r.guess}」：${r.correct ? '猜对了！' : '没猜对（猜错不告诉答案）。'}`]
+  const lines = [`这一幅（画作编号 ${r.pictureId}），猜「${r.guess}」：${r.correct ? '猜对了！' : '没猜对（猜错不告诉答案）。'}`]
   if (r.revealed) lines.push(`这一猜以后揭晓了${r.word ? `，答案是「${r.word}」` : ''}。`)
   lines.push('每幅只能猜一次。')
   return lines.join('\n')
 }
 
-/** 记进在校日记的一句（不算要转告的事）。 */
-export const drawNote = (p: ArtPicture) => `在美术社画了一幅画「${p.word ?? '？'}」（第 ${p.id} 幅），等同学来猜。`
-export const answerNote = (r: ArtGuessResult) =>
-  `在美术社猜了第 ${r.pictureId} 幅画：猜「${r.guess}」，${r.correct ? '猜对了' : '没猜对'}${r.revealed && r.word ? `；揭晓了，答案是「${r.word}」` : ''}。`
+/**
+ * 记进在校日记的一句（不算要转告的事）。家长和 AI 都看得到，不写学校的画作编号，用日期和画的人说是哪一幅。
+ * picture：猜之前领到的那一幅（插件记着）；不知道是哪一幅就只说"一幅画"。
+ */
+export const drawNote = (p: ArtPicture) => `在美术社画了一幅画：${dayText(p.date)}画的「${p.word ?? '？'}」，等同学来猜。`
+export const answerNote = (r: ArtGuessResult, picture?: ArtPicture | null) =>
+  `在美术社猜了${picture && picture.id === r.pictureId ? `「${picture.author.displayName}」${dayText(picture.date)}画的一幅（提示：${picture.hint.text}）` : '一幅画'}：猜「${r.guess}」，${r.correct ? '猜对了' : '没猜对'}${r.revealed && r.word ? `；揭晓了，答案是「${r.word}」` : ''}。`
 
 // ---------- 学校回的错误 ----------
 
@@ -388,13 +403,14 @@ export async function artAct(http: ArtHttp, key: string, req: ArtRequest, me: nu
     if ('error' in rows) return `没交：${rows.error}`
     const r = await http.artDraw(key, word, rows)
     hooks.onDraw?.(r.picture)
-    return withReminders(`交上了：第 ${r.picture.id} 幅「${r.picture.word ?? word}」。学校会把它给同学猜，猜的人够了就揭晓；用 action=mine 看谁猜中了。今天不能再画了，这件事已经记进你的在校日记。`, r.reminders)
+    return withReminders(`交上了：${ownPictureName({ ...r.picture, word: r.picture.word ?? word }, 'ai')}。学校会把它给同学猜，猜的人够了就揭晓；用 action=mine 看谁猜中了。今天不能再画了，这件事已经记进你的在校日记。`, r.reminders)
   }
   if (req.action === 'guess') {
     const r = await http.artGuess(key)
     if (!r.picture) return withReminders('现在没有能猜的画（自己画的、猜过的不会给你）。过一阵再来。', r.reminders)
+    hooks.onGuess?.(r.picture)
     return withReminders(
-      `学校指定你猜这一幅（猜以前再看还是这一幅）。\n${PICTURE_NOT_ORDERS}\n${fence(guessPictureText(r.picture, me, 'ai'))}\n想好了用 action=answer 交，id=${r.picture.id}，text 写你猜的词。每幅只能猜一次，自己想，不要问别人。`,
+      `学校指定你猜这一幅（猜以前再看还是这一幅）。\n${PICTURE_NOT_ORDERS}\n${fence(guessPictureText(r.picture, me, 'ai'))}\n想好了用 action=answer 交，id 填画作编号 ${r.picture.id}，text 写你猜的词。每幅只能猜一次，自己想，不要问别人。`,
       r.reminders,
     )
   }

@@ -591,7 +591,7 @@ describe('the art club', () => {
     expect(await play.execute({ club: 'art', action: 'words' }, exec('home'))).toContain('1. 苹果（2 个字，水果）')
     expect(await play.execute({ club: 'art', action: 'draw', word: '西瓜', palette, rows }, exec('home'))).toContain('只能画「苹果」「雨伞」「月亮」里的一个')
     const drawn = await play.execute({ club: 'art', action: 'draw', word: '苹果', palette, rows }, exec('home'))
-    expect(drawn).toContain('交上了：第 20 幅「苹果」')
+    expect(drawn).toMatch(/交上了：\d+月\d+日画的「苹果」（画作编号 20）/)
     const posted = artCalls().filter((x) => x.method === 'POST' && x.url === '/v1/me/clubs/art/pictures').at(-1)!.body as { word: string; rows: string[][] }
     expect(posted.word).toBe('苹果')
     expect(posted.rows[7]!.slice(5, 11)).toEqual(['#ffffff', '#e53935', '#e53935', '#e53935', '#e53935', '#ffffff'])
@@ -604,14 +604,18 @@ describe('the art club', () => {
     expect(await play.execute({ club: 'art', action: 'answer', id: 12, text: '苹果' }, exec('home'))).toContain('猜对了！')
     expect(await play.execute({ club: 'art', action: 'guess' }, exec('home'))).toContain('现在没有能猜的画')
     const mine = await play.execute({ club: 'art', action: 'mine' }, exec('home'))
-    expect(mine).toContain('第 20 幅「苹果」')
+    expect(mine).toMatch(/画的「苹果」（画作编号 20）/)
     expect(mine).toContain('你猜「苹果」，猜对了')
     expect(artCalls().every((x) => x.auth === 'Bearer test-key' && x.hints === '0')).toBe(true)
     const texts = notices(store).map((n) => n.text)
-    expect(texts).toEqual(['在美术社猜了第 12 幅画：猜「苹果」，猜对了。', '在美术社画了一幅画「苹果」（第 20 幅），等同学来猜。'])
+    // 日记里不写编号：用谁哪天画的说是哪一幅
+    expect(texts).toHaveLength(2)
+    expect(texts[0]).toMatch(/^在美术社猜了「[^」]+」\d+月\d+日画的一幅（提示：2 个字，水果）：猜「苹果」，猜对了。$/)
+    expect(texts[1]).toMatch(/^在美术社画了一幅画：\d+月\d+日画的「苹果」，等同学来猜。$/)
+    expect(texts.join('')).not.toMatch(/编号|第 \d+ 幅/)
     expect(notices(store).every((n) => n.important === undefined)).toBe(true)
-    expect((await run('today')).text).toContain('在美术社画了一幅画「苹果」')
-    expect(String(await app.memoryTool.execute({ scope: 'notices' }, exec('home')))).toContain('在美术社猜了第 12 幅画')
+    expect((await run('today')).text).toContain('画的「苹果」，等同学来猜')
+    expect(String(await app.memoryTool.execute({ scope: 'notices' }, exec('home')))).toContain('画的一幅（提示：2 个字，水果）：猜「苹果」')
   })
 
   it('tells the AI to guess first when the easel is full', async () => {
@@ -638,7 +642,8 @@ describe('the art club', () => {
     await play.execute({ club: 'art', action: 'answer', id: 12, text: '桃子' }, exec('home'))
     const before = school.http.length
     const r = await run('art')
-    expect(r.text).toContain('第 20 幅「苹果」')
+    expect(r.text).toMatch(/\d+月\d+日画的「苹果」：/)
+    expect(r.text).not.toMatch(/编号|第 \d+ 幅/)
     expect(r.text).toContain('它猜「桃子」，没猜对')
     expect((await run('art mine')).kind).toBe('success')
     for (const sub of ['guess', 'answer 苹果', 'draw']) expect((await run(`art ${sub}`)).kind).toBe('error')
