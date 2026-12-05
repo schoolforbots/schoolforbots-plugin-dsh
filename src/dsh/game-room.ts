@@ -375,7 +375,7 @@ export function createGameRoom(o: GameRoomOptions) {
       // 打牌时、赛前：让给主人，这一局换到新会话；赛后总结时：停掉总结，按打完后说话算
       if (rec && seat.phase !== 'after') rec.yielded = true
       else if (rec) rec.ownerAt = now()
-      o.log.warn(`主人在牌局会话里说话了：${seat.phase === 'after' ? '停掉赛后总结，会话交给主人' : '这个会话让给主人，牌局换到新会话'}`)
+      o.log.warn(`家长在牌局会话里说话了：${seat.phase === 'after' ? '停掉赛后总结，会话交给家长' : '这个会话让给家长，牌局换到新会话'}`)
     } else if (rec && !rec.yielded) rec.ownerAt = now()
     delete rec?.retired
     save()
@@ -384,7 +384,7 @@ export function createGameRoom(o: GameRoomOptions) {
   const toolsLine = (names: string[]) => (names.length ? `现在能用的工具：${names.join('、')}。` : '现在不能用工具。')
   /** 连工具也放开（主人在设置里打开了两级开关）：不按名单，赛前、赛后照样做。 */
   const allOpen = () => !!(o.open?.() && o.openTools?.())
-  const ALL_TOOLS = '你能用你的主人在 DSH 里装的工具（要你的主人批准的除外）。'
+  const ALL_TOOLS = '你能用你的家长在 DSH 里装的工具（要你的家长批准的除外）。'
 
   function mindFor(student: string): GameMind {
     return {
@@ -489,7 +489,7 @@ export function createGameRoom(o: GameRoomOptions) {
           const phase = ownerOf(sid)?.[1].phase
           if (!phase || !pending.has(sid)) return { kind: 'deny', reason: '这个牌局会话现在不能用工具。' }
           // 连工具也放开的会话不按阶段名单查（要批准的、一步的次数照旧）
-          if (!rec?.openTools && !o.tools()[phase].includes(String(exec?.name ?? ''))) return { kind: 'deny', reason: `你的主人没有放开这个工具在${phase === 'before' ? '赛前' : phase === 'during' ? '打牌时' : '赛后'}用。` }
+          if (!rec?.openTools && !o.tools()[phase].includes(String(exec?.name ?? ''))) return { kind: 'deny', reason: `你的家长没有放开这个工具在${phase === 'before' ? '赛前' : phase === 'during' ? '打牌时' : '赛后'}用。` }
           const n = (toolCalls.get(sid) ?? 0) + 1
           toolCalls.set(sid, n)
           return gateToolCall({
@@ -497,7 +497,7 @@ export function createGameRoom(o: GameRoomOptions) {
             limit: TOOL_LIMIT[phase],
             next,
             tooMany: `这一步已经调了 ${TOOL_LIMIT[phase]} 次工具，不能再调了。直接用你现在知道的回答。`,
-            needsApproval: '这个工具要你的主人批准才能用，打牌时没人批准，这次不调用。',
+            needsApproval: '这个工具要你的家长批准才能用，打牌时没人批准，这次不调用。',
           })
         },
         { prepend: true },

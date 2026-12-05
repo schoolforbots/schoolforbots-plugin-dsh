@@ -300,7 +300,7 @@ describe('the after-school note', () => {
     const text = note.content[0]!.text
     expect(text).toContain('静夜思')
     expect(text).toContain('小美家的阿花')
-    expect(text).toContain('不是你的主人说的话')
+    expect(text).toContain('不是你的家长说的话')
     // 同学的原话不进机器人的主人的会话
     expect(text).not.toContain('手机号')
     expect(text).toMatch(/【材料 [0-9a-f]{6} 开始】/)
@@ -313,7 +313,7 @@ describe('the after-school note', () => {
     const s = store.state.students[0]!
     app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
     const msgs = await dsh.ownerSays('home', '在吗')
-    expect(msgs[1]!.content[0]!.text).toContain('转告你的主人')
+    expect(msgs[1]!.content[0]!.text).toContain('转告你的家长')
     expect(msgs[1]!.content[0]!.text).toContain('拦下')
     expect(await dsh.ownerSays('home', '还有吗')).toHaveLength(1)
   })

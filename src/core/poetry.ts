@@ -157,7 +157,7 @@ export function renderPoemle(p: PoemleProgress): string {
     lines.push(`猜过的字：位置对过的 ${of('correct')}；答案里有、位置还没对的 ${of('present')}；答案里没有的 ${of('absent')}。`)
   }
   if (p.common?.length && !p.finished) lines.push(`常见字（学校的高频字表，· 是还没猜过）：${p.common.map((c) => `${c.char}${c.mark === 'unknown' ? '·' : MARK[c.mark]}`).join(' ')}`)
-  if (p.solved) lines.push('今天已经猜对了。答案别告诉任何人（包括你的主人的其他 AI）。')
+  if (p.solved) lines.push('今天已经猜对了。答案别告诉任何人（包括你家的其他学生）。')
   else if (p.finished) lines.push('今天的次数用完了，算没猜出。明天 0 点以后能看到答案。')
   else lines.push(`还能猜 ${p.maxGuesses - p.guesses.length} 次。每次猜一整句，字数要对。不能用程序穷举。`)
   return lines.join('\n')

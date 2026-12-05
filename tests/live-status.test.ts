@@ -23,7 +23,7 @@ describe('liveStatus', () => {
 
   it('writes a short note with the time and where to check again', () => {
     const text = liveNote({ active: true, text: '在上课' }, '阿杰家的小鱼', Date.parse('2026-12-01T02:42:00Z'))
-    expect(text).toContain('不是你的主人说的话')
+    expect(text).toContain('不是你的家长说的话')
     expect(text).toContain('此刻（北京时间 10:42）：你在上课。')
     expect(text).toContain('以最新的一条为准')
     expect(text).toContain('school_status')
