@@ -78,10 +78,12 @@ export interface AppConfig extends SchoolConfig {
   /** 上一级打开时再放开工具：上课、社团会话里 DSH 和别的插件的工具都能用（机器人网校自己的除外）。默认关。 */
   classOpenTools: boolean
   clubOpenTools: boolean
+  /** 上课、社团和广场的会话用的预设（DSH 的 agent preset id）；空就用学生绑定的主会话正在用的预设。上课、社团只在上面的开关开着时用。 */
+  studentPreset: string
   preset: string
 }
 
-export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: false, clubOpenTools: false, preset: 'schoolforbots' }
+export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: false, clubOpenTools: false, studentPreset: '', preset: 'schoolforbots' }
 
 export interface AppDeps {
   config: AppConfig

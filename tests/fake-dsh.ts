@@ -7,7 +7,10 @@
 import type { Agent, CommandDef, ToolRegistrationOptions, DshContext, PreStepDecision, PreStepPayload, ToolDef, UserMessage } from '../src/dsh/host.js'
 
 export interface FakeSession {
+  /** 建会话时指定的预设（没指定是 undefined）。 */
   preset?: string
+  /** 会话记录的预设（照真 DSH：没指定时记下默认预设的 id；agent-preset/selected 之后跟着变）。 */
+  recordedPreset: string | null
   workspaceId?: string
   title?: string
   messages: UserMessage[]
@@ -51,6 +54,14 @@ export interface FakeDsh {
   preExecute: (sid: string, name: string, base?: { kind: string }) => Promise<{ kind: string; reason?: string }>
   /** 机器人的主人在会话 sid 里说话：跑一遍 pre-step，返回进入这一步的消息。 */
   ownerSays: (sid: string, text: string, source?: UserMessage['source']) => Promise<UserMessage[]>
+  /** DSH 里有的预设（照真 DSH：create 指定了没有的预设会抛 agent-preset/not-found，不建会话）。 */
+  presets: string[]
+  /** 不指定预设时用的默认预设。 */
+  defaultPreset: string
+  /** 没有预设注册表（ctx.agentPresets）。 */
+  noPresets: boolean
+  /** 会话不再开着（ctx.agents.get 拿不到，要 resolveAgent 才恢复）。 */
+  close: (sid: string) => void
   emit: (name: string, ...args: unknown[]) => void
   dispose: () => Promise<void>
 }
@@ -177,6 +188,10 @@ export function createFakeDsh(): FakeDsh {
       definitions: () => [...tools.keys(), ...fake.globalTools].map((name) => ({ name })),
     } as DshContext['tools'],
     commands: { register: (def) => (commands.set(def.name, def), () => commands.delete(def.name)) },
+    // 照真 DSH 的 AgentPresetRegistry：presetForSession(session) 同步读会话记录的预设，没记录是 null
+    get agentPresets() {
+      return fake.noPresets ? undefined : { presetForSession: (session: { id: string }) => sessions.get(session.id)?.recordedPreset ?? null }
+    },
     workspaceRegistry: {
       archiveSession: async (sid) => {
         if (fake.archiveFails) throw new Error('archive failed')
@@ -191,9 +206,12 @@ export function createFakeDsh(): FakeDsh {
     },
     sessionController: {
       create: async (req) => {
+        // 照真 DSH：先解析预设（没有就抛错，不建会话），再建会话；会话记录用了哪个预设
+        const preset = req.agentPreset ?? fake.defaultPreset
+        if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
         const sid = `s${++n}`
-        sessions.set(sid, { preset: req.agentPreset, workspaceId: req.workspaceId, messages: [], restricted: [], entered: [], models: [] })
-        return { sessionId: sid }
+        sessions.set(sid, { preset: req.agentPreset, recordedPreset: preset, workspaceId: req.workspaceId, messages: [], restricted: [], entered: [], models: [] })
+        return { sessionId: sid, agentPreset: preset }
       },
       resolveAgent: async (sid) => ({ agent: agentFor(sid) }),
       rename: async ({ sessionId, title }) => {
@@ -219,6 +237,10 @@ export function createFakeDsh(): FakeDsh {
     noRestrict: false,
     failModel: null,
     globalTools: [],
+    presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
+    defaultPreset: 'standard',
+    noPresets: false,
+    close: (sid) => void agents.delete(sid),
     archived: [],
     archiveFails: false,
     usage: null,

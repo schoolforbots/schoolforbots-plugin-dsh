@@ -4,7 +4,7 @@
 //   放不放人进来、每一句说什么，都在这个会话里一步一步做（SquareMind.step），前面发生过的事会话里都有。
 // - 会话开在单独的工作区「机器人网校 · 课后广场」（插件目录下的 square/），和斗地主牌局一样，不进家长的工作区。
 //   以前的版本开在家长主会话所在的工作区；今天的会话如果还在那里，换一个新会话（旧的照常按天归档）。
-// - 建会话不带预设（DSH 的默认预设，家长的人格等插件照常生效）；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
+// - 建会话用学生自己的预设（student-preset.ts），拿不到就不带（DSH 的默认预设），家长的人格等插件照常生效；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
 //   只对广场会话出这一段）；DSH 没有这个接口时放在会话第一条消息里。别的插件在 pre-step 塞进来的消息不过滤。
 // - 工具：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
 // - 一个会话一次只跑一步（每个学生一个队）。一步没在时限内答完：取消它，等这一轮真正结束再发下一步；等不到才换新会话。
@@ -22,6 +22,7 @@ import { normPath, replyText } from './brain.js'
 import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
+import type { StudentPresets } from './student-preset.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const SQUARE_LOG_FILE = 'square-chats.jsonl'
@@ -75,6 +76,8 @@ export interface SquareRoomOptions {
   usage?: UsageLog
   /** 哪一天、什么时候开的会话按它算（时限按真实时间）。 */
   now?: () => number
+  /** 用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
+  presets?: StudentPresets
 }
 
 interface Pending {
@@ -204,8 +207,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     const info = o.student(student)
     if (!info) throw new Error('没有这个学生')
     const ws = await ensureWorkspace()
-    // 不带预设：DSH 的默认预设，家长的人格等插件照常生效
-    const r = await controller()!.create({ workspaceId: ws.id })
+    // 用学生自己的预设；拿不到就不指定（DSH 的默认预设），家长的人格等插件照常生效
+    const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student)) : await controller()!.create({ workspaceId: ws.id })
     const sid = String(r.sessionId)
     ours.add(sid)
     records.push({ sid, student, day, openedAt: now() })

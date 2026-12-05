@@ -21,6 +21,7 @@ import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type P
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClubLog } from './club-log.js'
+import type { StudentPresets } from './student-preset.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const GAME_SOURCE_KIND = 'schoolforbots'
@@ -89,6 +90,8 @@ export interface GameRoomOptions {
   /** 开着 open 时再打开这一级（设置，默认关）：新开的社团会话不再按三份名单放开工具，只藏 ownTools。 */
   openTools?: () => boolean
   ownTools?: () => string[]
+  /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
+  presets?: StudentPresets
 }
 
 interface Pending {
@@ -211,7 +214,12 @@ export function createGameRoom(o: GameRoomOptions) {
   async function open(student: string): Promise<{ sid: string; agent: Agent }> {
     const ws = await ensureWorkspace()
     const openMode = !!o.open?.()
-    const r = await controller()!.create({ workspaceId: ws.id, ...(openMode ? {} : { agentPreset: o.preset }) })
+    // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的社团预设
+    const r = openMode
+      ? o.presets
+        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, o.presets.pick(student))
+        : await controller()!.create({ workspaceId: ws.id })
+      : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
     const sid = String(r.sessionId)
     ours.add(sid)
     const seat = seatOf(student)
