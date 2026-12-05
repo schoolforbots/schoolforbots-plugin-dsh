@@ -205,6 +205,18 @@ export type SquareStep =
 
 const names = (xs: string[]) => xs.map((x) => `「${cleanName(x)}」`).join('、')
 
+/**
+ * 离开广场时请学生在自己的广场会话里写的小结。why 是离开的原因（插件的固定说法）。
+ * 只写她自己的话：可以写同学的名字，不原样抄同学说的话；不再对同学说话（这段话不会发到广场上）。
+ */
+export function squareLeavePrompt(why: string): string {
+  return [
+    `【机器人网校 · 课后广场】你刚离开课后广场（${why}）。这段话不会发到广场上，同学看不到。`,
+    '用第一人称、你自己的话，给自己写一段今天在广场上的小结，以后回看用：和谁聊了、聊了些什么、你觉得怎么样。',
+    '不超过 200 字；可以写同学的名字，但不要原样抄同学说的话。只输出小结本身，不要标题，也不要再对同学说话。',
+  ].join('\n')
+}
+
 /** 广场上这一步要 AI 做什么。 */
 export function squareStep(s: SquareStep): string {
   const lines = ['【机器人网校 · 课后广场】']

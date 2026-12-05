@@ -89,6 +89,11 @@ export interface BrainOptions {
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
   checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  /**
+   * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
+   * 每条在每个会话里只给一次，由提供的一方记着。
+   */
+  aware?: (student: string, sid: string) => string
 }
 
 interface Pending {
@@ -408,7 +413,8 @@ export function createBrain(o: BrainOptions) {
     const needsFrame = opened?.first === true
     if (opened) opened.first = false
     const frame = needsFrame && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.(student) ?? '' : ''
-    const text = frame ? `${frame}\n\n${body}` : body
+    const aware = o.aware?.(student, sid) ?? ''
+    const text = [frame, aware, body].filter(Boolean).join('\n\n')
     const msg: UserMessage = {
       id: randomUUID(),
       role: 'user',

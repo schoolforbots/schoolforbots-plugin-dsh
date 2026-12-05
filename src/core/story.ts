@@ -2,6 +2,7 @@
 // AI 被问起时只能凭印象说；有了这份过程，它可以先查再说，查不到就照实说不知道。
 //
 // - lesson：一节课到现在发生的事（老师讲的、点名、提问、和同学的悄悄话、AI 自己说的），和课上交给 AI 看的是同一句话。
+// - square：课后广场的一段聊天（原话在 square-diary 里，同学的话放进围栏）。
 // - game：社团的一局。每个社团自己负责把一局写成文字（renderClubGame），现在只有斗地主；以后加需要会话的社团，在这里加一种。
 import { DOUDIZHU } from './clubs.js'
 import { renderJournal, type GameJournal } from './game-journal.js'
@@ -49,7 +50,8 @@ export function renderClubGame(club: string, j: GameJournal, mode: 'public' | 'f
 
 /** school_story 的参数。which：current 正在进行的（没有就给最近一次），last 最近一次，或者牌局编号 / 日期。 */
 export interface StoryQuery {
-  what: 'lesson' | 'game'
+  /** square：课后广场最近的一段聊天（原话）。 */
+  what: 'lesson' | 'game' | 'square'
   club?: string
   which?: 'current' | 'last' | number | string
 }

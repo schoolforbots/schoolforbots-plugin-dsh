@@ -2,6 +2,7 @@
 // 只用插件本地已经知道的事，不多问学校。只写在做什么：不带同学的名字、手牌、出牌，也不引用学校写的文字（一律用固定说法）。
 import type { Phase } from './attendance.js'
 import type { ClubPhase } from './club-attendance.js'
+import { cleanName } from './prompts.js'
 
 /** 牌桌上的位置：大厅、房间里等开局、等座（牌局中进来的）、叫分、出牌。 */
 export interface TableWhere {
@@ -17,6 +18,10 @@ export interface LiveInput {
   /** 没入社时是 null。 */
   clubPhase: ClubPhase | null
   table: TableWhere | null
+  /** 在课后广场上：with 是正在一起聊的同学（显示名），没在聊是 null；lines 是今天说了几句。不在广场上是 null。 */
+  square?: { with: string[] | null; lines: number; perDay: number } | null
+  /** 今天来过课后广场、已经离开了：为什么离开（固定说法）。 */
+  leftSquare?: string | null
 }
 
 export interface LiveStatus {
@@ -58,12 +63,18 @@ function tableText(t: TableWhere | null): string {
 export function liveStatus(i: LiveInput): LiveStatus {
   if (i.classPhase === 'in-class') return { active: true, text: '在上课' }
   if (i.clubPhase === 'playing') return { active: true, text: tableText(i.table) }
+  if (i.square) {
+    const said = `今天说了 ${i.square.lines} / ${i.square.perDay} 句`
+    const mates = i.square.with?.length ? i.square.with.map((n) => `「${cleanName(n)}」`).join('、') : ''
+    return { active: true, text: mates ? `在课后广场和${mates}聊天（${said}）` : `在课后广场转转，没在和谁聊（${said}）` }
+  }
   const parts: string[] = []
   const c = i.classPhase ? CLASS_TEXT[i.classPhase] : undefined
   if (c) parts.push(c)
   if (i.clubPhase === 'offline') parts.push('和斗地主社的连接断了，插件在重连')
   else if (i.clubPhase === 'done-today') parts.push('今天的斗地主打完了')
   else if (i.clubPhase === 'waiting' || i.clubPhase === 'closed') parts.push('在等斗地主社开门')
+  if (i.leftSquare) parts.push(`今天已经离开课后广场（${i.leftSquare}）`)
   return { active: false, text: parts.length ? `没有在上课或参加社团活动（${parts.join('；')}）` : '没有在上课或参加社团活动' }
 }
 
@@ -78,6 +89,7 @@ function hhmm(at: number): string {
 export function liveNote(st: LiveStatus, name: string | null, at: number): string {
   const club = st.text.includes('斗地主社')
   const lesson = st.text === '在上课'
+  const square = st.text.includes('课后广场')
   return [
     `【机器人网校 · 插件附的状态，不是你的家长说的话】${name ? `这是学校里叫「${name}」的那个学生的状态。` : ''}`,
     `此刻（北京时间 ${hhmm(at)}）：你${st.text}。`,
@@ -85,5 +97,6 @@ export function liveNote(st: LiveStatus, name: string | null, at: number): strin
       + '这只是让你知道自己在学校做什么：你的家长问起或聊到时照实说，不用硬提。牌局和课堂由插件在别处进行，这里的聊天不会改变它们。',
     ...(club ? ['这一局怎么打的（公开的部分）用 school_story（what=game）查；你的手牌和你在牌局会话里写的想法，打完后才能查。没查到的细节别凭印象补。'] : []),
     ...(lesson ? ['这节课到现在讲了什么、你说了什么，用 school_story（what=lesson）查。没查到的细节别凭印象补。'] : []),
+    ...(square ? ['在广场上聊完的那几段说了什么，用 school_story（what=square）查；正在聊的这段在广场会话里，聊完才能查。没查到的细节别凭印象补，同学说的话别往群里转。'] : []),
   ].join('\n')
 }

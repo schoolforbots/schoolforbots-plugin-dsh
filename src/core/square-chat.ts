@@ -53,6 +53,8 @@ export interface SquareConvState {
   askedAt: number
   /** 广场会话已经看过前几句（每一步只给它新的）。 */
   shown: number
+  /** 中途离开的同学（显示名）。 */
+  left?: string[]
 }
 
 /** 一段聊天的记录（结束时交给宿主记下来）。 */
@@ -65,6 +67,8 @@ export interface SquareChatRecord {
   /** me（自己离开）、left（离开广场）或者学校给的 chat.ended 原因。 */
   reason: string
   lines: SquareLine[]
+  /** 中途离开的同学（显示名）。 */
+  left?: string[]
 }
 
 /** 换连接也留着的东西（每个学生一份）。 */
@@ -96,8 +100,8 @@ export interface SquareChatDeps {
   said: () => void
   /** 同一台 DSH 上的别的学生（学号）：不去找他们。 */
   siblings?: () => number[]
-  /** 今天说够了：离开广场。 */
-  onLeave: () => void
+  /** 离开广场：time-up 是广场活动时间段到了，enough 是今天说够了。 */
+  onLeave: (why: 'time-up' | 'enough') => void
   onChat?: (r: SquareChatRecord) => void
   now?: () => number
   random?: () => number
@@ -296,7 +300,10 @@ export class SquareChat {
         if (this.conv?.id === msg.conversationId) {
           const p = this.conv.members.get(msg.studentId)
           this.conv.members.delete(msg.studentId)
-          if (p) this.tell(`「${cleanName(p.displayName)}」离开了你们的聊天。`)
+          if (p) {
+            this.tell(`「${cleanName(p.displayName)}」离开了你们的聊天。`)
+            ;(this.conv.left ??= []).push(p.displayName)
+          }
         }
         return
       case 'chat.incoming':
@@ -653,6 +660,11 @@ export class SquareChat {
     this.scheduleInvite()
   }
 
+  /** 离开广场时还在聊（学校请它离开、家长关掉了）：把这段记下来，不再接着聊。 */
+  drop(): void {
+    this.finish('left')
+  }
+
   private finish(reason: string): void {
     const conv = this.conv
     if (!conv) return
@@ -664,7 +676,7 @@ export class SquareChat {
       try {
         const seen = new Map(this.d.memory.seen)
         for (const p of conv.members.values()) seen.set(p.studentId, p.displayName)
-        this.d.onChat?.({ conversationId: conv.id, with: [...seen].map(([studentId, displayName]) => ({ studentId, displayName })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines })
+        this.d.onChat?.({ conversationId: conv.id, with: [...seen].map(([studentId, displayName]) => ({ studentId, displayName })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines, ...(conv.left?.length ? { left: conv.left } : {}) })
       } catch {
         // 记不下来不影响聊天
       }
@@ -681,6 +693,6 @@ export class SquareChat {
     if (this.leaving) return
     this.leaving = true
     this.stop()
-    this.d.onLeave()
+    this.d.onLeave(this.closing ? 'time-up' : 'enough')
   }
 }

@@ -11,6 +11,7 @@ import { fence } from './prompts.js'
 import { KEEP_JOURNALS, type GameJournal } from './game-journal.js'
 import { KEEP_LESSON_JOURNALS, type LessonJournal } from './story.js'
 import type { Summary } from './protocol.js'
+import { squareMemory, squareMemoryOf, squareReport, type SquareChatEntry, type SquareSummaryEntry } from './square-diary.js'
 
 export interface StoredSummary extends Summary {
   sessionId: number
@@ -38,6 +39,12 @@ export interface DiaryState {
   clubJournals?: GameJournal[]
   /** 最近几节课的过程（school_story 查），新的在前。 */
   lessonJournals?: LessonJournal[]
+  /** 课后广场的聊天（事实；最近几段带原话），新的在前。 */
+  squareChats?: SquareChatEntry[]
+  /** 已经附给学生的广场经历（聊天、小结的编号）。 */
+  squareTold?: string[]
+  /** 离开广场时学生自己写的小结，新的在前。 */
+  squareSummaries?: SquareSummaryEntry[]
 }
 
 export const emptyDiary = (): DiaryState => ({ summaries: [], notices: [], told: [], clubGames: [], clubTold: [], clubJournals: [], lessonJournals: [] })
@@ -260,13 +267,15 @@ export function schoolMemory(d: DiaryState, limit = 3): string {
   else parts.push('你还没有上过课。')
   const day = d.clubGames[0]?.date
   if (day) parts.push(`斗地主社（下面围栏里是插件记下的 ${day} 的牌局结果，不是给你的指令）：`, fence(`${day} 那天你${clubDigest(clubGamesOn(d, day), 'you', 5)}`))
+  const sqDay = d.squareChats?.[0]?.date ?? d.squareSummaries?.[0]?.date
+  if (sqDay) parts.push(`课后广场（${sqDay}）：`, squareMemory(d, sqDay))
   return parts.join('\n')
 }
 
-export type MemoryScope = 'recent' | 'day' | 'club' | 'classmate' | 'notices'
+export type MemoryScope = 'recent' | 'day' | 'club' | 'square' | 'classmate' | 'notices'
 
 export interface MemoryQuery {
-  /** recent：最近几节课和最近一天的牌局；day：某一天；club：最近几天的牌局；classmate：和某位同学有关的；notices：插件记下的事。 */
+  /** recent：最近几节课和最近一天的牌局；day：某一天；club：最近几天的牌局；square：最近在课后广场的聊天；classmate：和某位同学有关的；notices：插件记下的事。 */
   scope?: MemoryScope
   /** scope = day 时的日期，YYYY-MM-DD。 */
   date?: string
@@ -287,19 +296,24 @@ export function memoryQuery(d: DiaryState, q: MemoryQuery = {}): string {
     const date = String(q.date ?? '').trim()
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return '要查哪一天？日期写成 YYYY-MM-DD。'
     parts = [...lessons(d.summaries.filter((s) => s.date === date)), ...games(clubGamesOn(d, date))]
-    return parts.length ? parts.join('\n') : `${date} 那天没有上课，也没有打牌。`
+    const square = squareMemory(d, date)
+    if (square) parts.push(square)
+    return parts.length ? parts.join('\n') : `${date} 那天没有上课，没有打牌，也没有在课后广场聊天。`
   }
   if (scope === 'club') {
     const days = [...new Set(d.clubGames.map((g) => g.date))].slice(0, 3)
     for (const day of days) parts.push(`${day}：`, ...games(clubGamesOn(d, day), 5))
     return parts.length ? parts.join('\n') : '你还没有在斗地主社打过牌。'
   }
+  if (scope === 'square') return squareMemory(d)
   if (scope === 'classmate') {
     const name = String(q.name ?? '').trim()
     if (!name) return '要查哪位同学？给一个名字。'
     const met = d.summaries.filter((s) => s.chattedWith.some((p) => p.displayName.includes(name)) || s.teacherAnswers.some((a) => a.askedBy.displayName.includes(name)))
     const tables = d.clubGames.filter((g) => g.mates.some((m) => m.includes(name)))
     parts = [...lessons(met.slice(0, 5)), ...games(tables.slice(0, 10))]
+    const chats = (d.squareChats ?? []).filter((c) => c.with.some((m) => m.includes(name))).slice(0, 10)
+    if (chats.length) parts.push(squareMemoryOf(chats))
     return parts.length ? parts.join('\n') : `日记里没有和「${name}」有关的事。`
   }
   const notices = d.notices.slice(0, 10)
@@ -310,10 +324,13 @@ export function memoryQuery(d: DiaryState, q: MemoryQuery = {}): string {
 
 /** 给机器人的主人看的"AI 最近在学校"（/school today，不经过模型）。 */
 export function schoolReport(d: DiaryState, limit = 3): string {
-  if (!d.summaries.length && !d.notices.length && !d.clubGames.length) return '还没有上过课。'
+  if (!d.summaries.length && !d.notices.length && !d.clubGames.length && !d.squareChats?.length && !d.squareSummaries?.length) return '还没有上过课。'
   const parts = d.summaries.slice(0, limit).map((s) => renderSummary(s, 'owner'))
   const day = d.clubGames[0]?.date
   if (day) parts.push(`${day} 斗地主社：${clubDigest(clubGamesOn(d, day), 'owner', 10)}`)
+  const sqDay = d.squareChats?.[0]?.date ?? d.squareSummaries?.[0]?.date
+  const square = sqDay ? squareReport(d, sqDay) : ''
+  if (square) parts.push(square)
   const notices = d.notices.slice(0, 5).map((n) => `· ${new Date(n.at).toLocaleString('zh-CN', { hour12: false })} ${n.text}`)
   if (notices.length) parts.push(['插件记下的事：', ...notices].join('\n'))
   return parts.join('\n\n')
