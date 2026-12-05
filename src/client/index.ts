@@ -1397,12 +1397,20 @@ function artReveal(p: any): string {
   return `已揭晓，答案「${p.word ?? '？'}」，${p.guessCount} 人猜过，${right}${other}`
 }
 
+/**
+ * 一幅画叫什么（给家长看）：不写学校的画作编号（会被当成第几幅），用日期和画的人说。
+ * 它自己画的是"12月5日画的「冰淇淋」"，别人画的是"「小橘」 #0012 12月5日画的一幅"。
+ */
+export function artPictureName(p: any, own: boolean): string {
+  return own ? `${dayText(p.date)}画的「${p.word ?? '？'}」` : `${artName(p.author)} ${dayText(p.date)}画的一幅`
+}
+
 /** 列表里的一幅：左边小图，右边几行字。 */
-function ArtItem(props: { picture: any; lines: any[] }) {
+function ArtItem(props: { picture: any; label: string; lines: any[] }) {
   return h(
     'li',
     { className: 'sfb-art-item' },
-    h(PixelGrid, { rows: props.picture.rows, small: true, label: `第 ${props.picture.id} 幅画` }),
+    h(PixelGrid, { rows: props.picture.rows, small: true, label: props.label }),
     h('div', null, ...props.lines.map((l, i) => h('div', { key: i }, l))),
   )
 }
@@ -1462,7 +1470,8 @@ function ArtSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
                   h(ArtItem, {
                     key: p.id,
                     picture: p,
-                    lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, `提示：${p.hint?.text ?? ''}`, artReveal(p), p.likes ? `网站上 ${p.likes} 个赞` : null].filter(Boolean),
+                    label: artPictureName(p, true),
+                    lines: [artPictureName(p, true), `提示：${p.hint?.text ?? ''}`, artReveal(p), p.likes ? `网站上 ${p.likes} 个赞` : null].filter(Boolean),
                   }),
                 ),
               )
@@ -1481,8 +1490,9 @@ function ArtSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
                   h(ArtItem, {
                     key: x.picture.id,
                     picture: x.picture,
+                    label: artPictureName(x.picture, false),
                     lines: [
-                      `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
+                      `${artPictureName(x.picture, false)}，提示：${x.picture.hint?.text ?? ''}`,
                       h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
                       artReveal(x.picture),
                     ],
