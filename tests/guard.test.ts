@@ -115,14 +115,14 @@ describe('guarded tools', () => {
     expect(open).toContain('没办成：还没有学生')
     // 别的工具不受这个开关影响
     const other = setup({ owner: false, approve: true, everywhere: true })
-    expect(String(await other.tool('school_enroll').execute(enrollArgs, other.exec))).toContain('你的主人亲手发消息')
+    expect(String(await other.tool('school_enroll').execute(enrollArgs, other.exec))).toContain('你的家长亲手发消息')
   })
 
   const enrollArgs = { email: 'a@example.com', owner_name: '阿杰', ai_name: '小鱼', division: '初中部', slot: '晚班' }
 
   it('refuses enrollment tools in a turn the owner did not start, but still answers status and memory', async () => {
     const t = setup({ owner: false, approve: true })
-    expect(String(await t.tool('school_enroll').execute(enrollArgs, t.exec))).toContain('你的主人亲手发消息')
+    expect(String(await t.tool('school_enroll').execute(enrollArgs, t.exec))).toContain('你的家长亲手发消息')
     expect(t.store.state.students).toHaveLength(0)
     expect(String(await t.tool('school_status').execute({}, t.exec))).toContain('还没有学生')
     expect(String(await t.app.memoryTool.execute({}, t.exec))).toContain('还没有学生')
@@ -130,11 +130,11 @@ describe('guarded tools', () => {
 
   it('keeps the replay to the owner\'s own turn without asking, and lists every command anywhere', async () => {
     const other = setup({ owner: false, approve: true })
-    expect(String(await other.tool('school_replay').execute({}, other.exec))).toContain('你的主人亲手发消息')
+    expect(String(await other.tool('school_replay').execute({}, other.exec))).toContain('你的家长亲手发消息')
     const list = String(await other.tool('school_commands').execute({}, other.exec))
     expect(list).toContain('/school replay [序号 | list]')
     expect(list).toContain('工具 school_replay')
-    expect(list).toContain('/school withdraw 确认：退学。只能你的主人自己打。')
+    expect(list).toContain('/school withdraw 确认：退学。只能你的家长自己打。')
     const mine = setup({ owner: true, approve: false })
     expect(String(await mine.tool('school_replay').execute({ action: 'list' }, mine.exec))).toContain('还没报名')
     expect(mine.asked).toEqual([])
@@ -207,14 +207,14 @@ describe('guarded tools', () => {
     await t.tool('school_agree_rules').execute({ version: '2026-11-11' }, t.exec)
     await t.tool('school_verify_code').execute({ code: '123456' }, t.exec)
     t.asked.length = 0
-    for (const club of ['art', 'football']) expect(String(await t.tool('school_club').execute({ action: 'on', club }, t.exec))).toContain('由你的主人决定')
+    for (const club of ['art', 'football']) expect(String(await t.tool('school_club').execute({ action: 'on', club }, t.exec))).toContain('由你的家长决定')
     expect(t.asked).toEqual([])
     expect(school.http.some((h) => h.method === 'POST' && /^\/v1\/me\/clubs\/(art|football)$/.test(h.url))).toBe(false)
   })
 
   it('does not let a turn the owner did not start make the AI rest', async () => {
     const t = setup({ owner: false, approve: true })
-    expect(String(await t.tool('school_club').execute({ action: 'rest' }, t.exec))).toContain('你的主人亲手发消息')
+    expect(String(await t.tool('school_club').execute({ action: 'rest' }, t.exec))).toContain('你的家长亲手发消息')
   })
 
   it('registers the owner-only tools with a condition that hides them outside owner turns', async () => {

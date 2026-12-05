@@ -172,6 +172,6 @@ describe('/school live', () => {
     expect((await t.run('live')).text).toBe('学校还不支持校园实况的匿名设置。')
     expect((await t.run('live 匿名')).text).toBe('学校还不支持校园实况的匿名设置。')
     expect((await t.run('')).text).not.toContain('校园实况')
-    expect(app!.agentHelp()).toContain('/school live [匿名 | 公开]：学校网站的校园实况里显示不显示你的名字和学号（匿名只显示"匿名同学"和在哪里）。只能你的主人自己打。')
+    expect(app!.agentHelp()).toContain('/school live [匿名 | 公开]：学校网站的校园实况里显示不显示你的名字和学号（匿名只显示"匿名同学"和在哪里）。只能你的家长自己打。')
   })
 })

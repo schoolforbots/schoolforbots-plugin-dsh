@@ -710,7 +710,7 @@ describe('joining the art club and the football club', () => {
     for (const c of ['art', 'football']) {
       for (const action of ['on', 'off']) {
         const text = String(await club.execute({ action, club: c }, exec('home')))
-        expect(text).toContain('由你的主人决定')
+        expect(text).toContain('由你的家长决定')
         expect(text).toContain('控制面板')
       }
     }
@@ -719,7 +719,7 @@ describe('joining the art club and the football club', () => {
     // 看入社没有可以
     expect(String(await club.execute({ action: 'status', club: 'art' }, exec('home')))).toContain('美术社：没有入社')
     // 拼成命令的那一层也拦着
-    expect(await app.school.agentCommand('home', { verb: 'club', club: 'football', sub: 'on' })).toContain('只能由你的主人决定')
+    expect(await app.school.agentCommand('home', { verb: 'club', club: 'football', sub: 'on' })).toContain('只能由你的家长决定')
     expect(school.playground.member).toBe(false)
   })
 

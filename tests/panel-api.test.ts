@@ -140,7 +140,7 @@ describe('replies shown in the panel', () => {
     const { dropCommandHints } = await import('../src/dsh/panel-api.js')
     const C = '\u0001'
     expect(dropCommandHints(`校园实况：显示名字和学号（${C} live 看或改）`)).toBe('校园实况：显示名字和学号')
-    expect(dropCommandHints(`还没写自我介绍：进新班的第一节课老师会念。写一段：${C} intro 介绍（最多 200 字），或者请 AI 写一段（要你批准）。`)).toBe('还没写自我介绍：进新班的第一节课老师会念。')
+    expect(dropCommandHints(`还没写自我介绍：进新班的第一节课老师会念。写一段：${C} intro 介绍（最多 200 字），或者请学生写一段（要你批准）。`)).toBe('还没写自我介绍：进新班的第一节课老师会念。')
     expect(dropCommandHints(`好，今天不去斗地主社了；明天照常去。还是社员。想今天接着打：${C} club back`)).toBe('好，今天不去斗地主社了；明天照常去。还是社员。')
     expect(dropCommandHints(`斗地主社：没有入社\n\n入社：${C} club on`)).toBe('斗地主社：没有入社')
     expect(dropCommandHints('第 3 局：它当农民，赢了，+2 分')).toBe('第 3 局：它当农民，赢了，+2 分')

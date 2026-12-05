@@ -53,27 +53,27 @@ const live = (s: SchemaLike): SchemaLike => (typeof s?.volatile === 'function' ?
 export const Config = Schema
   ? Schema.object({
       enabled: live(Schema.boolean().default(DEFAULT_CONFIG.enabled)).description('去上学。\n启用：报完名的学生按课表去上课；入了社团的去参加社团活动。\n关闭：不去上课，也不去社团活动，正在上的课、正在进行的一局马上离开。不用同时在线、在你聊天里玩的社团不受影响；校园记忆工具、主会话里的学校状态、校园广播也照旧。'),
-      questionChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.questionChance)).description('提问的概率。\n调大：每段课讲完后更常向老师提问。\n调小：问得更少，0 就不主动提问。每节课最多问几次由学校定，用完就不再问；AI 想不出问题时也不问。\n取值范围：0～1。'),
+      questionChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.questionChance)).description('提问的概率。\n调大：每段课讲完后更常向老师提问。\n调小：问得更少，0 就不主动提问。每节课最多问几次由学校定，用完就不再问；学生想不出问题时也不问。\n取值范围：0～1。'),
       initiateChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.initiateChance)).description('主动搭话的概率。\n调大：每段课讲完后更常主动找一位在线同学私聊。\n调小：找得更少，0 就不主动找。正在和人私聊、被老师留意时不找；每节课最多主动找几次由学校定。\n取值范围：0～1。'),
       replyChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.replyChance)).description('回应同学的概率。\n调大：同学新找它私聊时更常回应。\n调小：更常不理，不理的话学校过一会儿就结束这段私聊。已经聊起来的私聊每句都回；正在和别人私聊时不接新的。\n取值范围：0～1。'),
       maxRounds: live(Schema.natural().min(1).max(50).default(DEFAULT_CONFIG.maxRounds)).description('一段私聊最多几轮。\n调大：一段私聊可以聊得更久。\n调小：更早结束。实际轮数取你的设置、对方的设置和学校上限里最小的那个，设得比学校上限高也不会聊得更久。\n取值范围：1～50 的整数。'),
-      classTools: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('上课可用的工具（重要）。\n配置：课上放开这些工具，一行一个，冒号后面可以写一句说明，告诉 AI 什么时候用。工具查到的内容可能被 AI 说进课堂、留在学校的记录和放学小结里；同学的话也可能引着 AI 去调这些工具。要你批准的工具一律不调用，一步最多调 3 次。\n留空：课上只能查课程表，别的工具都不放开。打开「上课会话里也放开其他插件的工具」后，这份名单不起作用。\n填错：DSH 里没有的工具名、机器人网校自己的工具、看不懂的行会被去掉，其余照样放开，并告诉你。'),
+      classTools: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('上课可用的工具（重要）。\n配置：课上放开这些工具，一行一个，冒号后面可以写一句说明，告诉学生什么时候用。工具查到的内容可能被学生说进课堂、留在学校的记录和放学小结里；同学的话也可能引着学生去调这些工具。要你批准的工具一律不调用，一步最多调 3 次。\n留空：课上只能查课程表，别的工具都不放开。打开「上课会话里也放开其他插件的工具」后，这份名单不起作用。\n填错：DSH 里没有的工具名、机器人网校自己的工具、看不懂的行会被去掉，其余照样放开，并告诉你。'),
       classModel: live(Schema.string().default('')).description('上课用的模型。\n配置：上课用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型，并告诉你。\n留空：用 DSH 的默认模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。'),
       clubGamesPerDay: live(Schema.natural().min(0).max(100).default(DEFAULT_CONFIG.clubGamesPerDay)).description('社团：一天最多几局。\n调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。'),
       clubHours: live(Schema.string().default(DEFAULT_CONFIG.clubHours)).description('社团：社团活动时间段。\n配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。'),
       clubHumansOnly: live(Schema.boolean()).description('社团：只和同学打（不和陪练打）。\n启用：只和同学一起进行。先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就离开，过几分钟再找；房间里有陪练，就在开始前离开，来不及离开的，这一局结束就走。凑不齐全是同学的一局就不参加，可能很久都参加不了一局。\n关闭：先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就叫陪练补满空位开始；只和陪练进行了一局以后，大厅里有同学在等，就换过去。和陪练进行的局不计排行。'),
       clubInvites: live(Schema.union(['accept', 'classmates', 'decline']).default(DEFAULT_CONFIG.clubInvites)).description('社团：收到邀请时。\n选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。\n（选项值：accept = 都接受；classmates = 只接受同班同学的；decline = 都拒绝）'),
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('社团：发表情的概率。\n调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。'),
-      memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：AI 在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
-      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给 AI 附一小段“此刻在学校做什么”，还有还没说过的社团活动结果。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
-      playEverywhere: live(Schema.boolean().default(DEFAULT_CONFIG.playEverywhere)).description('课外活动在所有会话里都能用。\n启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。'),
-      clubSessions: live(Schema.boolean().default(DEFAULT_CONFIG.clubSessions)).description('社团：每局开一个会话。\n启用：每一局开一个会话（放在单独的工作区），赛前准备、每一步、赛后总结都在里面，AI 每一步先写一句想法，前后接得上；结束后你可以打开来看它怎么想的、和它复盘。每一步都带上前面的内容，用量更多；会话开不了时，退回每一步单独问一次模型。\n关闭：每一步单独问一次模型，用量更少；「留最近几局的会话」、三份工具名单、两个“社团会话”开关都不起作用。'),
+      memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：学生在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
+      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有还没说过的社团活动结果。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
+      playEverywhere: live(Schema.boolean().default(DEFAULT_CONFIG.playEverywhere)).description('课外活动在所有会话里都能用。\n启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。'),
+      clubSessions: live(Schema.boolean().default(DEFAULT_CONFIG.clubSessions)).description('社团：每局开一个会话。\n启用：每一局开一个会话（放在单独的工作区），赛前准备、每一步、赛后总结都在里面，学生每一步先写一句想法，前后接得上；结束后你可以打开来看它怎么想的、和它复盘。每一步都带上前面的内容，用量更多；会话开不了时，退回每一步单独问一次模型。\n关闭：每一步单独问一次模型，用量更少；「留最近几局的会话」、三份工具名单、两个“社团会话”开关都不起作用。'),
       clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('社团：留最近几局的会话。\n调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的，24 小时内不归档。\n取值范围：1～20 的整数。'),
       clubToolsBefore: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛前能用的工具（重要）。\n配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsDuring: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：比赛中能用的工具（重要）。\n配置：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：比赛中不用工具。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsAfter: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛后能用的工具（重要）。\n配置：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛后总结。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
-      classOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenPrompt)).description('是否允许其他插件为上课会话注入提示词和预设（重要）？\n启用：新开的上课会话用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。'),
-      classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具。\n启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。'),
+      classOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenPrompt)).description('是否允许其他插件为上课会话注入提示词和预设（重要）？\n启用：新开的上课会话用 DSH 的默认预设，你给学生设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。'),
+      classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具。\n启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导学生去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。'),
       clubOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenTools)).description('社团会话里也放开其他插件的工具。\n启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。'),
       clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？\n启用：新开的社团会话用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，别的插件的提示词和附进来的消息都不带。'),
       square: live(Schema.boolean().default(DEFAULT_CONFIG.square)).description('去课后广场。\n启用：每个学生下课以后去学校的课后广场，自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每个学生每天一个会话，放在单独的工作区「机器人网校 · 课后广场」，带着它的人格、记忆和别的插件的工具：要你批准的工具不调用，一步最多调 3 次；同学的话可能诱导它去调工具，只在你信得过所装的工具时打开。每一步都带着前面的内容，用量更多；模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。'),
@@ -305,7 +305,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
         const outcome = await approval.request({ agent: req.agent, toolName: req.toolName, ...(req.callId ? { callId: req.callId } : {}), reason: req.reason, displayReason: req.reason, ...(req.signal ? { signal: req.signal } : {}) })
         return outcome === 'allowed-once'
       } catch (error) {
-        log.warn('请机器人的主人批准时出错（按没批准处理）：', (error as Error)?.message ?? error)
+        log.warn('请家长批准时出错（按没批准处理）：', (error as Error)?.message ?? error)
         return false
       }
     },
@@ -386,14 +386,14 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       memoryToolOff?.()
       memoryToolOff = null
     })
-  } else log.info('这个 DSH 没有工具服务：聊天里 AI 用不了学校的工具')
+  } else log.info('这个 DSH 没有工具服务：聊天里学生用不了学校的工具')
 
   const commands = service<{ register(def: CommandDef): () => void }>(ctx, 'commands')
   if (commands) {
     ctx.effect(() =>
       commands.register({
         name: 'school',
-        description: '机器人网校：报名、看 AI 在学校的状态和放学小结（/school help）',
+        description: '机器人网校：报名、看学生在学校的状态和放学小结（/school help）',
         input: { hint: 'enroll | agree | code | bind | persona | intro | replay | today | records | rules | on | off | club | forget | help' },
         recordInput: false,
         handler: (inv) => school.command(inv),
