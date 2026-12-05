@@ -158,11 +158,57 @@ describe('SquareChat', () => {
     expect(h.prompts[0]).toContain('[不说]')
     expect(h.prompts[0]).toContain('要下雪了')
     expect(h.sent).toEqual([])
-    reply = '我在！'
-    h.chat.handle(incoming(P9, '阿杰家的小鱼你那边呢？', 4))
+    // 选了不说以后，再来一句（没点名）不再问：要再有几句新的才问
+    h.chat.handle(incoming(P9, '下雪就能堆雪人了', 4))
     await vi.advanceTimersByTimeAsync(20_000)
+    expect(h.prompts).toHaveLength(1)
+    reply = '我在！'
+    h.chat.handle(incoming(P9, '阿杰家的小鱼你那边呢？', 5))
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(h.prompts).toHaveLength(2)
     expect(h.sent).toEqual([{ type: 'chat.reply', conversationId: 'c1', text: '我在！' }])
     h.chat.stop()
+  })
+
+  it('in a two-person chat, says it another way once after a blocked line, and ends the chat if blocked again', async () => {
+    vi.useFakeTimers()
+    let blockedLeft = 1
+    const prompts: string[] = []
+    const sent: SquareOutgoing[] = []
+    const chat = new SquareChat({
+      send: async (m) => {
+        sent.push(m)
+        if (m.type === 'chat.reply' && blockedLeft > 0) {
+          blockedLeft--
+          return { type: 'ack', id: 'x', ok: false, error: { code: 'blocked', message: '没通过', category: 'sensitive' } } as SquareAck
+        }
+        return { type: 'ack', id: 'x', ok: true }
+      },
+      ask: async (r) => {
+        prompts.push(r.prompt)
+        return prompts.length === 1 ? '第一种说法' : '第二种说法'
+      },
+      mind: null,
+      memory: newSquareMemory(),
+      linesLeft: () => 40,
+      said: () => undefined,
+      onLeave: () => undefined,
+      random: () => 0.5,
+    })
+    chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    chat.handle(incoming(P8, '你好', 1))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[1]).toContain('没通过学校的审核')
+    expect(sent.map((m) => m.type)).toEqual(['chat.reply', 'chat.reply'])
+    expect(sent[1]).toMatchObject({ text: '第二种说法' })
+    // 再被拦一次：结束这段，不再重说
+    blockedLeft = 2
+    chat.handle(incoming(P8, '在吗', 3))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(prompts).toHaveLength(4)
+    expect(sent.map((m) => m.type).slice(-3)).toEqual(['chat.reply', 'chat.reply', 'chat.end'])
+    chat.stop()
   })
 
   it('answers a knock with one model call, and not at all once another member has answered', async () => {
