@@ -133,6 +133,8 @@ export interface DshContext {
     variable(name: string, fn: () => string): () => void
     /** 注册一段系统提示词（docs/subsystems/system-prompt）；text 按每次组装的会话求值，空文本不进提示词。 */
     section?(def: { name: string; order: number; text: string | ((c: { session?: { id?: string }; agent?: Agent }) => string); interpolate?: boolean }): () => void
+    /** 组装一次系统提示词（packages/core/system-prompt）：DSH 自己用 { agent, scope: agent }；返回的 sections 是组装好的各段（complete 的段会是唯一的一段）。 */
+    assemble?(context: { agent?: Agent; scope?: unknown }): Promise<{ sections?: { name?: string; text?: string }[] }>
   }
   tools?: { register(def: ToolDef, options?: ToolRegistrationOptions): () => void }
   commands?: { register(def: CommandDef): () => void }

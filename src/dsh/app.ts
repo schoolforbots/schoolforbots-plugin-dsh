@@ -19,6 +19,7 @@ import type { ClubLog } from './club-log.js'
 import type { Brain } from './brain.js'
 import type { GameRoom } from './game-room.js'
 import type { SquareLog, SquareRoom } from './square-room.js'
+import type { StudentPresets } from './student-preset.js'
 import type { CommandInvocation, CommandResult, Logger, ToolDef } from './host.js'
 import type { Store } from './store.js'
 
@@ -98,6 +99,8 @@ export interface AppDeps {
   squareRoom?: SquareRoom
   /** 课后广场的聊天记录（square-chats.jsonl）。 */
   squareLog?: SquareLog
+  /** 上课、社团和广场用的预设：状态里写一行。 */
+  presets?: StudentPresets
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
@@ -148,6 +151,7 @@ export function createApp(d: AppDeps) {
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
+      ...(d.presets ? { statusLines: (student: string) => [d.presets!.describe(student)] } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
       ...(d.replayViewer
         ? {

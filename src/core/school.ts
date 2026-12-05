@@ -1429,6 +1429,7 @@ export class School {
       lines.push(`课后广场：${sq ? sq.message : '已打开'}（今天说了 ${n} / ${this.squarePerDay()} 句）`)
     }
     if (s.studentId !== null) lines.push(`此刻：${this.liveOf(s).text}`)
+    lines.push(...(this.host.statusLines?.(s.aiId) ?? []))
     return lines.join('\n')
   }
 

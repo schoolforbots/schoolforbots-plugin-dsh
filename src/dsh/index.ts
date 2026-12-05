@@ -16,12 +16,12 @@ import { createBrain, roomDirOf } from './brain.js'
 import { createGameRoom, DEFAULT_KEEP_GAMES, MAX_KEEP_GAMES } from './game-room.js'
 import { createSquareLog, createSquareRoom } from './square-room.js'
 import { join as joinPath } from 'node:path'
-import { service, type CommandDef, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
+import { service, type Agent, type CommandDef, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
 import { createSecrets, createStore, stateDir } from './store.js'
-import { createStudentPresets } from './student-preset.js'
+import { createStudentPresets, frameLands, SCHOOL_FRAME_SECTION } from './student-preset.js'
 
 export const name = 'schoolforbots'
 // 会话、工作区、系统提示词变量都是必需的（headless / sdk 组合没有会话服务，本来也上不了课）
@@ -73,11 +73,11 @@ export const Config = Schema
       clubToolsBefore: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛前能用的工具（重要）。\n配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsDuring: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：比赛中能用的工具（重要）。\n配置：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：比赛中不用工具。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsAfter: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛后能用的工具（重要）。\n配置：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛后总结。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
-      classOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenPrompt)).description('是否允许其他插件为上课会话注入提示词和预设（重要）？\n启用：新开的上课会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），你给学生设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。'),
+      classOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenPrompt)).description('是否允许其他插件为上课会话注入提示词和预设（重要）？\n启用：新开的上课会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），你给学生设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。已经开着的会话不变。'),
       classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具。\n启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导学生去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。'),
       clubOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenTools)).description('社团会话里也放开其他插件的工具。\n启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。'),
-      clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？\n启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，别的插件的提示词和附进来的消息都不带。'),
-      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课只在「是否允许其他插件为上课会话注入提示词和预设」打开时用，社团只在「是否允许其他插件为社团会话注入提示词和预设」打开时用，关着时照旧用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。\n留空：用学生绑定的主会话正在用的预设；主会话没开着时，用上次读到的；一次也没读到过，就用 DSH 的默认预设。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 的默认预设开会话，并告诉你一次。'),
+      clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？\n启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。'),
+      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。'),
       square: live(Schema.boolean().default(DEFAULT_CONFIG.square)).description('去课后广场。\n启用：每个学生下课以后去学校的课后广场，自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每个学生每天一个会话，放在单独的工作区「机器人网校 · 课后广场」，带着它的人格、记忆和别的插件的工具：要你批准的工具不调用，一步最多调 3 次；同学的话可能诱导它去调工具，只在你信得过所装的工具时打开。每一步都带着前面的内容，用量更多；模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。'),
       squareLinesPerDay: live(Schema.natural().min(0).max(500).default(DEFAULT_CONFIG.squareLinesPerDay)).description('课后广场：一天最多说几句。\n调大：每天在广场上聊得更多。每说一句、每次决定找不找人、接不接受邀请都要调用一次模型。\n调小：聊得更少；填 0：不去课后广场。每个学生各算各的，按北京时间算一天；只剩一句时说一句道别就离开；不在聊天里时剩下不到两句也算说够了。今天不再去。\n取值范围：0～500 的整数。'),
       squareHours: live(Schema.string().default(DEFAULT_CONFIG.squareHours)).description('课后广场：广场活动时间段。\n配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，正在聊的这段说一句道别就离开。默认 18:00-22:00。\n留空：学校开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去课后广场，状态里写明原因，改对或者清空以后再去。'),
@@ -172,21 +172,34 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     own: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
     onNotice: (student, text) => app?.school.trouble(student, text),
   })
-  // 上课、社团和广场用学生自己的预设：设置里填的，或者主会话正在用的（读不到时用上次读到的）；拿不到就不指定
+  // 上课、社团和广场用学生自己的预设：设置里填的 > 绑定的主会话正在用的 > 家长最近亲手聊天的会话正在用的；拿不到就不指定
+  // （ownTools 等要等 app、brain 建好以后才有，这里用函数取）
   const presets = createStudentPresets({
     ctx,
     log,
     setting: () => config.studentPreset,
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
-    ownerOf: (sid) => store.state.students.find((x) => x.binding.home === sid)?.aiId ?? null,
+    students: () => store.state.students.map((x) => x.aiId),
     save: () => store.save(),
     notify: (student, text) => app?.school.trouble(student, text),
+    ownPresets: () => [config.preset, 'schoolforbots', 'schoolforbots-club'],
+    isSchoolSession: (sid) => brain.isSchoolSession(sid) || gameRoom.isGameSession(sid) || squareRoom.isSquareSession(sid),
+    openFor: () => ({ class: !!config.classOpenPrompt, club: !!config.clubOpenPrompt }),
   })
+  // 学校说明放在系统提示词那一段时，会话开好以后核对一下这一段在不在（学生的预设把人设设成完整的系统提示词时会被压掉）；
+  // 被压掉了、核对不了，这个会话改把说明放进第一条消息
+  const checkFrame = (what: string) => async (agent: Agent, sid: string): Promise<boolean> => {
+    const r = await frameLands(ctx, agent)
+    if (r === 'yes') log.info(`${what}会话 ${sid}：学校的说明在系统提示词那一段里`)
+    else log.info(`${what}会话 ${sid}：学校的说明${r === 'no' ? '被预设压掉了（预设把人设设成了完整的系统提示词）' : '核对不了（这个 DSH 读不到组装好的系统提示词）'}，改放进第一条消息`)
+    return r === 'yes'
+  }
   const brain = createBrain({
     ctx,
     log,
     roomDir: roomDirOf(store.dir),
     presets,
+    checkFrame: checkFrame('上课'),
     preset: config.preset,
     // 主人允许别的插件注入时：用 DSH 的默认预设，学校的说明放在第一条消息里
     open: () => !!config.classOpenPrompt,
@@ -233,6 +246,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     dir: joinPath(store.dir, 'games'),
     preset: 'schoolforbots-club',
     presets,
+    checkFrame: checkFrame('牌局'),
     open: () => !!config.clubOpenPrompt,
     openTools: () => !!config.clubOpenTools,
     ownTools: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
@@ -279,6 +293,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     dir: joinPath(store.dir, 'square'),
     picker,
     presets,
+    checkFrame: checkFrame('广场'),
     usage,
     models: () => [[config.clubModel, '社团用的模型'], [config.classModel, '上课用的模型']],
     student: (aiId) => {
@@ -308,7 +323,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   // 社团：每一步无状态地问一次模型（ctx.llm.stream），不开会话
   const asker = createAsker({ ctx, log, picker, usage, clubLog, models: () => [[config.clubModel, '社团用的模型'], [config.classModel, '上课用的模型']] })
   // 敏感工具的把关：这一轮是不是机器人的主人亲手发起的（pre-step 里看输入），会产生后果的几步请机器人的主人在 DSH 界面上批准
-  const ownerTurns = createOwnerTurns()
+  // 家长亲手发起一轮时，顺手记下那个会话用的预设（没绑定主会话时，上课、社团和广场跟着它）
+  const ownerTurns = createOwnerTurns({ onOwner: (sid, agent) => presets.learn(sid, agent) })
   ownerTurns.attach(ctx)
   const guard: ToolGuard = {
     ownerTurn: (sid) => ownerTurns.ownerTurn(sid),
@@ -325,7 +341,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       }
     },
   }
-  app = createApp({ config, store, secrets, brain, asker, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
+  app = createApp({ config, store, secrets, brain, presets, asker, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app
   // 旧的两项社团设置换算成了新开关：在插件提醒里说一次
   const legacy = legacyHumansOnly(rawConfig as Record<string, unknown>)
@@ -351,7 +367,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   if (sectionApi) {
     ctx.effect(() =>
       ctx.systemPrompt!.section!({
-        name: 'schoolforbots:school-frame',
+        name: SCHOOL_FRAME_SECTION,
         order: 10300,
         interpolate: false,
         text: (c) => {

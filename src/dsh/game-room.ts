@@ -59,6 +59,8 @@ export interface GameSessionRecord {
   open?: true
   /** 连工具也放开的：DSH 和别的插件的工具都能用（机器人网校自己的除外），各阶段不再按名单查。 */
   openTools?: true
+  /** 系统提示词里放不进学校说明（预设压掉了、核对不了）：说明放在第一条消息里。 */
+  frameInMessage?: true
 }
 
 export interface GameRoomOptions {
@@ -92,6 +94,11 @@ export interface GameRoomOptions {
   ownTools?: () => string[]
   /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /**
+   * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
+   * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
+   */
+  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
 }
 
 interface Pending {
@@ -231,6 +238,11 @@ export function createGameRoom(o: GameRoomOptions) {
       retire(sid)
       throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
     }
+    if (openMode && o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) {
+      const rec = recordOf(sid)
+      if (rec) rec.frameInMessage = true
+      save()
+    }
     seat.sid = sid
     seat.used = false
     seat.fresh = true
@@ -318,7 +330,8 @@ export function createGameRoom(o: GameRoomOptions) {
     seat.phase = phase
     const head: string[] = []
     if (seat.fresh) {
-      const frame = recordOf(sid)?.open && !o.frameInSystem?.() ? o.frame?.() : ''
+      const rec = recordOf(sid)
+      const frame = rec?.open && (!o.frameInSystem?.() || rec.frameInMessage) ? o.frame?.() : ''
       if (frame) head.push('【机器人网校 · 斗地主社的说明（插件给的，这一局里一直有效）】', frame, '')
       const who = o.personaNote?.(student)
       if (who) head.push(who)
@@ -483,7 +496,7 @@ export function createGameRoom(o: GameRoomOptions) {
     /** 允许别的插件注入的牌局会话（还没让给主人的）：系统提示词最后那一段学校说明；别的会话是空的。 */
     openFrame: (sid: string): string => {
       const rec = recordOf(sid)
-      return rec?.open && !rec.yielded ? o.frame?.() ?? '' : ''
+      return rec?.open && !rec.yielded && !rec.frameInMessage ? o.frame?.() ?? '' : ''
     },
     attach(ctx: DshContext): void {
       ctx.on(

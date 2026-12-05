@@ -1,18 +1,22 @@
-// 上课、社团和广场的会话用学生自己的 DSH 预设（agent preset）：家长常把学生的人设放在预设里，
+// 上课、社团和广场的会话用学生自己的 DSH 预设（agent preset）：家长常把学生的人设放在自己建的预设里，
 // 插件开会话时不带预设，DSH 就用默认预设，人设就丢了。
 //
 // 选哪个预设，按顺序：
 // 1. 设置「上课、社团和广场用的预设」里填了名字，用它。
-// 2. 留空：用学生绑定的主会话（binding.home）正在用的预设。主会话开着时用 agentPresets.presetForSession 读；
-//    没开着时用上次读到的（记在 binding.homePreset 里，连同是从哪个主会话读的，换了主会话就不算）。
-// 3. 都拿不到：不指定预设（DSH 用它的默认预设），和以前一样。
+// 2. 学生绑定了主会话（binding.home）：用主会话正在用的预设。主会话开着时用 agentPresets.presetForSession 读；
+//    没开着时用上次读到的（binding.homePreset，连同是从哪个主会话读的 homePresetFrom，换了主会话就不算）。
+// 3. 用家长最近一次亲手发消息的那个会话正在用的预设（binding.recentPreset）。家长亲手发起一轮时（owner-turn.ts）顺手读：
+//    只有一个学生时记给它；有好几个学生时只记给绑定了这个会话的那个，没绑定就不猜。
+// 4. 都拿不到：不指定预设（DSH 用它的默认预设），和以前一样，并提醒家长一次（存进 binding.presetMissingTold，重启后不再提醒）。
+// DSH 自带的 standard 和插件自己的预设不算学生自己的预设：读到了也不记、不用。
+// 记下的值都在 binding 里（存档），重启后还在。
 //
-// 预设不存在、建会话失败（DSH 的 sessionController.create 抛 agent-preset/not-found、agent-preset/invalid）：
+// 预设不存在、建会话失败（DSH 的 sessionController.create 抛 agent-preset/not-found、agent-preset/invalid，这时不会建出会话）：
 // 不指定预设再建一次，同一个学生、同一个预设只提醒家长一次（用上了以后再坏，再提醒一次）。
 //
 // 出处：deepseek-harness 的 packages/preset/agent-preset-registry/src/index.ts（AgentPresetRegistry：
 // presetForSession(session) 同步读会话记录的预设 id，没记录时是 null；会话创建时不带预设也会记下默认预设的 id）。
-import { service, type DshContext, type Logger, type Session, type SessionController } from './host.js'
+import { service, type Agent, type DshContext, type Logger, type Session, type SessionController } from './host.js'
 
 /** DSH 的预设注册表里插件用到的部分。 */
 export interface AgentPresets {
@@ -26,73 +30,124 @@ export interface CreateRequest {
   cwd?: string
 }
 
+/** 预设从哪来：设置里填的、绑定的主会话、家长最近亲手聊天的会话。 */
+export type PresetSource = 'setting' | 'home' | 'recent'
+
+const SOURCE_TEXT: Record<PresetSource, string> = { setting: '设置', home: '绑定的会话', recent: '最近亲手聊天的会话' }
+
+/** DSH 自带的默认预设：不算学生自己的预设。 */
+export const DSH_STANDARD_PRESET = 'standard'
+
+export const PRESET_MISSING_NOTICE = '没找到学生自己的预设，上课、斗地主、课后广场用的是 DSH 默认的预设。可以在设置「上课、社团和广场用的预设」里填上预设的名字。'
+
 export interface StudentPresets {
-  /** 这个学生现在该用哪个预设；拿不到是 undefined（不指定）。 */
+  /** 这个学生现在该用哪个预设、从哪来；拿不到是 null。只读，不提醒。 */
+  resolve(student: string): { preset: string; from: PresetSource } | null
+  /** 开会话时用：resolve 的预设名；拿不到是 undefined（不指定），并提醒家长一次。 */
   pick(student: string): string | undefined
   /** 用 preset 建会话；建不了就不指定预设再建一次，并提醒家长（每个预设一次）。preset 是 undefined 时直接建。 */
   create(controller: SessionController, student: string, req: CreateRequest, preset: string | undefined): Promise<{ sessionId: string }>
-  /** 看到主会话的事件：顺手记下它正在用的预设。 */
+  /** 家长在会话 sid 里亲手发起了一轮：读这个会话正在用的预设，记下来。 */
+  learn(sid: string, agent?: Agent): void
+  /** 看到主会话的事件：顺手记下它正在用的预设（换了预设、开始新一轮）。 */
   onSessionEvent(session: { id?: string } | undefined, event: { type?: string; data?: unknown } | undefined): void
+  /** 给家长看的一行（/school 状态、面板）。 */
+  describe(student: string): string
 }
 
 export interface StudentPresetOptions {
   ctx: DshContext
   log: Logger
-  /** 设置里填的预设名；空就跟着主会话。 */
+  /** 设置里填的预设名；空就自己找。 */
   setting: () => string
-  /** 学生的绑定（binding）：读 home，读写 homePreset、homePresetFrom。没有这个学生是 null。 */
+  /** 学生的绑定（binding），改了要 save。没有这个学生是 null。 */
   binding: (student: string) => Record<string, string> | null
-  /** 哪个学生绑定了这个会话当主会话。 */
-  ownerOf: (sid: string) => string | null
+  /** 所有学生的 aiId。 */
+  students: () => string[]
   /** binding 改了：存档。 */
   save: () => void
   /** 提醒家长。 */
   notify: (student: string, text: string) => void
+  /** 插件自己的预设（上课、社团）：不算学生自己的预设。 */
+  ownPresets?: () => string[]
+  /** 插件自己开的会话（上课、社团、广场）：家长在里面说话时不从这里学。 */
+  isSchoolSession?: (sid: string) => boolean
+  /** 上课、社团的「允许其他插件注入」开没开（关着时那边用插件自带的预设）。 */
+  openFor?: () => { class: boolean; club: boolean }
 }
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
-  /** 提醒过的（学生 + 预设）：不重复提醒。 */
+  /** 建会话失败提醒过的（学生 + 预设）：不重复提醒。 */
   const told = new Set<string>()
-  const presets = () => service<AgentPresets>(o.ctx, 'agentPresets')
+  const registry = () => service<AgentPresets>(o.ctx, 'agentPresets')
 
-  /** 记下主会话正在用的预设（和以前一样就不存档）。 */
-  function remember(student: string, home: string, preset: string): void {
-    const b = o.binding(student)
-    if (!b || b.home !== home) return
-    if (b.homePreset === preset && b.homePresetFrom === home) return
-    b.homePreset = preset
-    b.homePresetFrom = home
-    o.save()
-  }
+  /** 是不是学生自己的预设（不是空的、不是 DSH 自带的 standard、不是插件自己的）。 */
+  const usable = (id: unknown): id is string =>
+    typeof id === 'string' && !!id.trim() && id.trim() !== DSH_STANDARD_PRESET && !(o.ownPresets?.() ?? []).includes(id.trim())
 
-  /** 主会话开着时，读它正在用的预设；读不到是 null。 */
-  function readHome(student: string): string | null {
-    const home = o.binding(student)?.home
-    if (!home) return null
-    const reg = presets()
+  /** 这个会话正在用的预设；读不到、不是学生自己的是 null。只读开着的会话（不为了读预设把会话唤醒）。 */
+  function readSession(sid: string, agent?: Agent): string | null {
+    const reg = registry()
     if (typeof reg?.presetForSession !== 'function') return null
-    // 只看开着的（不为了读预设把主会话唤醒）
-    const agent = o.ctx.agents?.get?.(home)
-    if (!agent?.session) return null
+    const live = agent?.session ? agent : o.ctx.agents?.get?.(sid)
+    if (!live?.session) return null
     try {
-      const id = reg.presetForSession(agent.session)
-      if (typeof id !== 'string' || !id.trim()) return null
-      remember(student, home, id.trim())
-      return id.trim()
+      const id = reg.presetForSession(live.session)
+      return usable(id) ? id.trim() : null
     } catch (error) {
-      o.log.info('读不到主会话用的预设：', (error as Error)?.message ?? error)
+      o.log.info('读不到会话用的预设：', (error as Error)?.message ?? error)
       return null
     }
   }
 
+  /** 改 binding 里的几项；有变化才存档。 */
+  function put(student: string, values: Record<string, string | undefined>): void {
+    const b = o.binding(student)
+    if (!b) return
+    let changed = false
+    for (const [k, v] of Object.entries(values)) {
+      if (v === undefined ? !(k in b) : b[k] === v) continue
+      if (v === undefined) delete b[k]
+      else b[k] = v
+      changed = true
+    }
+    if (changed) o.save()
+  }
+
+  /** 找到了预设：以后再找不到时可以再提醒一次。 */
+  const found = (student: string) => put(student, { presetMissingTold: undefined })
+
+  function resolve(student: string): { preset: string; from: PresetSource } | null {
+    const set = (o.setting() ?? '').trim()
+    if (set) return { preset: set, from: 'setting' }
+    const b = o.binding(student)
+    if (!b) return null
+    if (b.home) {
+      const live = readSession(b.home)
+      if (live) {
+        put(student, { homePreset: live, homePresetFrom: b.home })
+        return { preset: live, from: 'home' }
+      }
+      if (b.homePresetFrom === b.home && usable(b.homePreset)) return { preset: b.homePreset, from: 'home' }
+    }
+    if (usable(b.recentPreset)) return { preset: b.recentPreset, from: 'recent' }
+    return null
+  }
+
   return {
+    resolve,
     pick(student) {
-      const set = (o.setting() ?? '').trim()
-      if (set) return set
-      const live = readHome(student)
-      if (live) return live
+      const r = resolve(student)
+      if (r) {
+        found(student)
+        return r.preset
+      }
       const b = o.binding(student)
-      return b?.home && b.homePresetFrom === b.home && b.homePreset ? b.homePreset : undefined
+      if (b && !b.presetMissingTold) {
+        put(student, { presetMissingTold: '1' })
+        o.notify(student, PRESET_MISSING_NOTICE)
+      }
+      return undefined
     },
     async create(controller, student, req, preset) {
       if (!preset) return controller.create(req)
@@ -106,20 +161,62 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         o.log.warn(`用预设 ${preset} 开会话失败（${why}），改用 DSH 的默认预设`)
         if (!told.has(key)) {
           told.add(key)
-          o.notify(student, `用预设「${preset}」开学校的会话失败（${why}），这次改用 DSH 的默认预设，学生在这个预设里的人设没带上。看看「上课、社团和广场用的预设」填得对不对，或者主会话用的预设还在不在。`)
+          o.notify(student, `用预设「${preset}」开学校的会话失败（${why}），这次改用 DSH 默认的预设，学生自己的预设没带上。看看设置「上课、社团和广场用的预设」填得对不对，或者这个预设还在不在。`)
         }
         return controller.create(req)
       }
+    },
+    learn(sid, agent) {
+      if (!sid || o.isSchoolSession?.(sid)) return
+      const preset = readSession(sid, agent)
+      if (!preset) return
+      const all = o.students()
+      const bound = all.filter((s) => o.binding(s)?.home === sid)
+      // 绑定了这个会话的学生：记进主会话的；没绑定时只有一个学生才记给它，好几个学生不猜
+      for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid, recentPreset: preset })
+      if (!bound.length && all.length === 1) put(all[0]!, { recentPreset: preset })
+      for (const s of bound.length ? bound : all.length === 1 ? all : []) found(s)
     },
     onSessionEvent(session, event) {
       const sid = String(session?.id ?? '')
       if (!sid || !event) return
       if (event.type !== 'agent-preset/selected' && event.type !== 'turn/start') return
-      const student = o.ownerOf(sid)
-      if (!student) return
+      const bound = o.students().filter((s) => o.binding(s)?.home === sid)
+      if (!bound.length) return
       const picked = (event.data as { agentPreset?: unknown } | undefined)?.agentPreset
-      if (event.type === 'agent-preset/selected' && typeof picked === 'string' && picked.trim()) remember(student, sid, picked.trim())
-      else readHome(student)
+      const preset = event.type === 'agent-preset/selected' ? (usable(picked) ? picked.trim() : null) : readSession(sid)
+      if (preset) for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid })
     },
+    describe(student) {
+      const r = resolve(student)
+      const open = o.openFor?.() ?? { class: true, club: true }
+      const off = [...(open.class ? [] : ['上课']), ...(open.club ? [] : ['社团'])]
+      const note = off.length ? `（${off.join('、')}的「允许其他插件注入」关着，那边用插件自带的预设）` : ''
+      return r
+        ? `上课、社团和广场用的预设：${r.preset}（来自：${SOURCE_TEXT[r.from]}）${note}`
+        : `上课、社团和广场用的预设：没找到，用的是 DSH 默认的${note}`
+    },
+  }
+}
+
+/** 学校说明那一段系统提示词的名字（index.ts 注册）。 */
+export const SCHOOL_FRAME_SECTION = 'schoolforbots:school-frame'
+
+/**
+ * 学校说明那一段在不在这个会话组装好的系统提示词里：'yes' 在；'no' 被压掉了（预设的人设用了 complete: true，系统提示词只剩那一段）；
+ * 'unknown' 核对不了（这个 DSH 没有 systemPrompt.assemble，或者组装出错）。
+ * 照 DSH 的 assembleContextFor(agent)：组装时 agent 和 scope 都是这个 agent，预设、插件按会话挂的段都算进去。
+ */
+export async function frameLands(ctx: DshContext, agent: Agent): Promise<'yes' | 'no' | 'unknown'> {
+  const sp = ctx.systemPrompt
+  if (typeof sp?.assemble !== 'function') return 'unknown'
+  try {
+    const a = await sp.assemble({ agent, scope: agent })
+    const sections = Array.isArray(a?.sections) ? a.sections : null
+    if (!sections) return 'unknown'
+    const mine = sections.find((x) => x?.name === SCHOOL_FRAME_SECTION)
+    return mine && String(mine.text ?? '').trim() ? 'yes' : 'no'
+  } catch {
+    return 'unknown'
   }
 }

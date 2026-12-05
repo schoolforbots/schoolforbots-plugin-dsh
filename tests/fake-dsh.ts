@@ -60,6 +60,12 @@ export interface FakeDsh {
   defaultPreset: string
   /** 没有预设注册表（ctx.agentPresets）。 */
   noPresets: boolean
+  /** 这些预设的人设是 complete: true（照真 DSH：组装好的系统提示词只剩人设那一段，别的段都被压掉）。 */
+  completePresets: string[]
+  /** 没有 systemPrompt.assemble（读不到组装好的系统提示词）。 */
+  noAssemble: boolean
+  /** 插件注册的系统提示词段（systemPrompt.section）。 */
+  sections: Map<string, { order: number; text: string | ((c: { session?: { id?: string }; agent?: Agent }) => string) }>
   /** 会话不再开着（ctx.agents.get 拿不到，要 resolveAgent 才恢复）。 */
   close: (sid: string) => void
   emit: (name: string, ...args: unknown[]) => void
@@ -84,6 +90,7 @@ export function createFakeDsh(): FakeDsh {
   const listeners = new Map<string, { fn: (...a: any[]) => unknown; prepend: boolean }[]>()
   const disposers: (() => unknown)[] = []
   const variables = new Map<string, () => string>()
+  const sections: FakeDsh['sections'] = new Map()
   const tools = new Map<string, ToolDef>()
   const toolOptions = new Map<string, ToolRegistrationOptions>()
   const commands = new Map<string, CommandDef>()
@@ -182,7 +189,21 @@ export function createFakeDsh(): FakeDsh {
     },
     logger: () => ({ info: () => {}, warn: () => {}, debug: () => {} }),
     agents: { get: (id) => agents.get(id) },
-    systemPrompt: { variable: (name, fn) => (variables.set(name, fn), () => variables.delete(name)) },
+    systemPrompt: {
+      variable: (name, fn) => (variables.set(name, fn), () => variables.delete(name)),
+      section: (def) => (sections.set(def.name, { order: def.order, text: def.text }), () => sections.delete(def.name)),
+      // 照真 DSH 的 SystemPrompt.assemble：按 order 排好各段、按这次组装的会话求值；有 complete 的段时只剩那一段
+      get assemble() {
+        if (fake.noAssemble) return undefined
+        return async (c: { agent?: Agent }) => {
+          const sid = String(c.agent?.session?.id ?? c.agent?.id ?? '')
+          const preset = sessions.get(sid)?.recordedPreset ?? null
+          if (preset && fake.completePresets.includes(preset)) return { sections: [{ name: 'deployment:persona-prefix', text: `${preset} 的人设` }] }
+          const list = [...sections].sort((a, b) => a[1].order - b[1].order)
+          return { sections: list.map(([name, d]) => ({ name, text: typeof d.text === 'function' ? d.text({ agent: c.agent, session: c.agent?.session }) : d.text })) }
+        }
+      },
+    } as DshContext['systemPrompt'],
     tools: {
       register: (def, options) => (tools.set(def.name, def), toolOptions.set(def.name, options ?? {}), () => (tools.delete(def.name), toolOptions.delete(def.name))),
       definitions: () => [...tools.keys(), ...fake.globalTools].map((name) => ({ name })),
@@ -240,6 +261,9 @@ export function createFakeDsh(): FakeDsh {
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
     defaultPreset: 'standard',
     noPresets: false,
+    completePresets: [],
+    noAssemble: false,
+    sections,
     close: (sid) => void agents.delete(sid),
     archived: [],
     archiveFails: false,

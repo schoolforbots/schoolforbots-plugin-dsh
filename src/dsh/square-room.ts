@@ -48,6 +48,8 @@ export interface SquareSessionRecord {
   ownerTook?: true
   /** 中途换掉的（等不到上一轮结束、恢复不了）：马上归档。 */
   retired?: true
+  /** 系统提示词里放不进学校说明（预设压掉了、核对不了）：说明放在第一条消息里。 */
+  frameInMessage?: true
 }
 
 export interface SquareStudentInfo {
@@ -78,6 +80,11 @@ export interface SquareRoomOptions {
   now?: () => number
   /** 用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /**
+   * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
+   * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
+   */
+  checkFrame?: (agent: Agent, sid: string) => Promise<boolean>
 }
 
 interface Pending {
@@ -219,6 +226,11 @@ export function createSquareRoom(o: SquareRoomOptions) {
       retire(sid)
       throw new Error('广场会话藏不住机器人网校自己的工具（DSH 版本不支持 tools.restrict）')
     }
+    if (o.frameInSystem?.() && o.checkFrame && !(await o.checkFrame(agent, sid))) {
+      const rec = recordOf(sid)
+      if (rec) rec.frameInMessage = true
+      save()
+    }
     seat.sid = sid
     seat.fresh = true
     await controller()!.rename({ sessionId: sid, title: titleOf(info, day) }).catch(() => undefined)
@@ -306,7 +318,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     const seat = seats.get(student)!
     const head: string[] = []
     if (fresh) {
-      const frame = o.frameInSystem?.() ? '' : o.frame(student)
+      const frame = o.frameInSystem?.() && !recordOf(sid)?.frameInMessage ? '' : o.frame(student)
       if (frame) head.push('【机器人网校 · 课后广场的说明（插件给的，今天在广场上一直有效）】', frame, '')
       if (req.context) head.push(req.context)
       seat.fresh = false
@@ -395,7 +407,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     /** 还在用的广场会话：系统提示词最后那一段学校说明；别的会话（包括让给家长的）是空的。 */
     openFrame: (sid: string): string => {
       const rec = recordOf(sid)
-      return rec && !lost.has(sid) ? o.frame(rec.student) : ''
+      return rec && !lost.has(sid) && !rec.frameInMessage ? o.frame(rec.student) : ''
     },
     attach(ctx: DshContext): void {
       ctx.on(
