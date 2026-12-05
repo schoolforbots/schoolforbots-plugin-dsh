@@ -544,11 +544,14 @@ describe('SquareAttendance', () => {
   })
 
   it('goes when the square hours start', async () => {
-    const t = await setup({ window: HOURS, now: clockAt('17:59:59.700') })
+    // 离 18:00 留 1.5 秒：机器慢时也来得及先看到"等着"、还没连上
+    const t = await setup({ window: HOURS, now: clockAt('17:59:58.500') })
+    t.s.onHello = (ws) => t.s.push(ws, welcome() as never)
     await waitUntil(() => runner!.status.phase === 'waiting')
     expect(t.s.hellos).toHaveLength(0)
-    t.s.onHello = (ws) => t.s.push(ws, welcome() as never)
     await waitUntil(() => runner!.status.phase === 'here')
+    // 连上就算"在广场"，假学校收到打招呼要晚一点：等它收到再数
+    await waitUntil(() => t.s.hellos.length > 0)
     expect(t.s.hellos).toHaveLength(1)
   })
 
