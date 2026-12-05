@@ -67,7 +67,39 @@ export function addClubGame(d: DiaryState, g: ClubGameRecord): boolean {
   d.clubGames.unshift(g)
   d.clubGames.sort((a, b) => b.gameId - a.gameId)
   d.clubGames.length = Math.min(d.clubGames.length, KEEP_CLUB_GAMES)
+  if (clubOf(g) === DOUDIZHU) numberDay(d, g.date)
   return true
+}
+
+/**
+ * 那一天斗地主社的局是不是都还在日记里。日记只留最近 KEEP_CLUB_GAMES 局，删掉的是最早的：
+ * 没删过（没满），或者还留着更早一天的局，那天的就是全的。
+ */
+function dayComplete(d: DiaryState, date: string): boolean {
+  return d.clubGames.length < KEEP_CLUB_GAMES || d.clubGames.some((g) => g.date < date)
+}
+
+/** 给某一天斗地主社的局按开局先后（牌局编号从小到大）编上"第几局"。那天的局没记全时不动，留着以前编好的。 */
+export function numberDay(d: DiaryState, date: string): void {
+  if (!dayComplete(d, date)) return
+  const day = clubGamesOn(d, date).sort((a, b) => a.gameId - b.gameId)
+  day.forEach((g, i) => (g.dayIndex = i + 1))
+}
+
+/** 日记里每一天都编一遍（读进以前的档案时用）。 */
+export function numberAllDays(d: DiaryState): void {
+  for (const date of new Set(d.clubGames.map((g) => g.date))) numberDay(d, date)
+}
+
+/**
+ * 某一局（斗地主社）是这个学生 date 那天的第几局。日记里有就用日记里编好的；ongoing（正在打、刚打完还没记进日记的这一局）
+ * 就按那天已经记下的推。日记里没有的老局、那天的局没记全推不出来，都是 null。
+ */
+export function dayIndexIn(d: DiaryState, gameId: number, date: string, ongoing = false): number | null {
+  const known = d.clubGames.find((g) => g.gameId === gameId && clubOf(g) === DOUDIZHU)
+  if (known) return known.date === date ? known.dayIndex ?? null : null
+  if (!ongoing || !dayComplete(d, date)) return null
+  return clubGamesOn(d, date).filter((g) => g.gameId < gameId).length + 1
 }
 
 /** 一局是哪个社团的：没写的是斗地主（以前记下的都是）。 */

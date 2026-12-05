@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ClubAck, ClubOutgoing } from '../src/core/club-protocol.js'
 import { ClubTable, DEFAULT_CLUB_SETTINGS, type AskRequest } from '../src/core/club-table.js'
-import { parseTurn, turnPrompt } from '../src/core/doudizhu.js'
+import { parseTurn, turnPrompt, type ClubGameRecord } from '../src/core/doudizhu.js'
 import type { GameMind } from '../src/core/game-mind.js'
 import { thoughtOf } from '../src/core/game-mind.js'
 import { renderJournal, type GameJournal } from '../src/core/game-journal.js'
@@ -15,6 +15,8 @@ function setup(answer: (prompt: string) => string | null, ask: string | null = n
   const prompts: string[] = []
   const rules: (string | undefined)[] = []
   const journals: GameJournal[] = []
+  const materials: string[] = []
+  const games: ClubGameRecord[] = []
   const mind: GameMind = {
     before: async () => void events.push('before'),
     dealt: (id) => void events.push(`dealt ${id}`),
@@ -24,7 +26,10 @@ function setup(answer: (prompt: string) => string | null, ask: string | null = n
       events.push('turn')
       return answer(r.prompt)
     },
-    after: async (r) => void events.push(`after ${r.gameId}: ${r.material.slice(0, 8)}`),
+    after: async (r) => {
+      materials.push(r.material)
+      events.push(`after ${r.gameId}: ${r.material.slice(0, 8)}`)
+    },
     idle: () => void events.push('idle'),
   }
   const table = new ClubTable({
@@ -42,16 +47,18 @@ function setup(answer: (prompt: string) => string | null, ask: string | null = n
     },
     settings: () => ({ ...DEFAULT_CLUB_SETTINGS, reactChance: 0 }),
     wantMore: () => true,
-    onGame: () => {},
+    onGame: (g) => void games.push(g),
     onDone: () => {},
     today: () => '2026-12-01',
+    // 这个学生那天已经打了两局
+    dayIndex: (_id, date) => (date === '2026-12-01' ? 3 : null),
     sleep: async () => {},
     after: () => () => {},
     mind,
     onJournal: (j) => void journals.push(j),
   })
   const settle = () => new Promise((r) => setTimeout(r, 20))
-  return { table, sent, asked, events, prompts, rules, journals, settle }
+  return { table, sent, asked, events, prompts, rules, journals, materials, games, settle }
 }
 
 describe('ClubTable with a game session', () => {
@@ -81,6 +88,11 @@ describe('ClubTable with a game session', () => {
     expect(t.journals[0]!.over?.outcome).toBeDefined()
     expect(t.table.journalNow()).toBeNull()
     expect(t.events.slice(2)).toEqual(['dealt 1024', 'turn', 'after 1024: 下面围栏里是插件', 'before', 'ready'])
+    // 那天的第几局：发牌时记进过程，打完记进结果；赛后给会话的过程写"哪天第几局"，编号放进"牌局编号"
+    expect(t.journals[0]!.dayIndex).toBe(3)
+    expect(t.games[0]!.dayIndex).toBe(3)
+    expect(t.materials[0]).toContain('12月1日第 3 局（牌局编号 1024）')
+    expect(t.materials[0]).not.toContain('第 1024 局')
   })
 
   it('asks the model directly when the session cannot answer', async () => {

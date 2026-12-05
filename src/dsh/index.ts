@@ -231,10 +231,11 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     // 给了 student（开新会话时）：去掉的名字告诉机器人的主人
     tools: (student) => ({ before: clubToolNames(clubLists.before, student), during: clubToolNames(clubLists.during, student), after: clubToolNames(clubLists.after, student) }),
     keep: () => config.clubSessionKeep || DEFAULT_KEEP_GAMES,
+    // 会话名写这个学生那天的第几局（"12月5日第 2 局"），不写学校的牌局编号
     title: (student, gameId) => {
       const s = store.state.students.find((x) => x.aiId === student)
-      const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(5, 10)
-      return `机器人网校 · 斗地主 · ${day} · ${s?.aiName ?? ''}${gameId ? ` · 第 ${gameId} 局` : ''}`
+      const label = app?.school.gameLabel(student, gameId) ?? new Date(Date.now() + 8 * 3_600_000).toISOString().slice(5, 10)
+      return `机器人网校 · 斗地主 · ${label} · ${s?.aiName ?? ''}`
     },
     personaNote: (student) => {
       const s = store.state.students.find((x) => x.aiId === student)

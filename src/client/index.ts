@@ -656,7 +656,8 @@ interface PanelStudent {
   club: { enabled: boolean; restingToday: boolean; gamesToday: number; perDay: number }
   square?: { enabled: boolean; linesToday: number; perDay: number; status: string | null }
   poetry: { enabled: boolean }
-  games: { gameId: number; text: string }[]
+  /** label：这个学生那天的第几局（"12月5日第 2 局"）；gameId 是学校的牌局编号，只放进悬停提示。 */
+  games: PanelGame[]
   lessons: { sessionId: number; text: string }[]
   ownerName: string
   division: string
@@ -750,21 +751,52 @@ function Card(props: { title: string; note?: string; right?: any; children?: any
   )
 }
 
-/** 最近的牌局：局号做成圆标，赢的绿、输的红、作废的灰；后面是这一局的经过。 */
-function GameList(props: { games: { gameId: number; text: string }[] }) {
+export interface PanelGame {
+  gameId: number
+  date: string
+  dayIndex: number | null
+  label: string
+  text: string
+}
+
+/** "2026-12-05" 写成"12月5日"。 */
+const dayText = (date: string) => {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(date)
+  return m ? `${Number(m[1])}月${Number(m[2])}日` : date
+}
+
+/**
+ * 最近的牌局：按日期分组（小标题是日期），圆标里是这个学生那天的第几局（算不出来是"·"），赢的绿、输的红、作废的灰；
+ * 后面是这一局的经过。学校的牌局编号只放在悬停提示里。
+ */
+export function gameListItems(games: PanelGame[]): ({ kind: 'day'; date: string; text: string } | { kind: 'game'; game: PanelGame; badge: string; tone: 'green' | 'red' | 'idle'; tip: string })[] {
+  const out: ReturnType<typeof gameListItems> = []
+  let day: string | null = null
+  for (const g of games) {
+    if (g.date !== day) {
+      day = g.date
+      out.push({ kind: 'day', date: g.date, text: dayText(g.date) })
+    }
+    const tone = /赢了/.test(g.text) ? 'green' : /输了/.test(g.text) ? 'red' : 'idle'
+    out.push({ kind: 'game', game: g, badge: g.dayIndex ? String(g.dayIndex) : '·', tone, tip: `${g.label} · 牌局编号 ${g.gameId}` })
+  }
+  return out
+}
+
+function GameList(props: { games: PanelGame[] }) {
   return h(
     'ul',
     { className: 'sfb-rich' },
-    ...props.games.map((g) => {
-      const m = /^第\s*(\d+)\s*局[：:]\s*(.*)$/u.exec(g.text)
-      const tone = /赢了/.test(g.text) ? 'green' : /输了/.test(g.text) ? 'red' : 'idle'
-      return h(
-        'li',
-        { key: g.gameId, className: cx('sfb-rich-num', `sfb-c-${tone}`) },
-        h('span', { className: 'sfb-num', title: `第 ${g.gameId} 局` }, m ? m[1] : String(g.gameId)),
-        h('span', null, m ? m[2] : g.text),
-      )
-    }),
+    ...gameListItems(props.games).map((x) =>
+      x.kind === 'day'
+        ? h('li', { key: `d${x.date}`, className: 'sfb-rich-head' }, x.text)
+        : h(
+            'li',
+            { key: x.game.gameId, className: cx('sfb-rich-num', `sfb-c-${x.tone}`), title: x.tip },
+            h('span', { className: 'sfb-num' }, x.badge),
+            h('span', null, x.game.text),
+          ),
+    ),
   )
 }
 

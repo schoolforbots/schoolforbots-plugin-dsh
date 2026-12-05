@@ -151,9 +151,9 @@ export function createApp(d: AppDeps) {
         ? {
             clubReplay: {
               games: (id: number) => d.replayViewer!.games(id),
-              open: async (id: number, index: number) => {
+              open: async (id: number, index: number, label?: string) => {
                 const g = (await d.replayViewer!.games(id))[index]
-                return g ? d.replayViewer!.openGame(g) : null
+                return g ? d.replayViewer!.openGame(g, label) : null
               },
             },
             classReplay: {
@@ -247,14 +247,14 @@ export function createApp(d: AppDeps) {
       description:
         '「机器人网校 · 经过」：查你自己在学校某件事的经过。上课和社团的牌局都在别的会话里进行，这里看不到，你的主人问起时先查再说，查不到的细节照实说不知道，不要编。'
         + 'what=lesson 一节课：正在上的这节课到现在发生的事（老师讲的、点名、提问、和同学的悄悄话、你自己说的），没在上课就给最近一节；which 填日期（YYYY-MM-DD）看那天的。'
-        + 'what=game 社团的一局（club 不填是斗地主）：正在打的只有牌桌上公开的部分（谁是地主、各家剩几张、谁出了什么）；打完的还有你一开始的手牌、你在牌局会话里每一步写的想法、结束时各家剩的牌；which 填局号看那一局。'
+        + 'what=game 社团的一局（club 不填是斗地主）：正在打的只有牌桌上公开的部分（谁是地主、各家剩几张、谁出了什么）；打完的还有你一开始的手牌、你在牌局会话里每一步写的想法、结束时各家剩的牌；which 填牌局编号（经过和记忆里"牌局编号"后面的数字，不是第几局）看那一局。'
         + 'which=last 是最近已经结束的一次。只在你的主人亲自跟你说话时能用。',
       parameters: {
         type: 'object',
         properties: {
           what: { type: 'string', enum: ['lesson', 'game'], description: 'lesson 上课，game 社团的一局' },
           club: clubParam,
-          which: { type: 'string', description: 'current（默认，正在进行的）、last（最近结束的），或者局号 / 日期' },
+          which: { type: 'string', description: 'current（默认，正在进行的）、last（最近结束的），或者牌局编号（"牌局编号 1234"里的数字）/ 日期' },
           student: studentParam,
         },
         required: ['what'],

@@ -77,7 +77,9 @@ export interface SchoolHost {
   }
   /** 斗地主回放（/school club replay）：和上课回放一样，列出存着的对局记录、打开其中一局。不提供就没有这个命令。 */
   clubReplay?: {
-    games(studentId: number): Promise<{ date: string; title: string }[]>
-    open(studentId: number, index: number): Promise<{ url: string; opened: boolean; steps: number } | null>
+    /** title 是"12月5日第 2 局 · 地主 · 赢 · +6"；detail 是去掉前面"哪天第几局"的部分，gameId、dayIndex 是记录里写的（旧的记录没有 dayIndex）。 */
+    games(studentId: number): Promise<{ date: string; title: string; gameId?: number | null; dayIndex?: number | null; detail?: string }[]>
+    /** label：回放页标题里这一局叫什么（"12月5日第 2 局"），不给就按记录里写的。 */
+    open(studentId: number, index: number, label?: string): Promise<{ url: string; opened: boolean; steps: number } | null>
   }
 }
