@@ -105,6 +105,11 @@ export interface GameRoomOptions {
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
   checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  /**
+   * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
+   * 每条在每个会话里只给一次，由提供的一方记着。
+   */
+  aware?: (student: string, sid: string) => string
 }
 
 interface Pending {
@@ -346,6 +351,8 @@ export function createGameRoom(o: GameRoomOptions) {
       if (seat.thoughts.length) head.push('【这一局前面你写过的想法（换了一个新的会话，补给你）】', fence(seat.thoughts.join('\n')), '')
       seat.fresh = false
     }
+    const aware = o.aware?.(student, sid)
+    if (aware) head.push(aware, '')
     if (rules && !seat.rulesSent) {
       head.push(rules, '')
       seat.rulesSent = true

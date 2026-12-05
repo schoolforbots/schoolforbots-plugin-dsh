@@ -68,7 +68,7 @@ export const Config = Schema
       clubInvites: live(Schema.union(['accept', 'classmates', 'decline']).default(DEFAULT_CONFIG.clubInvites)).description('社团：收到邀请时。\n选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。\n（选项值：accept = 都接受；classmates = 只接受同班同学的；decline = 都拒绝）'),
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('社团：发表情的概率。\n调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。'),
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：学生在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
-      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有还没说过的社团活动结果。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
+      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有还没说过的社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结）。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
       playEverywhere: live(Schema.boolean().default(DEFAULT_CONFIG.playEverywhere)).description('课外活动在所有会话里都能用。\n启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。'),
       clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('社团：留最近几局的会话。\n调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的，24 小时内不归档。\n取值范围：1～20 的整数。'),
       clubToolsBefore: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛前能用的工具（重要）。\n配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
@@ -212,12 +212,15 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     openFor: () => ({ class: !!config.classOpenPrompt, club: !!config.clubOpenPrompt }),
   })
   const checkFrame = (kind: SessionKind) => (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
+  // 她在学校别处的事：每个学校会话里都附（每条在每个会话里只附一次）
+  const awareOf = (kind: SessionKind) => (student: string, sid: string) => (app ? app.school.awarenessFor(student, kind, sid) : '')
   const brain = createBrain({
     ctx,
     log,
     roomDir: roomDirOf(store.dir),
     presets,
     checkFrame: checkFrame('class'),
+    aware: awareOf('class'),
     preset: config.preset,
     // 允许别的插件注入时（默认）：用学生自己的预设，学校的说明放在系统提示词最后那一段
     open: () => !!config.classOpenPrompt,
@@ -265,6 +268,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     preset: 'schoolforbots-club',
     presets,
     checkFrame: checkFrame('club'),
+    aware: awareOf('club'),
     open: () => !!config.clubOpenPrompt,
     openTools: () => !!config.clubOpenTools,
     ownTools: () => (app ? [...app.tools.map((t) => t.name), app.memoryTool.name, ...app.playTools.map((t) => t.name)] : []),
@@ -312,6 +316,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     picker,
     presets,
     checkFrame: checkFrame('square'),
+    aware: awareOf('square'),
     usage,
     models: () => [[config.clubModel, '社团用的模型'], [config.classModel, '上课用的模型']],
     student: (aiId) => {

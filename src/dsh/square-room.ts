@@ -85,6 +85,11 @@ export interface SquareRoomOptions {
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
   checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  /**
+   * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
+   * 每条在每个会话里只给一次，由提供的一方记着。
+   */
+  aware?: (student: string, sid: string) => string
 }
 
 interface Pending {
@@ -324,6 +329,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
       if (req.context) head.push(req.context)
       seat.fresh = false
     }
+    const aware = o.aware?.(student, sid)
+    if (aware) head.push(aware, '')
     const choice = await o.picker.choose(student, o.models())
     if (choice.sel) {
       try {
