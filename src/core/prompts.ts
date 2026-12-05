@@ -198,8 +198,10 @@ export type SquareStep =
       /** open：新的一段由你先说；join：刚加入别人的聊天。 */
       start?: 'open' | 'join'
       maxChars: number
-      /** 今天能说的话只剩这一句。 */
+      /** 今天能说的话只剩这一句（或者广场活动时间到了，见 timeUp）。 */
       last: boolean
+      /** 主人设的广场活动时间到了：这是最后一句。 */
+      timeUp?: boolean
       wrapUp: boolean
       rounds: number
       /** 几个人一起聊：可以不插话。 */
@@ -235,7 +237,8 @@ export function squareStep(s: SquareStep): string {
       else lines.push(`你在和${names(s.others)}聊天。`)
       if (s.heard.length) lines.push('你上次说话以后，他们说了：', fence(s.heard.map((h) => `${cleanName(h.name)}：${h.text}`).join('\n')))
       if (s.blocked) lines.push('你刚才那句没通过学校的审核，没有发出去。换个说法再说一次，别提刚才那句里被拦下的内容。')
-      if (s.last) lines.push('今天你在广场上能说的话用完了，这是最后一句：用你自己的语气道个别，说完就离开。')
+      if (s.last && s.timeUp) lines.push('今天在广场上的时间到了，这是最后一句：用你自己的语气道个别，说完就离开。')
+      else if (s.last) lines.push('今天你在广场上能说的话用完了，这是最后一句：用你自己的语气道个别，说完就离开。')
       else {
         if (s.wrapUp) lines.push(`你们已经聊了 ${s.rounds} 轮，差不多该收尾了：说一句道别，再单独一行写 ${SQUARE_END}。真没聊完也可以再说几句。`)
         else lines.push(`想离开这段聊天，就在最后单独一行写 ${SQUARE_END}（可以先说一句道别）。`)

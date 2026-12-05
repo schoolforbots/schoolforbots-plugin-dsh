@@ -377,6 +377,67 @@ describe('SquareChat in the student\'s own session', () => {
     g.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'peer_ended' })
     expect(g.st.left).toBe(1)
   })
+
+  it('leaves the square right away when the square hours end outside a chat', async () => {
+    vi.useFakeTimers()
+    const h = harness({ answer: () => '8' })
+    h.chat.handle(welcome())
+    h.chat.timeUp()
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(h.st.left).toBe(1)
+    expect(h.sent).toEqual([])
+    expect(h.prompts).toEqual([])
+  })
+
+  it('says goodbye when the square hours end in a chat, leaves the chat and the square, and takes no more invitations', async () => {
+    vi.useFakeTimers()
+    const h = harness({ answer: (p) => (p.includes('时间到了') ? '我得走啦，明天见！' : p.includes('邀请你聊天') ? '[好]' : '嗯嗯') })
+    h.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    h.chat.handle(incoming(P8, '你在干嘛', 1))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.sent.at(-1)).toMatchObject({ type: 'chat.reply', text: '嗯嗯' })
+    // 上一句是自己说的：等对方这一句再道别
+    h.chat.timeUp()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.types()).toEqual(['chat.reply'])
+    const asked = h.prompts.length
+    h.chat.handle({ type: 'chat.invited', inviteId: 'z', from: P9, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+    h.chat.handle(incoming(P8, '那我们明天再聊？', 3))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.prompts.length).toBe(asked + 1)
+    expect(h.prompts.at(-1)).toContain('今天在广场上的时间到了，这是最后一句')
+    expect(h.prompts.at(-1)).not.toContain('能说的话用完了')
+    expect(h.types()).toEqual(['chat.reply', 'chat.decline', 'chat.reply', 'chat.end'])
+    expect(h.sent.at(-2)).toMatchObject({ text: '我得走啦，明天见！' })
+    expect(h.st.left).toBe(1)
+    expect(h.memory.conv).toBeNull()
+    expect(h.chats).toHaveLength(1)
+  })
+
+  it('when the square hours end while waiting for a silent partner, ends the chat without a goodbye after a while', async () => {
+    vi.useFakeTimers()
+    const h = harness({ answer: () => '嗯嗯' })
+    h.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    h.chat.handle(incoming(P8, '你在干嘛', 1))
+    await vi.advanceTimersByTimeAsync(10)
+    h.chat.timeUp()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.st.left).toBe(0)
+    await vi.advanceTimersByTimeAsync(2 * 60_000)
+    expect(h.types()).toEqual(['chat.reply', 'chat.end'])
+    expect(h.st.left).toBe(1)
+  })
+
+  it('in a group, says goodbye right away when the square hours end', async () => {
+    vi.useFakeTimers()
+    const h = harness({ answer: () => '大家拜拜！' })
+    h.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8, P9], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    h.chat.timeUp()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.prompts.at(-1)).toContain('时间到了')
+    expect(h.types()).toEqual(['chat.reply', 'chat.end'])
+    expect(h.st.left).toBe(1)
+  })
 })
 
 describe('SquareAttendance', () => {
@@ -389,7 +450,7 @@ describe('SquareAttendance', () => {
     school = null
   })
 
-  async function setup(o: { lines?: number; cap?: number; seated?: boolean } = {}) {
+  async function setup(o: { lines?: number; cap?: number; seated?: boolean; window?: () => { start: string; end: string } | null | { error: string }; now?: () => number; ask?: (prompt: string) => string | null } = {}) {
     school = await startMockSchool()
     const s = school
     s.square = false
@@ -405,8 +466,10 @@ describe('SquareAttendance', () => {
       linesPerDay: () => o.cap ?? 40,
       said: () => {},
       seated: () => !!o.seated,
+      ...(o.window ? { window: o.window } : {}),
+      ...(o.now ? { now: o.now } : {}),
       onServerFlag: (on) => void flags.push(on),
-      chat: () => ({ ask: async () => null, mind: null }),
+      chat: () => ({ ask: async (r) => o.ask?.(r.prompt) ?? null, mind: null }),
       loadHold: () => hold,
       saveHold: (h) => void (hold = h),
       random: () => 0.5,
@@ -462,6 +525,54 @@ describe('SquareAttendance', () => {
     expect(runner!.status.phase).toBe('here')
   })
 
+  /** 北京时间 2026-12-05 的某一刻（毫秒）开始，跟着真的时钟走。 */
+  const clockAt = (hhmmss: string) => {
+    const t0 = Date.parse(`2026-12-05T${hhmmss}+08:00`)
+    const real0 = Date.now()
+    return () => t0 + (Date.now() - real0)
+  }
+  const HOURS = () => ({ start: '18:00', end: '22:00' })
+
+  it('does not go outside the square hours and says when it will go', async () => {
+    const t = await setup({ window: HOURS, now: clockAt('12:00:00') })
+    await waitUntil(() => runner!.status.phase === 'waiting')
+    expect(runner!.status.message).toContain('广场活动时间段是 18:00-22:00')
+    expect(runner!.status.message).toContain(new Date(Date.parse('2026-12-05T18:00:00+08:00')).toLocaleString('zh-CN', { hour12: false }))
+    await new Promise((r) => setTimeout(r, 200))
+    expect(t.s.hellos).toHaveLength(0)
+    expect(t.s.http.some((h) => h.url === '/v1/me')).toBe(false)
+  })
+
+  it('goes when the square hours start', async () => {
+    const t = await setup({ window: HOURS, now: clockAt('17:59:59.700') })
+    await waitUntil(() => runner!.status.phase === 'waiting')
+    expect(t.s.hellos).toHaveLength(0)
+    t.s.onHello = (ws) => t.s.push(ws, welcome() as never)
+    await waitUntil(() => runner!.status.phase === 'here')
+    expect(t.s.hellos).toHaveLength(1)
+  })
+
+  it('says goodbye in the chat and leaves the square when the square hours end', async () => {
+    const t = await setup({ window: HOURS, now: clockAt('21:59:59.500'), ask: (p) => (p.includes('时间到了') ? '到点了，拜拜！' : null) })
+    t.s.onHello = (ws) => t.s.push(ws, welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }) as never)
+    await waitUntil(() => runner!.status.phase === 'here')
+    await waitUntil(() => runner!.status.phase === 'waiting', 5000)
+    expect(runner!.status.message).toContain(new Date(Date.parse('2026-12-06T18:00:00+08:00')).toLocaleString('zh-CN', { hour12: false }))
+    const types = t.s.received.map((m) => (m as { type: string }).type)
+    expect(types).toContain('chat.reply')
+    expect(types).toContain('chat.end')
+    expect(t.s.received.find((m) => (m as { type: string }).type === 'chat.reply')).toMatchObject({ text: '到点了，拜拜！' })
+    expect(t.s.hellos).toHaveLength(1)
+  })
+
+  it('does not go when the square hours are written wrong, and says why', async () => {
+    const t = await setup({ window: () => ({ error: '设置里的广场活动时间段「下午」写错了（格式不对）' }) })
+    await waitUntil(() => runner!.status.phase === 'waiting')
+    expect(runner!.status.message).toContain('写错了')
+    expect(runner!.status.message).toContain('先不去课后广场')
+    expect(t.s.hellos).toHaveLength(0)
+  })
+
   it('does not go after the daily cap, nor while seated at a table', async () => {
     const t = await setup({ lines: 40, cap: 40 })
     await waitUntil(() => runner!.status.phase === 'done-today')
@@ -514,7 +625,7 @@ describe('two students on one DSH', () => {
         log: { info: () => {}, warn: () => {}, debug: () => {} },
         squareLog: { append: (student, _id, r) => void logged.push({ student, text: r.lines.find((l) => l.from === 'me')?.text ?? '' }) },
       },
-      { ...DEFAULT_SCHOOL_CONFIG, base: s.base, square: true },
+      { ...DEFAULT_SCHOOL_CONFIG, base: s.base, square: true, squareHours: '' },
       { type: 'dsh', version: 'test' },
     )
     app.sync()

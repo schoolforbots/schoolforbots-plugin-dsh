@@ -1,11 +1,14 @@
 // 一个学生的课后广场循环：主人打开了「去课后广场」→ 查身份（学校那边的开关跟着打开）→ 今天说够了没有、是不是坐在牌桌上 →
 // 连上广场 → 断了按断开原因等或者重连。断开原因照接口文档"课后广场的 WebSocket"一节。
 // 什么时候能来（下课以后、关门以前）由学校说了算：还没下课学校回 not_open 带 reopensAt，就等到那时再来，不轮询。
+// 主人还可以设一个广场活动时间段（学校时区）：两边都允许才去；不在时间段里等到下一段开始，
+// 时间段结束时正在聊的这段说一句道别、离开，再离开广场。
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
 import { SquareChat, newSquareMemory, type SquareChatDeps, type SquareMemory } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
+import { windowNow } from './club-attendance.js'
 
 export type SquarePhase = 'starting' | 'off' | 'not-eligible' | 'closed' | 'waiting' | 'here' | 'done-today' | 'offline' | 'stopped'
 
@@ -28,6 +31,8 @@ export interface SquareAttendanceDeps {
   linesPerDay: () => number
   /** 说出去了一句（记在这一天）。 */
   said: (date: string) => void
+  /** 广场活动时间段（学校时区的 HH:MM-HH:MM）：null 是学校开门就去；error 是设置写错了，先不去（不当成没有限制）。 */
+  window?: () => { start: string; end: string } | null | { error: string }
   /** 正坐在斗地主社的牌桌上：先不去广场。 */
   seated?: () => boolean
   /** 学校那边的开关变了（GET /v1/me 看到的、PATCH 以后的）。 */
@@ -54,6 +59,8 @@ export class SquareAttendance {
   private link: SquareLink | null = null
   private chat: SquareChat | null = null
   private wake: (() => void) | null = null
+  /** 在广场上时：到时间段结束的那一刻。 */
+  private windowTimer: NodeJS.Timeout | null = null
   /** 正在聊的这段：换连接也留着。 */
   private readonly memory: SquareMemory = newSquareMemory()
   private readonly now: () => number
@@ -95,10 +102,13 @@ export class SquareAttendance {
   }
 
   poke(): void {
+    // 设置改了：在广场上的话按新的时间段重新算什么时候走
+    if (this.chat) this.armWindow()
     this.wake?.()
   }
 
   stop(): void {
+    this.clearWindow()
     this.ac.abort()
     this.chat?.stop()
     this.link?.close()
@@ -112,6 +122,40 @@ export class SquareAttendance {
   /** 学校时区（北京时间）的今天。 */
   today(): string {
     return new Date(this.now() + 8 * HOUR).toISOString().slice(0, 10)
+  }
+
+  /** 此刻能不能在广场上（只看主人设的时间段）：能的话 until 是这一段结束的时刻（没有时间段是 null）。 */
+  private windowAt(): { until: number | null } | { next: number; w: { start: string; end: string } } | { error: string } {
+    const w = this.d.window?.() ?? null
+    if (!w) return { until: null }
+    if ('error' in w) return w
+    const at = windowNow(this.now(), this.today(), w)
+    return 'next' in at ? { next: at.next, w } : at
+  }
+
+  private clearWindow(): void {
+    if (this.windowTimer) clearTimeout(this.windowTimer)
+    this.windowTimer = null
+  }
+
+  /** 在广场上时：时间段结束（或者改了设置，此刻已经不在时间段里）就让这条连接上的聊天道别、离开。 */
+  private armWindow(): void {
+    this.clearWindow()
+    const chat = this.chat
+    if (!chat || this.stopped) return
+    const at = this.windowAt()
+    if ('until' in at) {
+      if (at.until === null) return
+      const t = setTimeout(() => {
+        this.windowTimer = null
+        if (this.chat === chat) this.armWindow()
+      }, Math.min(Math.max(0, at.until - this.now()), HOUR))
+      t.unref?.()
+      this.windowTimer = t
+      return
+    }
+    this.log('课后广场：广场活动时间段到了，道别离开')
+    chat.timeUp()
   }
 
   private linesLeft(): number {
@@ -155,6 +199,16 @@ export class SquareAttendance {
       this.set('done-today', perDay < 2 ? `一天最多说几句设成了 ${Math.max(0, perDay)}，不够聊一段，不去课后广场。` : '今天在课后广场说的话够多了，明天再去。')
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
     }
+    const at = this.windowAt()
+    if ('error' in at) {
+      // 写错了不能变成"随时去"：先不去，改了设置会马上重新看一遍
+      this.set('waiting', `${at.error}，先不去课后广场。改对或者清空（清空是学校开门就去）以后再去。`)
+      return HOUR
+    }
+    if ('next' in at) {
+      this.set('waiting', `设置里的广场活动时间段是 ${at.w.start}-${at.w.end}，${fmt(at.next)} 再去。`)
+      return Math.min(at.next - now, HOUR)
+    }
     const hold = this.d.loadHold()
     if (hold && hold.until > now) {
       this.set(this.status.phase === 'starting' ? 'waiting' : this.status.phase, hold.reason)
@@ -194,6 +248,8 @@ export class SquareAttendance {
     let failures = 0
     while (!this.stopped) {
       if (!this.d.enabled()) return MIN
+      // 重连前也看一眼：时间段过了就不再连（回到 once 里写明下次几点去）
+      if (!('until' in this.windowAt())) return 1_000
       let done = false
       const link = new SquareLink({ url: this.d.squareUrl, key, plugin: this.d.plugin, onMessage: (m) => chat.handle(m) })
       const chat = new SquareChat({
@@ -210,7 +266,9 @@ export class SquareAttendance {
       this.link = link
       this.chat = chat
       this.set('here', '在课后广场')
+      this.armWindow()
       const end: SquareLinkEnd = await link.ended
+      this.clearWindow()
       if (end.welcomed) failures = 0
       chat.stop()
       this.link = null
