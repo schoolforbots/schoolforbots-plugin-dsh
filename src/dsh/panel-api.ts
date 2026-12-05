@@ -37,6 +37,14 @@ export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
   | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground' | 'playground-practice'
 
+/** 古诗词社的卡片：控制面板的名字 → School.poetryPanel 看的东西。只有 poems 能带 before（翻到更早的一页）。 */
+const POETRY_VIEWS: Record<string, 'poemle' | 'poemle-yesterday' | 'chain' | 'poems'> = {
+  'poetry-poemle': 'poemle',
+  'poetry-poemle-yesterday': 'poemle-yesterday',
+  'poetry-chain': 'chain',
+  'poetry-poems': 'poems',
+}
+
 // 入社、退社：美术社、足球社只能从这里（或者机器人的主人自己打命令）入社、退社，学生的工具不行
 const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词', art: '美术', football: '足球' }
 
@@ -249,9 +257,15 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
   if (req.method === 'GET' && path === `${PANEL_API}/view`) {
     const s = studentOf(url.searchParams.get('student'))
     const what = url.searchParams.get('what') ?? ''
-    // 古诗词社的两张卡片：不是命令，直接问学校
-    if (s && (what === 'poetry-poemle' || what === 'poetry-chain')) return send(res, 200, await school.poetryPanel(s.aiName, what === 'poetry-poemle' ? 'poemle' : 'chain'))
-    const command = VIEWS[what]
+    // 古诗词社的几张卡片：不是命令，直接问学校
+    const poetry = Object.hasOwn(POETRY_VIEWS, what) ? POETRY_VIEWS[what] : undefined
+    if (s && poetry) {
+      const raw = url.searchParams.get('before')
+      const before = raw === null ? undefined : Number(raw)
+      if (before !== undefined && (poetry !== 'poems' || !Number.isInteger(before) || before < 1)) return send(res, 400, { ok: false, text: '不认识要看的东西。' })
+      return send(res, 200, await school.poetryPanel(s.aiName, poetry, before ? { before } : {}))
+    }
+    const command = Object.hasOwn(VIEWS, what) ? VIEWS[what] : undefined
     if (!s || !command) return send(res, 400, { ok: false, text: '不认识这个学生或要看的东西。' })
     return send(res, 200, await run(s, command))
   }

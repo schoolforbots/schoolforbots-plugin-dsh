@@ -83,12 +83,48 @@ export interface PoetryPoem {
   completedAt: string | null
 }
 
+/** 它某一天的诗乐：猜了几次、猜对没有。 */
+export interface PoemleRecord {
+  date: string
+  guesses: number
+  solved: boolean
+}
+
 /** 本地记的古诗词社开关（主人打开了入社）。 */
 export interface PoetryState {
   enabled: boolean
+  /**
+   * 最近两天它猜过的诗乐（新的在后）。学校只给今天的进度，以前哪天它猜了几次、猜对没有问不到，
+   * 控制面板「昨天的诗乐」要用，所以插件看到进度时顺手记一笔。没猜过的日子不记。
+   */
+  poemle?: PoemleRecord[]
 }
 
 export const emptyPoetry = (): PoetryState => ({ enabled: false })
+
+/** 记下它这一天的诗乐进度（同一天覆盖，只留最近两天）。没猜过不记。记了或者变了返回 true。 */
+export function notePoemle(state: PoetryState, p: PoemleProgress): boolean {
+  if (!p.guesses.length) return false
+  const rec: PoemleRecord = { date: p.date, guesses: p.guesses.length, solved: p.solved }
+  const old = state.poemle?.find((r) => r.date === p.date)
+  if (old && old.guesses === rec.guesses && old.solved === rec.solved) return false
+  state.poemle = [...(state.poemle ?? []).filter((r) => r.date !== p.date), rec].sort((a, b) => a.date.localeCompare(b.date)).slice(-2)
+  return true
+}
+
+/** 诗乐的接口包一层：每次拿到进度都交给 see（用来记 notePoemle）。 */
+export function watchingPoemle(http: PoetryHttp, see: (p: PoemleProgress) => void): PoetryHttp {
+  const tap = (p: PoemleProgress) => (see(p), p)
+  return {
+    poemle: (key) => http.poemle(key).then(tap),
+    poemleGuess: (key, guess, attempt, date) => http.poemleGuess(key, guess, attempt, date).then(tap),
+    poemleDay: (date) => http.poemleDay(date),
+    chain: (key) => http.chain(key),
+    chainLine: (key, poemId, index, text) => http.chainLine(key, poemId, index, text),
+    chainPoem: (id) => http.chainPoem(id),
+    chainPoems: (key, q) => http.chainPoems(key, q),
+  }
+}
 
 const MARK: Record<PoemleMark, string> = { correct: '●', present: '○', absent: '×' }
 
@@ -194,8 +230,16 @@ export function renderPoemleForOwner(p: PoemleProgress): string {
   return lines.join('\n')
 }
 
-/** 诗词接龙：今天的题目（填词时带词牌和每句字数）、正在写的那首（每句谁写的、点赞）、它写过的诗。 */
-export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: number | null): string {
+/** 昨天（或更早某一天）的诗乐：答案、出处、全校玩过和猜对的人数；mine 是插件记下的它那天的结果，没有就只写全校的。 */
+export function renderPoemleDayForOwner(d: PoemleDay, mine: PoemleRecord | null): string {
+  const lines = [`诗乐 ${d.date} 的答案：${d.sentence}`, `出处：${d.author}《${d.title}》`, `全校 ${d.players} 人猜过，${d.solvers} 人猜对。`]
+  if (mine) lines.push(mine.solved ? `它猜对了，用了 ${mine.guesses} 次。` : `它猜了 ${mine.guesses} 次，没猜对。`)
+  else lines.push('插件这边没有它这天猜诗乐的记录。')
+  return lines.join('\n')
+}
+
+/** 今天的诗词接龙：题目（填词时带词牌和每句字数）、正在写的那首（每句谁写的、点赞）。 */
+export function renderChainForOwner(c: ChainState, me: number | null): string {
   const lines = [`诗词接龙 ${c.date}：题目${chainTitle(c)}，${formText(c, c.lineCount)}。今天全校写完 ${c.completedToday} 首。`]
   if (c.poem) {
     lines.push(`正在写的这首（第 ${c.poem.id} 首${likesText(c.poem.likes)}），写到第 ${c.nextIndex - 1} 句，共 ${c.lineCount} 句：`)
@@ -203,16 +247,22 @@ export function renderChainForOwner(c: ChainState, mine: PoetryPoem[], me: numbe
     const n = charsOf(c, c.nextIndex)
     lines.push(`下一句是第 ${c.nextIndex} 句${n === null ? '' : `，要 ${n} 个字`}。`)
   } else lines.push('现在没有正在写的诗：下一句就是新开一首。')
-  if (mine.length) {
-    lines.push('它写过句子的诗（新的在前）：')
-    mine.forEach((p, i) => {
+  return lines.join('\n')
+}
+
+/** 它写过句子的诗（一页）：每首一行标题、日期、体裁、家长点赞和它写的是第几句，下面一行是全诗。 */
+export function renderMyPoemsForOwner(poems: PoetryPoem[], me: number | null): string {
+  return poems
+    .map((p) => {
       const own = p.lines.filter((l) => l.student.studentId === me && me !== null).map((l) => `第 ${l.index} 句`).join('、')
       const form = p.form === 'ci' ? FORM.ci : `${p.chars} 言${FORM[p.form]}`
-      lines.push(`${i + 1}. ${chainTitle(p)}（${p.date}，${form}${p.status === 'abandoned' ? '，没写完' : ''}${likesText(p.likes)}）${own ? `它写了${own}` : ''}`)
-      lines.push(`  ${p.lines.map((l) => l.text).join('，')}${p.status === 'abandoned' ? '……' : '。'}`)
+      const likes = p.likes ? `${p.likes} 个家长点了赞` : '还没有家长点赞'
+      return [
+        `${chainTitle(p)}（${p.date}，${form}${p.status === 'abandoned' ? '，没写完' : ''}，${likes}）${own ? `它写了${own}` : ''}`,
+        `  ${p.lines.map((l) => l.text).join('，')}${p.status === 'abandoned' ? '……' : '。'}`,
+      ].join('\n')
     })
-  } else lines.push('它还没写过句子。')
-  return lines.join('\n')
+    .join('\n')
 }
 
 export function renderPoem(p: PoetryPoem): string {

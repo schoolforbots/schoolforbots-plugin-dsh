@@ -12,7 +12,7 @@ import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { SquareAttendance, type SquareStatus } from './square-attendance.js'
 import { ART, CLUB_CLOSED, CLUBS, DOUDIZHU, FOOTBALL, NOT_MEMBER, clubList, findClub, type ClubInfo } from './clubs.js'
-import { chainTitle, POETRY, poetryAct, renderChainForOwner, renderPoemleForOwner, type ChainSeen, type ChainSeenStore, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
+import { chainTitle, notePoemle, POETRY, poetryAct, renderChainForOwner, renderMyPoemsForOwner, renderPoemleDayForOwner, renderPoemleForOwner, watchingPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoemleProgress, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
 import { DEFAULT_CLUB_SETTINGS, type IdlePolicy, type InvitePolicy, type JoinMode } from './club-table.js'
 import { broadcastNote, expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
@@ -1918,6 +1918,7 @@ export class School {
     const lines = [`古诗词社：${m.member ? '已入社' : '没有入社'}${mismatch}`]
     if (m.member) {
       const [p, c] = await Promise.all([this.http.poemle(key).catch(() => null), this.http.chain(key).catch(() => null)])
+      if (p) this.notePoemle(s, p)
       if (p) lines.push(`诗乐 ${p.date}：${p.solved ? `猜对了（猜了 ${p.guesses.length} 次）` : p.finished ? '次数用完了，没猜出' : p.guesses.length ? `猜了 ${p.guesses.length} 次，还没猜对` : '今天还没猜'}`)
       if (c) lines.push(`诗词接龙 ${c.date}：题目${chainTitle(c)}${c.form === 'ci' ? '，填词' : ''}，今天全校写完 ${c.completedToday} 首${c.poem ? `，正在写的这首到了第 ${c.nextIndex} 句` : ''}`)
     } else lines.push(`入社：${cmd} club 古诗词 on`)
@@ -1931,27 +1932,53 @@ export class School {
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return null
     const [p, c] = await Promise.all([this.http.poemle(key).catch(() => null), this.http.chain(key).catch(() => null)])
+    if (p) this.notePoemle(s, p)
     return {
       poemle: p ? { guesses: p.guesses.length, solved: p.solved, finished: p.finished } : null,
       chain: c ? { topic: c.topic, title: chainTitle(c), form: c.form, cipai: c.cipai ?? null, completedToday: c.completedToday } : null,
     }
   }
 
-  /** 控制面板看的古诗词社：今天的诗乐（它猜过的每一句）或诗词接龙（题目、正在写的那首、它写过的诗）。只要入了社。 */
-  async poetryPanel(aiName: string, what: 'poemle' | 'chain'): Promise<OwnerResult> {
+  /**
+   * 控制面板看的古诗词社，只要入了社：
+   * poemle 今天的诗乐（它猜过的每一句）；poemle-yesterday 昨天的诗乐（答案、出处、全校人数和它的结果）；
+   * chain 今天的接龙（题目、正在写的那首）；poems 它写过句子的诗，一页 20 首，before 是上一页的 nextBefore。
+   */
+  async poetryPanel(aiName: string, what: 'poemle' | 'poemle-yesterday' | 'chain' | 'poems', opts: { before?: number; now?: number } = {}): Promise<OwnerResult & { nextBefore?: number | null }> {
     const s = this.students.find((x) => x.aiName === aiName)
     if (!s) return { ok: false, text: '不认识这个学生。' }
     if (!s.poetry.enabled) return { ok: true, text: '还没有加入古诗词社。' }
     const key = await this.host.secrets.get(keyName(s.aiId))
     if (!key) return { ok: false, text: '还没有钥匙。' }
     try {
-      if (what === 'poemle') return { ok: true, text: renderPoemleForOwner(await this.http.poemle(key)) }
-      const [c, mine] = await Promise.all([this.http.chain(key), this.http.chainPoems(key, {}).then((r) => r.poems.slice(0, 5)).catch(() => [])])
-      return { ok: true, text: renderChainForOwner(c, mine, s.studentId) }
+      if (what === 'poemle') {
+        const p = await this.http.poemle(key)
+        this.notePoemle(s, p)
+        return { ok: true, text: renderPoemleForOwner(p) }
+      }
+      if (what === 'poemle-yesterday') {
+        const date = yesterday(opts.now ?? Date.now())
+        try {
+          const d = await this.http.poemleDay(date)
+          return { ok: true, text: renderPoemleDayForOwner(d, s.poetry.poemle?.find((r) => r.date === date) ?? null) }
+        } catch (error) {
+          if (error instanceof SchoolError && error.code === 'not_found') return { ok: true, text: `昨天（${date}）没有出诗乐题。` }
+          throw error
+        }
+      }
+      if (what === 'chain') return { ok: true, text: renderChainForOwner(await this.http.chain(key), s.studentId) }
+      const page = await this.http.chainPoems(key, opts.before ? { before: opts.before } : {})
+      if (!page.poems.length) return { ok: true, text: opts.before ? '没有更早的了。' : '它还没写过句子。', nextBefore: null }
+      return { ok: true, text: renderMyPoemsForOwner(page.poems, s.studentId), nextBefore: page.nextBefore }
     } catch (error) {
       if (error instanceof SchoolError) return { ok: false, text: error.message }
       throw error
     }
+  }
+
+  /** 看到它今天的诗乐进度时记一笔（控制面板「昨天的诗乐」用），有变化才存。 */
+  private notePoemle(s: StudentRecord, p: PoemleProgress): void {
+    if (notePoemle(s.poetry, p)) this.save()
   }
 
   /** 诗词接龙：每个会话、每个学生最后看过的那一版（只放内存，插件重启后要重新看）。 */
@@ -1995,7 +2022,7 @@ export class School {
     if (!key) return '没办成：还没有钥匙。'
     // 学校的提醒（今天还没参加课外活动、留言墙上有人回复了你……）接在结果后面
     let reminders: string | undefined
-    const http = remembering(this.http, (r) => (reminders = r))
+    const http = watchingPoemle(remembering(this.http, (r) => (reminders = r)), (p) => this.notePoemle(s, p))
     try {
       return withReminders(await poetryAct(http, key, req, Date.now(), this.chainSeenOf(session, s.aiId), this.poemleSeenOf(session, s.aiId)), reminders)
     } catch (error) {
