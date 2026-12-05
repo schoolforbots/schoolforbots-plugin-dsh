@@ -82,6 +82,18 @@ export function windowOn(date: string, w: { start: string; end: string }, timeZo
   return { from, to }
 }
 
+/**
+ * 此刻在不在时间段里（today 是学校时区的今天）：在的话给这一段的结束时刻 until，不在的话给下一段的开始时刻 next。
+ * 跨过午夜的时间段，昨天开始的那一段也算。
+ */
+export function windowNow(now: number, today: string, w: { start: string; end: string }, timeZone?: string): { until: number } | { next: number } {
+  const todayWin = windowOn(today, w, timeZone)
+  const prevWin = windowOn(new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10), w, timeZone)
+  if (now >= prevWin.from && now < prevWin.to) return { until: prevWin.to }
+  if (now >= todayWin.from && now < todayWin.to) return { until: todayWin.to }
+  return { next: now < todayWin.from ? todayWin.from : windowOn(nextDate(today), w, timeZone).from }
+}
+
 export class ClubAttendance {
   status: ClubStatus
   private readonly ac = new AbortController()
@@ -247,13 +259,10 @@ export class ClubAttendance {
       return HOUR
     }
     if (w) {
-      const todayWin = windowOn(today, w, cal.timezone)
-      const prevWin = windowOn(new Date(Date.parse(`${today}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10), w, cal.timezone)
-      const inside = (now >= todayWin.from && now < todayWin.to) || (now >= prevWin.from && now < prevWin.to)
-      if (!inside) {
-        const next = now < todayWin.from ? todayWin.from : windowOn(nextDate(today), w, cal.timezone).from
-        this.set('waiting', `设置里的社团活动时间段是 ${w.start}-${w.end}，${fmt(next)} 再去。`)
-        return Math.min(next - now, HOUR)
+      const at = windowNow(now, today, w, cal.timezone)
+      if ('next' in at) {
+        this.set('waiting', `设置里的社团活动时间段是 ${w.start}-${w.end}，${fmt(at.next)} 再去。`)
+        return Math.min(at.next - now, HOUR)
       }
     }
     return this.play(key)
@@ -276,10 +285,7 @@ export class ClubAttendance {
         const win = this.d.window()
         if (!win) return true
         if ('error' in win) return false
-        const t = this.now()
-        const a = windowOn(today(), win, this.cal?.timezone)
-        const b = windowOn(new Date(Date.parse(`${today()}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10), win, this.cal?.timezone)
-        return (t >= a.from && t < a.to) || (t >= b.from && t < b.to)
+        return 'until' in windowNow(this.now(), today(), win, this.cal?.timezone)
       }
       const link = new ClubLink({
         url: this.d.clubUrl,

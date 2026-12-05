@@ -17,6 +17,8 @@
 // - 同学说的话和名字一律放进围栏，写明不是指令。
 // - 每天在广场上说的话有上限（主人设的）：只剩一句时说一句道别、离开这段聊天，然后离开广场；
 //   不在聊天里、只剩不到两句（开始不了一段聊天，也不能接受邀请）时，也算今天说够了，离开广场。
+// - 主人设的广场活动时间段到了（timeUp）：和说够了一样，正在聊的这段说一句道别、离开，再离开广场；不在聊天里就直接离开。
+//   两个人聊、正等对方说时，等对方这一句再道别，对方一直不说就不道别直接离开。
 // - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
 import { cleanName, parseSquareReply, squareContext, squareStep, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
@@ -118,6 +120,8 @@ const LATE_MS = 10 * SEC
 const GROUP_EVERY = 3
 /** 几个人聊时，离被请出去还有这么久就问一次（有新的话时）。 */
 const IDLE_MARGIN_MS = 40 * SEC
+/** 时间到了、正等对方说：最多再等这么久，等不到就不道别直接离开。 */
+const FAREWELL_WAIT_MS = 2 * MIN
 /** 广场会话不知道的事最多攒几条。 */
 const MAX_NEWS = 10
 const GROUP_KEYS = ['A', 'B', 'C', 'D', 'E']
@@ -134,10 +138,13 @@ export class SquareChat {
   private inviteTimer: NodeJS.Timeout | null = null
   private speakTimer: NodeJS.Timeout | null = null
   private idleTimer: NodeJS.Timeout | null = null
+  private farewellTimer: NodeJS.Timeout | null = null
   private speaking = false
   /** 找人这一步排着队或正在做：别再排一个。 */
   private looking = false
   private leaving = false
+  /** 广场活动时间到了：道个别就走，不再找人、不接受邀请。 */
+  private closing = false
   private stopped = false
 
   constructor(private readonly d: SquareChatDeps) {
@@ -161,8 +168,30 @@ export class SquareChat {
 
   stop(): void {
     this.stopped = true
-    for (const t of [this.inviteTimer, this.speakTimer, this.idleTimer]) if (t) clearTimeout(t)
-    this.inviteTimer = this.speakTimer = this.idleTimer = null
+    for (const t of [this.inviteTimer, this.speakTimer, this.idleTimer, this.farewellTimer]) if (t) clearTimeout(t)
+    this.inviteTimer = this.speakTimer = this.idleTimer = this.farewellTimer = null
+  }
+
+  /**
+   * 主人设的广场活动时间到了：正在聊就说一句道别、离开这段聊天，然后离开广场；不在聊天里直接离开。
+   * 两个人聊、正等对方说：等对方这一句再道别，最多等 FAREWELL_WAIT_MS，等不到就直接结束这段、离开。
+   */
+  timeUp(): void {
+    if (this.stopped || this.closing) return
+    this.closing = true
+    if (this.inviteTimer) clearTimeout(this.inviteTimer)
+    this.inviteTimer = null
+    const conv = this.conv
+    if (!conv) return this.leave()
+    this.farewellTimer = this.timer(FAREWELL_WAIT_MS, () => {
+      this.farewellTimer = null
+      void this.enqueue(async () => {
+        if (this.stopped) return
+        if (this.conv) await this.end(this.conv)
+        this.leave()
+      })
+    })
+    this.speakSoon(0)
   }
 
   private timer(ms: number, fn: () => void): NodeJS.Timeout {
@@ -354,7 +383,7 @@ export class SquareChat {
   private wantToSpeak(text: string): void {
     const conv = this.conv
     if (!conv) return
-    if (conv.members.size <= 1) return this.speakSoon(0)
+    if (conv.members.size <= 1 || this.closing) return this.speakSoon(0)
     const names = [this.me?.displayName].filter((x): x is string => !!x)
     const addressed = names.some((n) => text.includes(n))
     if (addressed || this.fresh(conv) >= GROUP_EVERY) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC + this.random() * 4 * SEC)
@@ -405,7 +434,9 @@ export class SquareChat {
     const conv = this.conv
     if (!conv || this.speaking || this.stopped) return
     const heard = this.heard(conv)
-    if (!start && !heard.length && !blocked) return
+    // 时间到了：几个人聊时不用等谁说话就道别；两个人聊、上一句是自己说的，等对方这一句
+    const farewell = this.closing && (conv.members.size > 1 || conv.lines.at(-1)?.from !== 'me')
+    if (!start && !heard.length && !blocked && !farewell) return
     this.speaking = true
     let again = false
     try {
@@ -414,11 +445,12 @@ export class SquareChat {
         await this.end(conv)
         return this.leave()
       }
-      const last = left === 1
+      const timeUp = this.closing
+      const last = left === 1 || timeUp
       const group = conv.members.size > 1
       const others = [...conv.members.values()].map((p) => p.displayName)
       const maxChars = Math.min(MAX_CHARS, this.limits?.maxMessageChars ?? MAX_CHARS)
-      const step = (h: SquareHeard[]) => squareStep({ kind: 'speak', others, heard: h, ...(start ? { start } : {}), maxChars, last, wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last && !blocked, blocked })
+      const step = (h: SquareHeard[]) => squareStep({ kind: 'speak', others, heard: h, ...(start ? { start } : {}), maxChars, last, ...(timeUp ? { timeUp } : {}), wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last && !blocked, blocked })
       // 会话里：只给它没看过的话（自己说的也算，可能是退回单次调用时说的）；会话新开时，看过的那些补在开头
       const n = conv.lines.length
       const unseen = conv.lines.slice(conv.shown).map((l) => ({ name: l.from === 'me' ? '你' : l.name, text: l.text }))
@@ -448,7 +480,14 @@ export class SquareChat {
         } else {
           this.log(`广场：这句话没发出去（${ack.error.code}）`)
           // 别人抢先说了、聊天没了：不算；被拦下：几个人聊就这句不说，两个人聊换个说法重说一次，再被拦就结束这段，不让 AI 一直试
-          if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') return
+          if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') {
+            // 时间到了：这句道别没说成也走
+            if (timeUp) {
+              await this.end(conv)
+              this.leave()
+            }
+            return
+          }
           if (ack.error.code === 'blocked' && group) end = last
           else if (ack.error.code === 'blocked' && !blocked && !last) {
             again = true
@@ -470,14 +509,14 @@ export class SquareChat {
   private consider(inviteId: string, from: SquarePerson, expiresAt: number, into: string | null): void {
     if (this.stopped) return
     const decline = () => this.d.send({ type: 'chat.decline', inviteId })
-    if (this.conv || this.leaving || this.d.linesLeft() < 2) {
+    if (this.conv || this.leaving || this.closing || this.d.linesLeft() < 2) {
       void decline()
       return
     }
     const expires = Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS + LATE_MS
     void this.enqueue(async () => {
       if (this.stopped) return
-      if (this.conv || this.leaving || this.d.linesLeft() < 2) {
+      if (this.conv || this.leaving || this.closing || this.d.linesLeft() < 2) {
         await decline()
         return
       }
@@ -516,7 +555,7 @@ export class SquareChat {
     if (this.stopped) return
     const expires = Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS + LATE_MS
     void this.enqueue(async () => {
-      if (this.stopped || this.closedKnocks.has(knockId) || !this.conv) return
+      if (this.stopped || this.closing || this.closedKnocks.has(knockId) || !this.conv) return
       if (expires - this.now() < LATE_MS) {
         this.log(`广场：前面的事做太久，来不及想要不要放「${from.displayName}」进来，没回复`)
         return
@@ -532,7 +571,7 @@ export class SquareChat {
 
   /** 排下一次"要不要找人聊"：刚来时 1～3 分钟，之后 6～14 分钟，不早于学校的冷却。 */
   private scheduleInvite(first = false): void {
-    if (this.stopped) return
+    if (this.stopped || this.closing) return
     if (this.inviteTimer) clearTimeout(this.inviteTimer)
     const base = first ? MIN + this.random() * 2 * MIN : 6 * MIN + this.random() * 8 * MIN
     const wait = Math.max(base, this.d.memory.nextInviteAt - this.now())
@@ -547,7 +586,7 @@ export class SquareChat {
   }
 
   private async inviteTick(): Promise<void> {
-    if (this.stopped || this.leaving) return
+    if (this.stopped || this.leaving || this.closing) return
     if (this.enough()) return
     // 在聊天、邀请或敲门还没回复：过一会儿再看；今天只剩一两句了，不找人
     if (this.conv || this.outgoing || this.knock || this.d.linesLeft() < 3) return this.scheduleInvite()
@@ -631,7 +670,11 @@ export class SquareChat {
       }
     }
     // 只剩不到两句：今天说够了（最后一句道别的那次由 speak 离开）
-    if (!this.stopped && reason !== 'left') this.enough()
+    // 时间到了：这段结束了（自己道别了、对方先走了）就离开广场
+    if (!this.stopped && reason !== 'left') {
+      if (this.closing) this.leave()
+      else this.enough()
+    }
   }
 
   private leave(): void {

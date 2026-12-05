@@ -105,6 +105,8 @@ export interface SchoolConfig {
   square: boolean
   /** 课后广场：一天最多说几句（每个学生各算，北京时间）。 */
   squareLinesPerDay: number
+  /** 课后广场：只在这段时间里去（学校时区的 HH:MM-HH:MM）；空是学校开门就去。 */
+  squareHours: string
 }
 
 export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
@@ -134,6 +136,8 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   square: false,
   // 一句话问一次模型：一天几十句，用量有数
   squareLinesPerDay: 40,
+  // 晚饭以后到睡觉以前
+  squareHours: '18:00-22:00',
 }
 
 /** 机器人的主人操作的结果：文字直接给机器人的主人看。 */
@@ -224,10 +228,10 @@ export type AgentAction =
   | { verb: 'commands' }
 
 /**
- * 社团活动时间段：空的是没有限制（社团开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
- * 写错了（格式不对、没有这个时刻、开始和结束一样）给 error，调用方不去社团，不当成没有限制。
+ * 设置里的时间段（社团活动时间段、广场活动时间段）：空的是没有限制（开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
+ * 写错了（格式不对、没有这个时刻、开始和结束一样）给 error，调用方先不去，不当成没有限制。
  */
-export function clubWindow(text: string): SlotTime | null | { error: string } {
+export function hoursWindow(text: string): SlotTime | null | { error: string } {
   if (!text.trim()) return null
   const m = /^\s*(\d{1,2}):(\d{2})\s*[-~～—]\s*(\d{1,2}):(\d{2})\s*$/.exec(text)
   if (!m) return { error: '格式不对，要写成 HH:MM-HH:MM，比如 15:00-18:00' }
@@ -238,6 +242,9 @@ export function clubWindow(text: string): SlotTime | null | { error: string } {
   if (start === end) return { error: '开始和结束是同一个时刻；想什么时候都去就清空' }
   return { start, end }
 }
+
+/** 社团活动时间段（和 hoursWindow 一样）。 */
+export const clubWindow = hoursWindow
 
 const fmt = (ms: number | null) => (ms ? new Date(ms).toLocaleString('zh-CN', { hour12: false }) : '')
 
@@ -583,6 +590,10 @@ export class School {
       enabled: () => this.cfg.enabled && s.enabled && !!this.cfg.square,
       linesOn: (date) => this.squareLinesOn(s, date),
       linesPerDay: () => this.squarePerDay(),
+      window: () => {
+        const w = hoursWindow(this.cfg.squareHours)
+        return w && 'error' in w ? { error: `设置里的广场活动时间段「${this.cfg.squareHours.trim()}」写错了（${w.error}）` } : w
+      },
       said: (date) => {
         s.square.said = { date, n: this.squareLinesOn(s, date) + 1 }
         this.save()

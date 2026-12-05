@@ -51,7 +51,7 @@ describe('setting descriptions', () => {
   const all = fields()
 
   it('reads every field of the panel', () => {
-    expect(all.length).toBe(31)
+    expect(all.length).toBe(32)
   })
 
   it('uses the same text in the panel and in the DSH config', () => {
@@ -77,7 +77,7 @@ describe('setting descriptions', () => {
   })
 
   it('keeps 填错 for settings where a wrong value has a consequence, and gives ranges as 取值范围', () => {
-    const wrongable = ['classModel', 'classTools', 'clubHours', 'clubModel', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring']
+    const wrongable = ['classModel', 'classTools', 'clubHours', 'clubModel', 'squareHours', 'clubToolsAfter', 'clubToolsBefore', 'clubToolsDuring']
     expect(all.filter((f) => f.help.includes('填错：')).map((f) => f.key).sort()).toEqual(wrongable.sort())
     const ranged = { questionChance: '0～1', initiateChance: '0～1', replyChance: '0～1', clubReactChance: '0～1', maxRounds: '1～50 的整数', clubGamesPerDay: '0～100 的整数', clubSessionKeep: '1～20 的整数', squareLinesPerDay: '0～500 的整数' }
     for (const [key, range] of Object.entries(ranged)) expect(all.find((f) => f.key === key)!.help, key).toContain(`取值范围：${range}。`)
@@ -94,7 +94,7 @@ describe('setting descriptions', () => {
     // 源码里写的是 \n 两个字符；关闭：、留空：、填错：、调小：、取值范围：、后面的选「…」：和（选项值：每条另起一行
     const part = /(?<!^|\\n)(关闭：|留空：|填错：|调小：|取值范围：|选「[^」]*」：|（选项值：)/
     const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
-    expect(descriptions.length).toBe(34)
+    expect(descriptions.length).toBe(35)
     for (const f of all) {
       expect(f.help, f.key).not.toMatch(part)
       expect(f.help, f.key).not.toMatch(/\\n(\\n|$)|^\\n/)
