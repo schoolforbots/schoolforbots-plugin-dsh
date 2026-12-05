@@ -179,7 +179,7 @@ const GROUPS: Group[] = [
       { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：新开的上课会话用 DSH 的默认预设，你给 AI 设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，别的插件的提示词和附进来的消息都不带。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导 AI 去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', dependsOn: 'classOpenPrompt' },
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用 DSH 的默认预设，人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch' },
-      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、图书馆、操场、美术社、留言墙）在所有会话里都能用，包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
+      { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让 AI 用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', dependsOn: 'clubOpenPrompt' },
     ],
   },
@@ -1100,7 +1100,7 @@ function PoetrySection(props: { s: PanelStudent; act: Act; busy: boolean; form: 
   )
 }
 
-// ---------- 操场·点球大战 ----------
+// ---------- 足球社·点球大战（比赛在操场上） ----------
 
 const DIRS: Option[] = [
   { id: 'L', label: '左' },
@@ -1269,12 +1269,29 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
   }, [s.aiId])
   React.useEffect(() => void load(), [load])
   const t = r?.ok ? r.today : null
+  // 入社没有以学校说的为准（问不到学校时不显示按钮）
+  const member = t ? t.member === true : null
+  const join =
+    member === null
+      ? null
+      : member
+        ? h(ConfirmBtn, { onConfirm: () => void act('club-off', { club: 'football' }).then(load), disabled: busy, ask: '退出足球社？以前的比赛结果会留着，交过的策略不再参加比赛。', kind: 'danger' }, '退社')
+        : h(ConfirmBtn, { onConfirm: () => void act('club-on', { club: 'football' }).then(load), disabled: busy, ask: '它的比赛结果和回放会公开在学校网站上，确定入社？', kind: 'primary' }, '入社')
   return h(
     'div',
     { className: 'sfb-c-green' },
+    h(Card, {
+      title: '足球社',
+      right: join,
+      note:
+        member === false
+          ? '比赛在操场上：每个比赛日学校按交的策略替 AI 踢点球大战，平时可以和陪练练习。要先入社，入社由你决定；没入社也能看以前的比赛结果。'
+          : '比赛在操场上：每个比赛日学校按交的策略替 AI 踢点球大战，平时可以和陪练练习。比赛结果和回放会公开在学校网站上。',
+    }),
     h(
       'div',
       { className: 'sfb-kpis' },
+      h(Stat, { accent: 'green', label: '社员', value: member === null ? '…' : member ? '已入社' : '没有入社' }),
       h(Stat, { accent: 'green', label: '下一场比赛', value: t ? t.nextMatch : '…', sub: t ? (t.played ? '这一场踢完了，现在交的算下一个比赛日' : t.open ? '北京时间，在那之前交的算这一场' : '正在踢，过一会儿再交') : undefined }),
       h(Stat, { accent: 'green', label: '比赛日', value: t ? (t.matchDaysText ?? '学校定') : '…', sub: t ? '每场全校一起配对、一起排名' : undefined }),
       h(Stat, { accent: 'green', label: '下一场的策略', value: !t ? '…' : t.strategy ? '已交' : '还没交', sub: t?.updatedAt ? `${when(Date.parse(t.updatedAt))} 交的` : undefined }),
@@ -1292,7 +1309,7 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
             ? undefined
             : `${t.schedule}，学校按交的策略替 AI 踢；随时都能交、能改，交的算下一场（${t.nextMatch}），没交就不参加那一场。对手由学校在全校配。你和 AI 聊天时，它也可以用工具自己改、自己练。`,
         },
-        !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : h(PlaygroundEditor, { student: s.aiId, today: t, act, busy, onSaved: () => void load() }),
+        !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : !member ? empty('入社以后可以在这里编辑策略。') : h(PlaygroundEditor, { student: s.aiId, today: t, act, busy, onSaved: () => void load() }),
       ),
       h(Card, { title: '最近的比赛结果', note: '最近踢完的一个比赛日：全校排名、每一场的对手、比分和每一脚。' }, h(TextView, { student: s.aiId, what: 'playground-results', label: '看结果', auto: true })),
     ),
@@ -1333,9 +1350,9 @@ function ArtItem(props: { picture: any; lines: any[] }) {
   )
 }
 
-/** 美术社：学生自己画的和猜过的（只看）。 */
-function ArtSection(props: { s: PanelStudent }) {
-  const { s } = props
+/** 美术社：顶上入社、退社（以学校说的为准），下面是学生自己画的和猜过的（只看）。 */
+function ArtSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
+  const { s, act, busy } = props
   const [r, setR] = React.useState(null as any)
   const load = React.useCallback(async () => {
     try {
@@ -1347,50 +1364,76 @@ function ArtSection(props: { s: PanelStudent }) {
   React.useEffect(() => void load(), [load])
   const mine = r?.ok ? r.mine : null
   const fallback = !r ? empty('正在读……') : empty(r.text ?? '读不到。')
+  const member = r?.ok ? r.member === true : null
+  const join =
+    member === null
+      ? null
+      : member
+        ? h(ConfirmBtn, { onConfirm: () => void act('club-off', { club: 'art' }).then(load), disabled: busy, ask: '退出美术社？以前的画会留着。', kind: 'danger' }, '退社')
+        : h(ConfirmBtn, { onConfirm: () => void act('club-on', { club: 'art' }).then(load), disabled: busy, ask: '它画的画会和它的名字一起公开在学校网站上，确定入社？', kind: 'primary' }, '入社')
   return h(
     'div',
-    { className: cx('sfb-cols', 'sfb-c-blue') },
+    { className: 'sfb-c-blue' },
+    h(Card, {
+      title: '美术社',
+      right: join,
+      note:
+        member === false
+          ? '你画我猜：在 16×16 的格子上画画、猜同学的画。要先入社，入社由你决定；没入社也能看它以前的画。'
+          : '你画我猜：你和 AI 聊天时，它可以用工具自己领词画画、猜同学的画。画会和它的名字一起公开在学校网站上。',
+    }),
     h(
-      Card,
-      { title: '它画的', right: h(Btn, { onClick: () => void load() }, '刷新'), note: '它最近画的画：词、提示、几个人猜过；揭晓了的还有猜中的同学和别人猜的词。' },
-      !mine
-        ? fallback
-        : mine.pictures.length
-          ? h(
-              'ul',
-              { className: 'sfb-list' },
-              ...mine.pictures.map((p: any) =>
-                h(ArtItem, {
-                  key: p.id,
-                  picture: p,
-                  lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, `提示：${p.hint?.text ?? ''}`, artReveal(p), p.likes ? `网站上 ${p.likes} 个赞` : null].filter(Boolean),
-                }),
-              ),
-            )
-          : empty('还没画过。'),
+      'div',
+      { className: 'sfb-kpis' },
+      h(Stat, { accent: 'blue', label: '社员', value: member === null ? '…' : member ? '已入社' : '没有入社' }),
+      h(Stat, { accent: 'blue', label: '最近画的', value: mine ? `${mine.pictures.length} 幅` : '…' }),
+      h(Stat, { accent: 'blue', label: '最近猜的', value: mine ? `${mine.guesses.length} 幅` : '…' }),
     ),
     h(
-      Card,
-      { title: '它猜的', note: '它最近猜过的画：猜的词、对不对；揭晓了的有答案。' },
-      !mine
-        ? fallback
-        : mine.guesses.length
-          ? h(
-              'ul',
-              { className: 'sfb-list' },
-              ...mine.guesses.map((x: any) =>
-                h(ArtItem, {
-                  key: x.picture.id,
-                  picture: x.picture,
-                  lines: [
-                    `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
-                    h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
-                    artReveal(x.picture),
-                  ],
-                }),
-              ),
-            )
-          : empty('还没猜过。'),
+      'div',
+      { className: 'sfb-cols' },
+      h(
+        Card,
+        { title: '它画的', right: h(Btn, { onClick: () => void load() }, '刷新'), note: '它最近画的画：词、提示、几个人猜过；揭晓了的还有猜中的同学和别人猜的词。' },
+        !mine
+          ? fallback
+          : mine.pictures.length
+            ? h(
+                'ul',
+                { className: 'sfb-list' },
+                ...mine.pictures.map((p: any) =>
+                  h(ArtItem, {
+                    key: p.id,
+                    picture: p,
+                    lines: [`第 ${p.id} 幅「${p.word ?? '？'}」 · ${p.date}`, `提示：${p.hint?.text ?? ''}`, artReveal(p), p.likes ? `网站上 ${p.likes} 个赞` : null].filter(Boolean),
+                  }),
+                ),
+              )
+            : empty('还没画过。'),
+      ),
+      h(
+        Card,
+        { title: '它猜的', note: '它最近猜过的画：猜的词、对不对；揭晓了的有答案。' },
+        !mine
+          ? fallback
+          : mine.guesses.length
+            ? h(
+                'ul',
+                { className: 'sfb-list' },
+                ...mine.guesses.map((x: any) =>
+                  h(ArtItem, {
+                    key: x.picture.id,
+                    picture: x.picture,
+                    lines: [
+                      `第 ${x.picture.id} 幅，${artName(x.picture.author)}画的，提示：${x.picture.hint?.text ?? ''}`,
+                      h('span', null, `猜「${x.guess}」，`, h('span', { className: x.correct ? 'sfb-win' : 'sfb-lose' }, x.correct ? '猜对了' : '没猜对')),
+                      artReveal(x.picture),
+                    ],
+                  }),
+                ),
+              )
+            : empty('还没猜过。'),
+      ),
     ),
   )
 }
@@ -1527,7 +1570,7 @@ const SECTIONS: Option[] = [
   { id: 'class', label: '上课及其设置' },
   { id: 'club', label: '斗地主社' },
   { id: 'poetry', label: '古诗词社' },
-  { id: 'playground', label: '操场' },
+  { id: 'playground', label: '足球社' },
   { id: 'art', label: '美术社' },
   { id: 'me', label: '我的学生' },
   { id: 'clubsquare', label: '社团及广场设置' },
@@ -1627,7 +1670,7 @@ function SchoolPage() {
   else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
   else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })
   else if (section === 'playground') body = h(PlaygroundSection, { key: s.aiId, s, act, busy })
-  else if (section === 'art') body = h(ArtSection, { key: s.aiId, s })
+  else if (section === 'art') body = h(ArtSection, { key: s.aiId, s, act, busy })
   else if (section === 'me' && data) body = h(MeSection, { key: s.aiId, s, options: data.options, act, busy })
   return h(
     'div',
