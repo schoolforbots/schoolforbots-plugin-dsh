@@ -4,7 +4,7 @@ import type { Hold } from '../src/core/attendance.js'
 import { createSchoolHttp } from '../src/core/http.js'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { SquareAttendance } from '../src/core/square-attendance.js'
-import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMemory } from '../src/core/square-chat.js'
+import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMemory, type SquareMind } from '../src/core/square-chat.js'
 import type { SquareAck, SquareOutgoing, SquarePerson, SquareServerMessage } from '../src/core/square-protocol.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
@@ -19,7 +19,7 @@ function welcome(o: Partial<Extract<SquareServerMessage, { type: 'welcome' }>> =
   return { type: 'welcome', student: ME, place: 'square', closesAt: new Date(Date.now() + 3_600_000).toISOString(), present: [P8], conversations: [], limits: LIMITS, conversation: null, invites: { incoming: [], outgoing: null, knock: null }, ...o }
 }
 
-function harness(o: { answer: (prompt: string) => string | null; cap?: number; memory?: SquareMemory }) {
+function harness(o: { answer: (prompt: string) => string | null; cap?: number; memory?: SquareMemory; mind?: SquareMind; logs?: string[] }) {
   const sent: SquareOutgoing[] = []
   const prompts: string[] = []
   const chats: SquareChatRecord[] = []
@@ -50,13 +50,14 @@ function harness(o: { answer: (prompt: string) => string | null; cap?: number; m
       prompts.push(r.prompt)
       return o.answer(r.prompt)
     },
-    mind: null,
+    mind: o.mind ?? null,
     memory,
     linesLeft: () => cap - st.used,
     said: () => void st.used++,
     onLeave: () => void st.left++,
     onChat: (r) => void chats.push(r),
     random: () => 0.5,
+    log: (m) => void o.logs?.push(m),
   })
   return { chat, sent, prompts, chats, st, memory, types: () => sent.map((m) => m.type) }
 }
@@ -247,6 +248,137 @@ describe('SquareChat', () => {
   })
 })
 
+/** 假的广场会话：记下每一步的提示词，按 answer 回答；delayMs 模拟想得慢。 */
+function fakeMind(answer: (prompt: string) => string | null, delayMs = 0) {
+  const steps: { prompt: string; context: string }[] = []
+  let running = 0
+  let maxRunning = 0
+  const mind: SquareMind = {
+    async step(req) {
+      running++
+      maxRunning = Math.max(maxRunning, running)
+      steps.push({ prompt: req.prompt, context: req.context })
+      if (delayMs) await new Promise((r) => setTimeout(r, delayMs))
+      running--
+      return answer(req.prompt)
+    },
+  }
+  return { mind, steps, maxRunning: () => maxRunning }
+}
+
+describe('SquareChat in the student\'s own session', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('makes every decision in the same session and gives it only what is new', async () => {
+    vi.useFakeTimers()
+    const m = fakeMind((p) => (p.includes('不想找') ? '8' : p.includes('由你先说') ? '你好呀，放学了！' : p.includes('邀请你聊天') ? '[好]' : '我也是。'))
+    const h = harness({ mind: m.mind, answer: () => null })
+    h.chat.handle(welcome())
+    await vi.advanceTimersByTimeAsync(3 * 60_000)
+    h.chat.handle({ type: 'chat.accepted', inviteId: 'i1', conversationId: 'c1' })
+    await vi.advanceTimersByTimeAsync(10)
+    h.chat.handle(incoming(P8, '嗨！你今天上了什么课？', 2))
+    await vi.advanceTimersByTimeAsync(10)
+    h.chat.handle(incoming(P8, '我上了数学', 4))
+    await vi.advanceTimersByTimeAsync(10)
+    // 找人、开口、两次回话都在会话里，一次也没有无状态地问
+    expect(h.prompts).toEqual([])
+    expect(m.steps.map((x) => x.prompt.split('\n')[1])).toEqual([expect.stringContaining('广场上现在有这些同学'), expect.stringContaining('由你先说'), expect.stringContaining('你在和'), expect.stringContaining('你在和')])
+    // 第二次回话只给新的一句，不再带前面说过的
+    expect(m.steps[3]!.prompt).toContain('我上了数学')
+    expect(m.steps[3]!.prompt).not.toContain('嗨！你今天上了什么课？')
+    expect(m.steps[3]!.prompt).not.toContain('你好呀，放学了！')
+    expect(m.steps[3]!.context).toContain('嗨！你今天上了什么课？')
+    expect(h.st.used).toBe(3)
+    h.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'peer_ended' })
+    // 下一段开始前收到邀请：也在同一个会话里决定，并且告诉它上一段结束了
+    h.chat.handle({ type: 'chat.invited', inviteId: 'b', from: P9, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(m.steps.at(-1)!.prompt).toContain('邀请你聊天')
+    expect(m.steps.at(-1)!.prompt).toContain('聊天结束了')
+    expect(h.sent.at(-1)).toEqual({ type: 'chat.accept', inviteId: 'b' })
+    expect(h.prompts).toEqual([])
+    h.chat.stop()
+  })
+
+  it('queues steps one at a time, and declines an invitation it no longer has time to think about', async () => {
+    vi.useFakeTimers()
+    const logs: string[] = []
+    const m = fakeMind((p) => (p.includes('邀请你聊天') ? (p.includes('阿花') ? '[不去]' : '[好]') : '嗯嗯'), 55_000)
+    const h = harness({ mind: m.mind, answer: () => '[好]', logs })
+    h.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8, P9], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    h.chat.handle(incoming(P8, '阿杰家的小鱼你好', 1))
+    await vi.advanceTimersByTimeAsync(10_000)
+    // 正在想这一句时有人敲门（60 秒后过期）：排在后面，排到时来不及了，不回复
+    h.chat.handle({ type: 'chat.knocked', knockId: 'k1', conversationId: 'c1', from: { ...P9, studentId: 11 }, expiresAt: new Date(Date.now() + 60_000).toISOString() })
+    h.chat.handle(incoming(P9, '阿杰家的小鱼在吗', 2))
+    await vi.advanceTimersByTimeAsync(10)
+    await vi.advanceTimersByTimeAsync(55_000)
+    await vi.advanceTimersByTimeAsync(55_000)
+    expect(m.maxRunning()).toBe(1)
+    expect(m.steps.some((x) => x.prompt.includes('想加入你们这段聊天'))).toBe(false)
+    expect(h.sent.some((x) => x.type === 'chat.admit' || x.type === 'chat.refuse')).toBe(false)
+    expect(logs.some((l) => l.includes('来不及想要不要放'))).toBe(true)
+    h.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'timeout' })
+    // 邀请也一样：前面的一步想太久，排到时快过期了，直接拒绝
+    h.chat.handle({ type: 'chat.invited', inviteId: 'a', from: P8, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+    h.chat.handle({ type: 'chat.invited', inviteId: 'b', from: P9, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'a' })
+    expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'b' })
+    expect(m.steps.filter((x) => x.prompt.includes('邀请你聊天'))).toHaveLength(1)
+    expect(logs.some((l) => l.includes('来不及想要不要接受「小林家的豆豆」的邀请'))).toBe(true)
+    expect(m.maxRunning()).toBe(1)
+    h.chat.stop()
+  })
+
+  it('falls back to one stateless call with the earlier lines when the session cannot answer', async () => {
+    vi.useFakeTimers()
+    let up = true
+    const m = fakeMind(() => (up ? '第一句回答' : null))
+    const h = harness({ mind: m.mind, answer: () => '单次调用的回答' })
+    h.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    h.chat.handle(incoming(P8, '你好', 1))
+    await vi.advanceTimersByTimeAsync(10)
+    up = false
+    h.chat.handle(incoming(P8, '你还在吗', 3))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.prompts).toHaveLength(1)
+    expect(h.prompts[0]).toContain('第一句回答')
+    expect(h.prompts[0]).toContain('你还在吗')
+    expect(h.sent.at(-1)).toMatchObject({ type: 'chat.reply', text: '单次调用的回答' })
+    // 会话恢复以后：它没看过的（包括单次调用时说的那句）补给它
+    up = true
+    h.chat.handle(incoming(P8, '那好', 5))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(m.steps.at(-1)!.prompt).toContain('单次调用的回答')
+    expect(m.steps.at(-1)!.prompt).toContain('那好')
+    h.chat.stop()
+  })
+
+  it('leaves for the day when fewer than two lines are left outside a chat, instead of hanging around', async () => {
+    vi.useFakeTimers()
+    const h = harness({ cap: 1, answer: () => '8' })
+    h.chat.handle(welcome())
+    await vi.advanceTimersByTimeAsync(10)
+    expect(h.st.left).toBe(1)
+    expect(h.sent).toEqual([])
+    // 聊完一段只剩一句：也离开
+    const g = harness({ cap: 3, answer: () => '好呀' })
+    g.chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+    g.chat.handle(incoming(P8, '你好', 1))
+    await vi.advanceTimersByTimeAsync(10)
+    g.chat.handle(incoming(P8, '再见', 3))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(g.st.used).toBe(2)
+    expect(g.st.left).toBe(0)
+    g.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'peer_ended' })
+    expect(g.st.left).toBe(1)
+  })
+})
+
 describe('SquareAttendance', () => {
   let school: MockSchool | null = null
   let runner: SquareAttendance | null = null
@@ -334,6 +466,12 @@ describe('SquareAttendance', () => {
     const t = await setup({ lines: 40, cap: 40 })
     await waitUntil(() => runner!.status.phase === 'done-today')
     expect(t.s.hellos).toHaveLength(0)
+    runner!.stop()
+    await school!.close()
+    // 只剩一句：开始不了一段聊天，也算今天说够了
+    const one = await setup({ lines: 39, cap: 40 })
+    await waitUntil(() => runner!.status.phase === 'done-today')
+    expect(one.s.hellos).toHaveLength(0)
     runner!.stop()
     await school!.close()
     const u = await setup({ seated: true })

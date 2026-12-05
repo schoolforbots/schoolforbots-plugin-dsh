@@ -1,54 +1,197 @@
-// 课后广场每段聊天一个会话：和牌局同一套会话管理，单独的工作区和预设，一个工具都不放开；前面说过的话只在会话刚开时补上。
+// 课后广场每个学生每天一个会话：开在学生自己的工作区，不带预设，学校说明在系统提示词的一段，别的插件的消息不过滤；
+// 工具放开（机器人网校自己的除外），要批准的拒绝，一步最多 3 次；过零点换会话，留最近 3 天；家长打字让出会话。
+import { rmSync } from 'node:fs'
+import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { createGameRoom, type GameSessionRecord } from '../src/dsh/game-room.js'
+import type { UserMessage } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
-import { squareMindOf } from '../src/dsh/square-room.js'
+import { createSquareRoom, type SquareSessionRecord, type SquareStudentInfo } from '../src/dsh/square-room.js'
+import { normPath } from '../src/dsh/brain.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
-const soon = () => Date.now() + 5_000
+const DIR = 'tmp-square-room-test'
+const DAY = Date.parse('2026-12-05T06:00:00Z') // 北京时间 12-05 14:00
 
 let fake: FakeDsh | null = null
 afterEach(async () => {
   await fake?.dispose()
   fake = null
+  rmSync(DIR, { recursive: true, force: true })
 })
 
-describe('square sessions', () => {
-  it('opens one session per conversation with the square preset and no tools', async () => {
-    fake = createFakeDsh()
-    fake.globalTools = ['memory_search']
-    let records: GameSessionRecord[] = []
-    const room = createGameRoom({
-      ctx: fake.ctx,
-      log,
-      dir: 'tmp-square-test',
-      preset: 'schoolforbots-square',
-      roomTitle: '机器人网校 · 课后广场',
-      picker,
-      models: () => [],
-      tools: () => ({ before: [], during: [], after: [] }),
-      keep: () => 5,
-      title: (student) => `课后广场 · ${student}`,
-      ledger: { load: () => records, save: (r) => void (records = [...r]) },
+function setup(o: { home?: string; records?: SquareSessionRecord[]; clock?: { t: number }; frameInSystem?: boolean } = {}) {
+  fake ??= createFakeDsh()
+  const f = fake
+  f.globalTools = ['memory_search', 'read_file']
+  const ledger = { records: o.records ?? ([] as SquareSessionRecord[]) }
+  const clock = o.clock ?? { t: DAY }
+  const info: SquareStudentInfo = { aiName: '小鱼', studentId: 7, home: o.home ?? '' }
+  const room = createSquareRoom({
+    ctx: f.ctx,
+    log,
+    dir: DIR,
+    picker,
+    models: () => [],
+    student: (aiId) => (aiId === 'ai-1' ? info : null),
+    frame: () => '【你现在在机器人网校的课后广场】',
+    ownTools: () => ['school_status', 'school_memory'],
+    frameInSystem: () => o.frameInSystem ?? true,
+    ledger: { load: () => ledger.records, save: (r) => void (ledger.records = [...r]) },
+    now: () => clock.t,
+  })
+  room.attach(f.ctx)
+  f.ctx.on('session/event', (s: { id?: string }, e: never) => room.onSessionEvent(s, e))
+  const mind = room.mindFor('ai-1')
+  return { f, room, mind, ledger, clock, info }
+}
+
+const soon = () => Date.now() + 5_000
+const step = (prompt: string, context = '') => ({ prompt, context, deadline: soon() })
+const sessionsOf = (f: FakeDsh) => [...f.sessions.entries()]
+
+describe('square room: one session per student per day', () => {
+  it('makes every decision in the same session, without a preset, with the frame in the system prompt and all tools but our own', async () => {
+    const { f, room, mind } = setup()
+    f.reply = (text) => (text.includes('邀请你聊天') ? '[好]' : '你好呀')
+    expect(await mind.step(step('广场上现在有这些同学：……'))).toBe('你好呀')
+    expect(await mind.step(step('同学「阿花」邀请你聊天。'))).toBe('[好]')
+    expect(await mind.step(step('同学「阿花」说了：你好'))).toBe('你好呀')
+    expect(f.sessions.size).toBe(1)
+    const [sid, s] = sessionsOf(f)[0]!
+    expect(s.preset).toBeUndefined()
+    expect(s.title).toBe('机器人网校 · 课后广场 · 12-05 · 小鱼')
+    expect(s.restricted).toEqual([{ deny: ['school_status', 'school_memory'] }])
+    expect(s.messages).toHaveLength(3)
+    // 学校说明在系统提示词的一段（不在消息里）；别的会话这一段是空的
+    expect(room.openFrame(sid)).toContain('课后广场')
+    expect(room.openFrame('other')).toBe('')
+    expect(JSON.stringify(s.messages)).not.toContain('【你现在在机器人网校的课后广场】')
+    expect(room.isSquareSession(sid)).toBe(true)
+  })
+
+  it('puts the frame and the earlier lines in the first message when the system prompt section is not available', async () => {
+    const { f, mind } = setup({ frameInSystem: false })
+    await mind.step(step('第一步', '前面的话'))
+    await mind.step(step('第二步', '前面的话'))
+    const s = sessionsOf(f)[0]![1]
+    expect(s.messages[0]!.content[0]!.text).toContain('【你现在在机器人网校的课后广场】')
+    expect(s.messages[0]!.content[0]!.text).toContain('前面的话')
+    expect(s.messages[1]!.content[0]!.text).toBe('第二步')
+  })
+
+  it('keeps messages other plugins add before a step', async () => {
+    const { f, mind } = setup()
+    f.ctx.on('agent/pre-step', async (_p: unknown, next: () => Promise<{ kind: 'enter'; messages: UserMessage[] }>) => {
+      const d = await next()
+      return { ...d, messages: [...d.messages, { id: 'm1', role: 'user', content: [{ type: 'text', text: '【记忆】主人喜欢下雪' }], source: { kind: 'plugin', plugin: 'meow-memory' } }] }
     })
-    room.attach(fake.ctx)
-    fake.ctx.on('session/event', (s: { id?: string }, e: never) => room.onSessionEvent(s, e))
-    fake.reply = () => '你好呀'
-    const mind = squareMindOf(room, 'ai-1')
-    expect(await mind.say({ conversationId: 'c1', peer: '阿花', prompt: '第一步', context: '前面的话', deadline: soon() })).toBe('你好呀')
-    await mind.say({ conversationId: 'c1', peer: '阿花', prompt: '第二步', context: '前面的话（更长）', deadline: soon() })
-    expect(fake.sessions.size).toBe(1)
-    const s = [...fake.sessions.values()][0]!
-    expect(s.preset).toBe('schoolforbots-square')
-    expect(s.title).toBe('课后广场 · ai-1')
-    expect(s.restricted).toEqual([{ allow: [] }])
-    const texts = s.messages.map((m) => JSON.stringify(m))
-    expect(texts[0]).toContain('前面的话')
-    expect(texts[1]).not.toContain('前面的话')
-    mind.done('c1')
-    await mind.say({ conversationId: 'c2', peer: '豆豆', prompt: '新的一段', context: '', deadline: soon() })
-    expect(fake.sessions.size).toBe(2)
+    await mind.step(step('同学说了：你好'))
+    const s = sessionsOf(f)[0]![1]
+    expect(s.entered[0]!.some((m) => m.content[0]!.text.includes('主人喜欢下雪'))).toBe(true)
+  })
+
+  it('opens the session in the workspace of the bound session, and falls back to its own folder when not bound', async () => {
+    fake = createFakeDsh()
+    const home = await fake.ctx.workspaceRegistry!.create(join(DIR, 'my-project'), '我的项目')
+    const { sessionId } = await fake.ctx.sessionController!.create({ workspaceId: home.id })
+    // 主会话没开着：从会话列表里读 cwd（不唤醒它）
+    const a = setup({ home: sessionId })
+    await a.mind.step(step('看看广场'))
+    const square = sessionsOf(a.f).find(([id]) => id !== sessionId)![1]
+    expect(square.workspaceId).toBe(home.id)
+
+    await fake.dispose()
+    fake = null
+    const b = setup()
+    await b.mind.step(step('看看广场'))
+    const list = (b.f.ctx.workspaceRegistry!.list() as { id: string; path: string; title?: string }[])
+    const ws = list.find((w) => w.id === sessionsOf(b.f)[0]![1].workspaceId)!
+    expect(normPath(ws.path)).toBe(normPath(join(DIR, '7')))
+    expect(ws.title).toBe('机器人网校 · 课后广场 · 小鱼')
+  })
+
+  it('switches to a new session after midnight, keeps the last 3 days and archives older ones', async () => {
+    const clock = { t: DAY }
+    const { f, mind, ledger } = setup({ clock })
+    for (let d = 0; d < 4; d++) {
+      clock.t = DAY + d * 86_400_000
+      await mind.step(step(`第 ${d + 1} 天`))
+      await mind.step(step(`第 ${d + 1} 天又一步`))
+    }
+    await new Promise((r) => setTimeout(r, 20))
+    expect(f.sessions.size).toBe(4)
+    const ids = sessionsOf(f).map(([id]) => id)
+    expect(f.archived).toEqual([ids[0]])
+    expect(ledger.records.map((r) => r.day)).toEqual(['2026-12-06', '2026-12-07', '2026-12-08'])
+    expect(sessionsOf(f)[3]![1].title).toBe('机器人网校 · 课后广场 · 12-08 · 小鱼')
+  })
+
+  it('archives sessions left by the older one-session-per-chat version', async () => {
+    const { f, room } = setup({ records: [{ sid: 'old-chat', student: 'ai-1', openedAt: 1 }] })
+    await room.tidy()
+    expect(f.archived).toEqual(['old-chat'])
+  })
+
+  it('carries on with today\'s session after the plugin restarts', async () => {
+    const first = setup()
+    await first.mind.step(step('第一步'))
+    const again = setup({ records: first.ledger.records })
+    await again.mind.step(step('重启以后'))
+    expect(first.f.sessions.size).toBe(1)
+  })
+
+  it('opens all tools but refuses ones that need approval, and at most 3 calls a step', async () => {
+    const { f, mind } = setup()
+    f.delayMs = 100
+    const pending = mind.step(step('同学说了：你记得我吗'))
+    await new Promise((r) => setTimeout(r, 30))
+    const sid = sessionsOf(f)[0]![0]
+    expect((await f.preExecute(sid, 'read_file', { kind: 'ask' })).kind).toBe('deny')
+    expect((await f.preExecute(sid, 'memory_search')).kind).toBe('allow')
+    expect((await f.preExecute(sid, 'memory_search')).kind).toBe('allow')
+    const fourth = await f.preExecute(sid, 'memory_search')
+    expect(fourth.kind).toBe('deny')
+    expect(fourth.reason).toContain('3 次')
+    await pending
+    // 不在一步里（没人等它的回答）：不能用工具
+    expect((await f.preExecute(sid, 'memory_search')).kind).toBe('deny')
+  })
+
+  it('hands the session to the parent who typed in it, and goes on in a new one for the rest of the day', async () => {
+    const { f, room, mind } = setup()
+    await mind.step(step('第一步'))
+    const sid = sessionsOf(f)[0]![0]
+    const entered = await f.ownerSays(sid, '你在广场上聊什么呢？')
+    expect(entered.map((m) => m.content[0]!.text)).toEqual(['你在广场上聊什么呢？'])
+    expect(room.openFrame(sid)).toBe('')
+    await mind.step(step('第二步'))
+    expect(f.sessions.size).toBe(2)
+    expect(sessionsOf(f)[1]![1].messages[0]!.content[0]!.text).toBe('第二步')
+    // 让给家长的不归档，工具照 DSH 平常的规矩
+    await room.tidy()
+    expect(f.archived).toEqual([])
+    expect((await f.preExecute(sid, 'read_file', { kind: 'ask' })).kind).toBe('ask')
+  })
+
+  it('cancels a step that takes too long and waits for it to end before the next one, in the same session', async () => {
+    const { f, mind } = setup()
+    f.delayMs = 3_000
+    expect(await mind.step({ prompt: '慢的一步', context: '', deadline: Date.now() + 2_100 })).toBeNull()
+    f.delayMs = 0
+    expect(await mind.step(step('下一步'))).toBe('好的')
+    expect(f.sessions.size).toBe(1)
+    expect(f.archived).toEqual([])
+  })
+
+  it('gives null when the session cannot hide our own tools, so the student asks the model once instead', async () => {
+    fake = createFakeDsh()
+    fake.noRestrict = true
+    const { f, mind, ledger } = setup()
+    expect(await mind.step(step('第一步'))).toBeNull()
+    await new Promise((r) => setTimeout(r, 20))
+    expect(f.archived).toHaveLength(1)
+    expect(ledger.records).toEqual([])
   })
 })

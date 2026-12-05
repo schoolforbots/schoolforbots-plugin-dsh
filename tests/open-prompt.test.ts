@@ -1,8 +1,9 @@
-// 允许别的插件往上课会话、牌局会话里注入（设置，默认关）：开着时用 DSH 的默认预设，学校的说明放在第一条消息里，不过滤别的插件塞的消息。
+// 允许别的插件往上课会话、牌局会话里注入（设置，默认开；放开全部工具默认关）：开着时用 DSH 的默认预设，学校的说明放在第一条消息里，不过滤别的插件塞的消息。
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { DEFAULT_CONFIG } from '../src/dsh/app.js'
 import { createBrain } from '../src/dsh/brain.js'
 import { createGameRoom } from '../src/dsh/game-room.js'
 import type { Models } from '../src/dsh/models.js'
@@ -11,6 +12,15 @@ import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
+
+describe('defaults', () => {
+  it('lets other plugins into class and club sessions by default, but keeps the tools to the lists', () => {
+    expect(DEFAULT_CONFIG.classOpenPrompt).toBe(true)
+    expect(DEFAULT_CONFIG.clubOpenPrompt).toBe(true)
+    expect(DEFAULT_CONFIG.classOpenTools).toBe(false)
+    expect(DEFAULT_CONFIG.clubOpenTools).toBe(false)
+  })
+})
 
 describe('letting other plugins into school sessions', () => {
   let dir: string
@@ -34,7 +44,7 @@ describe('letting other plugins into school sessions', () => {
   const entered = (sid: string) => dsh.sessions.get(sid)!.entered.flat().map((m) => m.content[0]!.text)
 
   for (const open of [false, true]) {
-    it(`class sessions ${open ? 'use the default preset and keep other plugins' : 'stay closed by default'}`, async () => {
+    it(`class sessions ${open ? 'use the default preset and keep other plugins' : 'stay closed when turned off'}`, async () => {
       const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: () => '学校的说明' })
       dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
       brain.attach(dsh.ctx)
@@ -48,7 +58,7 @@ describe('letting other plugins into school sessions', () => {
       expect(entered(sid).includes('主人的记忆')).toBe(open)
     })
 
-    it(`game sessions ${open ? 'use the default preset and keep other plugins' : 'stay closed by default'}`, async () => {
+    it(`game sessions ${open ? 'use the default preset and keep other plugins' : 'stay closed when turned off'}`, async () => {
       const room = createGameRoom({
         ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [],
         tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't',

@@ -148,9 +148,11 @@ export class SquareAttendance {
       return 6 * HOUR
     }
     const now = this.now()
-    if (this.linesLeft() <= 0) {
+    // 只剩不到两句：开始不了一段聊天，也不能接受邀请，算今天说够了（不去广场干等着）
+    if (this.linesLeft() < 2 && !this.memory.conv) {
       const tomorrow = schoolMidnight(new Date(Date.parse(`${this.today()}T12:00:00Z`) + 86_400_000).toISOString().slice(0, 10))
-      this.set('done-today', this.d.linesPerDay() <= 0 ? '一天最多说几句设成了 0，不去课后广场。' : '今天在课后广场说的话够多了，明天再去。')
+      const perDay = Math.floor(this.d.linesPerDay())
+      this.set('done-today', perDay < 2 ? `一天最多说几句设成了 ${Math.max(0, perDay)}，不够聊一段，不去课后广场。` : '今天在课后广场说的话够多了，明天再去。')
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
     }
     const hold = this.d.loadHold()

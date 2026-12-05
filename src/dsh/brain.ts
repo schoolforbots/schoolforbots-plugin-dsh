@@ -21,6 +21,7 @@ import type { ThinkRequest } from '../core/classroom.js'
 import { fence } from '../core/prompts.js'
 import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
+import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClassSessionRecord } from './store.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
@@ -60,7 +61,7 @@ export interface BrainOptions {
   /** 记下每一步的用量和缓存命中。 */
   usage?: UsageLog
   /**
-   * 允许别的插件往上课会话里注入（设置，默认关）：开着时新开的上课会话不用插件的预设，用 DSH 的默认预设（主人的人格、记忆等插件照常生效），
+   * 允许别的插件往上课会话里注入（设置，默认开）：开着时新开的上课会话不用插件的预设，用 DSH 的默认预设（主人的人格、记忆等插件照常生效），
    * 也不再去掉别的插件在 pre-step 塞的消息；学校的说明（frame）改放在会话第一条消息里。开关只影响之后新开的会话。
    */
   open?: () => boolean
@@ -171,7 +172,7 @@ export function createBrain(o: BrainOptions) {
     if (all) {
       // 连工具也放开：只藏机器人网校自己的工具
       try {
-        tools.restrict({ deny: o.ownTools?.() ?? [] })
+        openAllTools(agent, o.ownTools?.() ?? [])
         restricted.set(agent, key)
         return true
       } catch (error) {
@@ -462,11 +463,14 @@ export function createBrain(o: BrainOptions) {
           if (!sid || !ours.has(sid) || lost.has(sid)) return next()
           const n = (toolCalls.get(sid) ?? 0) + 1
           toolCalls.set(sid, n)
-          if (n > MAX_TOOL_CALLS) return { kind: 'deny', reason: `这一步已经调了 ${MAX_TOOL_CALLS} 次工具，不能再调了。直接用你现在知道的回答。` }
-          const decision = await next()
           // 课上没人能点"允许"：等下去只会超时
-          if (decision?.kind === 'ask') return { kind: 'deny', reason: '这个工具要你的主人批准才能用，上课时没人批准，这次不调用。直接用你现在知道的回答。' }
-          return decision
+          return gateToolCall({
+            calls: n,
+            limit: MAX_TOOL_CALLS,
+            next,
+            tooMany: `这一步已经调了 ${MAX_TOOL_CALLS} 次工具，不能再调了。直接用你现在知道的回答。`,
+            needsApproval: '这个工具要你的主人批准才能用，上课时没人批准，这次不调用。直接用你现在知道的回答。',
+          })
         },
         { prepend: true },
       )

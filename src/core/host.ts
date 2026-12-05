@@ -35,7 +35,7 @@ export interface SchoolHost {
   ask?(student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }): Promise<string | null>
   /** 斗地主每局一个会话（game-mind.ts）：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一步照旧用 ask。 */
   gameMind?(student: string): GameMind | null
-  /** 课后广场每段聊天一个会话：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一句用 ask。 */
+  /** 课后广场每个学生每天一个会话（带着学生自己的人格、记忆和工具）：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一步用 ask。 */
   squareMind?(student: string): SquareMind | null
   /** 课后广场的聊天记录：每段聊天结束时 append 一段（只存本机）。不提供就不记。 */
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }

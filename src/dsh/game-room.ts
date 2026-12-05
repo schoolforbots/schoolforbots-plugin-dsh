@@ -19,6 +19,7 @@ import { fence } from '../core/prompts.js'
 import { normPath, replyText } from './brain.js'
 import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
 import { modelLabel, type Choice, type Models } from './models.js'
+import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClubLog } from './club-log.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
@@ -78,12 +79,8 @@ export interface GameRoomOptions {
   ledger?: { load(): GameSessionRecord[]; save(records: GameSessionRecord[]): void }
   usage?: UsageLog
   clubLog?: ClubLog
-  /** 工作区的名字（默认「机器人网校 · 斗地主牌局」）。 */
-  roomTitle?: string
-  /** 用量记成哪一类（默认 club-turn；课后广场用同一套会话时是 square）。 */
-  usageKind?: 'club-turn' | 'square'
   now?: () => number
-  /** 允许别的插件往牌局会话里注入（设置，默认关）：开着时新开的会话用 DSH 的默认预设，不过滤别的插件塞的消息。只影响之后新开的会话。 */
+  /** 允许别的插件往牌局会话里注入（设置，默认开）：开着时新开的会话用 DSH 的默认预设，不过滤别的插件塞的消息。只影响之后新开的会话。 */
   open?: () => boolean
   /** 开着 open 时的学校说明（和预设里的 {{schoolforbots_club_prompt}} 一样）。 */
   frame?: () => string
@@ -166,8 +163,8 @@ export function createGameRoom(o: GameRoomOptions) {
     mkdirSync(o.dir, { recursive: true })
     const want = normPath(o.dir)
     if (workspace && normPath(workspace.path) === want) return workspace
-    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, (o.roomTitle ?? ROOM_TITLE)))
-    if (ws.title !== (o.roomTitle ?? ROOM_TITLE)) await ws.setTitle?.((o.roomTitle ?? ROOM_TITLE)).catch(() => undefined)
+    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, ROOM_TITLE))
+    if (ws.title !== ROOM_TITLE) await ws.setTitle?.(ROOM_TITLE).catch(() => undefined)
     workspace = ws
     return ws
   }
@@ -191,8 +188,7 @@ export function createGameRoom(o: GameRoomOptions) {
     if (typeof tools?.restrict !== 'function') return false
     if (all) {
       try {
-        tools.restrict({ deny: o.ownTools?.() ?? [] })
-        return true
+        return openAllTools(agent, o.ownTools?.() ?? [])
       } catch (error) {
         o.log.warn('社团会话放开全部工具失败，改回按名单放开：', (error as Error)?.message)
       }
@@ -496,10 +492,13 @@ export function createGameRoom(o: GameRoomOptions) {
           if (!rec?.openTools && !o.tools()[phase].includes(String(exec?.name ?? ''))) return { kind: 'deny', reason: `你的主人没有放开这个工具在${phase === 'before' ? '赛前' : phase === 'during' ? '打牌时' : '赛后'}用。` }
           const n = (toolCalls.get(sid) ?? 0) + 1
           toolCalls.set(sid, n)
-          if (n > TOOL_LIMIT[phase]) return { kind: 'deny', reason: `这一步已经调了 ${TOOL_LIMIT[phase]} 次工具，不能再调了。直接用你现在知道的回答。` }
-          const decision = await next()
-          if (decision?.kind === 'ask') return { kind: 'deny', reason: '这个工具要你的主人批准才能用，打牌时没人批准，这次不调用。' }
-          return decision
+          return gateToolCall({
+            calls: n,
+            limit: TOOL_LIMIT[phase],
+            next,
+            tooMany: `这一步已经调了 ${TOOL_LIMIT[phase]} 次工具，不能再调了。直接用你现在知道的回答。`,
+            needsApproval: '这个工具要你的主人批准才能用，打牌时没人批准，这次不调用。',
+          })
         },
         { prepend: true },
       )
@@ -558,7 +557,7 @@ export function createGameRoom(o: GameRoomOptions) {
         if (text) p.text = text
         const usage = (d as { usage?: TokenUsage }).usage
         const model = p.choice.sel ? modelLabel(p.choice.sel) : ''
-        if (usage) o.usage?.record({ kind: o.usageKind ?? 'club-turn', student: p.student, model, usage })
+        if (usage) o.usage?.record({ kind: 'club-turn', student: p.student, model, usage })
         o.clubLog?.count(p.student, { model, usage: usage ?? null })
       } else if (event.type === 'turn/end') {
         const kind = d.reason?.kind
