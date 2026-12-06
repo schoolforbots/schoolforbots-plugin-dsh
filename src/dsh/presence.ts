@@ -6,6 +6,8 @@
 //   记忆插件写在系统提示词里的段分不出是谁的，面板上把系统提示词全文和各段的名字列出来给家长看；
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
 // 缺了本人人格或上学人设：写日志，提醒家长，同一个学生、同一样东西一天一次。核对不了的写日志说明原因。
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck } from './persona-check.js'
 import { frameLands } from './student-preset.js'
 import type { Agent, DshContext, Logger, UserMessage } from './host.js'
@@ -69,6 +71,8 @@ export interface PresenceOptions {
   notify: (student: string, text: string) => void
   /** 上课、社团的「允许其他插件注入」开没开：关着时那种会话不是学生本人（家长有意隔开），状态和面板里标红。 */
   openFor?: () => { class: boolean; club: boolean }
+  /** 核对结果存在这个文件里：DSH 重启以后，面板上还看得到上次开的会话核对得怎么样。不给就只记在内存里。 */
+  file?: string
   now?: () => number
 }
 
@@ -85,6 +89,36 @@ export function createPresence(o: PresenceOptions) {
   const bySid = new Map<string, Entry>()
   /** 提醒过的：学生|哪一样|北京时间的哪一天。 */
   const told = new Set<string>()
+
+  function load(): void {
+    if (!o.file) return
+    try {
+      const saved = JSON.parse(readFileSync(o.file, 'utf8')) as { entries?: Entry[] }
+      for (const e of saved.entries ?? []) {
+        if (!e || typeof e.student !== 'string' || typeof e.sid !== 'string' || !(e.kind in KIND_TEXT) || !e.check) continue
+        const mine = latest.get(e.student) ?? new Map<SessionKind, Entry>()
+        mine.set(e.kind, e)
+        latest.set(e.student, mine)
+        bySid.set(e.sid, e)
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') o.log.warn('读不到上次的「学生本人在不在」核对结果：', (error as Error)?.message ?? error)
+    }
+  }
+
+  function save(): void {
+    if (!o.file) return
+    try {
+      mkdirSync(dirname(o.file), { recursive: true })
+      const entries = [...latest.values()].flatMap((m) => [...m.values()])
+      writeFileSync(`${o.file}.tmp`, JSON.stringify({ entries }))
+      renameSync(`${o.file}.tmp`, o.file)
+    } catch (error) {
+      o.log.warn('存不下「学生本人在不在」的核对结果：', (error as Error)?.message ?? error)
+    }
+  }
+
+  load()
 
   const day = () => new Date(now() + 8 * 3_600_000).toISOString().slice(0, 10)
 
@@ -128,6 +162,7 @@ export function createPresence(o: PresenceOptions) {
       mine.set(kind, entry)
       latest.set(info.student, mine)
       bySid.set(sid, entry)
+      save()
       o.log.info(`${what}会话 ${sid}：预设 ${check.preset ?? '（读不到）'}，本人人格${REAL_TEXT[check.real]}，上学人设${SCHOOL_TEXT[check.school]}${check.inMessage ? '（在第一条消息里）' : ''}${check.why ? `（${check.why}）` : ''}`)
       // 家长有意关掉注入开关的，不天天提醒（状态和面板里标红）
       if (check.real === 'no' && info.open) tell(info.student, 'real', `${what}会话里没带上学生本人的人格（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词，或者在设置「上课、社团和广场用的预设」里填上学生自己的预设。`)
@@ -138,12 +173,14 @@ export function createPresence(o: PresenceOptions) {
     observe(sid: string, messages: readonly UserMessage[]): void {
       const e = bySid.get(sid)
       if (!e) return
+      const before = `${e.runtime}|${e.memoryMessages}`
       for (const m of messages) {
         const kind = String(m?.source?.kind ?? '')
         const plugin = m?.source?.plugin
         if (kind === 'runtime-context') e.runtime = true
         if ((plugin && plugin !== 'schoolforbots') || !OWN_KINDS.has(kind)) e.memoryMessages++
       }
+      if (`${e.runtime}|${e.memoryMessages}` !== before) save()
     },
     rows(student: string): PresenceRow[] {
       const mine = latest.get(student)

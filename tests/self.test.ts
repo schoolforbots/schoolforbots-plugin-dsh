@@ -1,6 +1,6 @@
 // 学生本人：插件开的每一个会话、每一次替学生想一步，都要带着学生本人的人格和记忆，再加上上学人设（排在后面）。
 // 对上课、牌局、广场三种会话和每一条退路，断言实际的系统提示词（读法照 DSH 的 assemble + renderPrompt）里两样都在。
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -50,7 +50,7 @@ describe('the student herself in every school session', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean } = {}) {
+  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean; file?: string } = {}) {
     if (o.complete) dsh.completePresets = ['jingjing']
     const open = o.open ?? true
     const sectionApi = o.sectionApi ?? true
@@ -63,7 +63,7 @@ describe('the student herself in every school session', () => {
     // 注入开关关着时，插件自带预设的变量（和 index.ts 一样，只有上学人设和学校说明）
     dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
     dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
-    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }) })
+    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}) })
     const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('class') })
     const game = createGameRoom({
@@ -137,6 +137,21 @@ describe('the student herself in every school session', () => {
       expect(notices).toEqual([])
     })
   }
+
+  it('keeps what the panel shows about her across a DSH restart', async () => {
+    const file = join(dir, 'presence.json')
+    const r = setup({ file })
+    await runAll(r)
+    const before = r.presence.rows('ai1')
+    expect(before).toHaveLength(3)
+    // DSH 重启：新的核对器从同一个文件读回上次的结果
+    const again = createPresence({ ctx: dsh.ctx, log, sectionApi: true, schoolPersona: () => SCHOOL, frame: () => '', ownPresets: () => [], notify: () => {}, file })
+    expect(again.rows('ai1')).toEqual(before)
+    expect(again.summary('ai1')[0]).not.toContain('还没开过会话')
+    // 文件坏了：当作没有记录，不抛错
+    writeFileSync(file, '{坏了')
+    expect(createPresence({ ctx: dsh.ctx, log, sectionApi: true, schoolPersona: () => SCHOOL, frame: () => '', ownPresets: () => [], notify: () => {}, file }).rows('ai1')).toEqual([])
+  })
 
   it('puts the school persona into the first message when DSH cannot take a prompt section, and still keeps her own persona', async () => {
     const r = setup({ sectionApi: false })

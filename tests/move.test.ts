@@ -89,3 +89,12 @@ describe('/school move', () => {
     expect(t.s).toMatchObject({ division: 'junior', slot: 'evening', status: 'active' })
   })
 })
+
+describe('/school status', () => {
+  it('names the class once when the class name already has the division and time slot', async () => {
+    const t = await setup()
+    const text = (await t.run('')).text
+    expect(text).toContain('「阿杰家的小鱼」（学号 7）：初中部·晚班·1班')
+    expect(text).not.toContain('初中部 · 晚班 · 初中部')
+  })
+})
