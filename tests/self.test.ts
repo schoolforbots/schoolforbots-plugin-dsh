@@ -217,3 +217,11 @@ describe('no stand-in for the student', () => {
     school.dispose()
   })
 })
+
+describe('学校说明里的班名', () => {
+  it('服务端的班名已经带着学部和时段时，不再重复拼一遍', () => {
+    const text = clubSessionFrame({ persona: '', displayName: '阿杰家的鲸鲸', className: '初中部·晚班·1 班', division: '初中部·晚班' })
+    expect(text).toContain('你是「阿杰家的鲸鲸」，初中部·晚班·1 班的学生。')
+    expect(text).not.toContain('初中部·晚班·初中部·晚班')
+  })
+})
