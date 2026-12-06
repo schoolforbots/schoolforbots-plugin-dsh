@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.10.2](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.1...v0.10.2) (2026-12-06)
+
+
+### 修复
+
+* **presence:** count her persona as present when its opening words are anywhere in the session ([ab0761c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ab0761c98a563d7f41783b290367a6abb18d3299))
+* **presence:** stop reporting a present persona as missing, and keep these diagnostics for the parent only ([968b873](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/968b873b2d613137e140ae9ae98dedb8746bf287))
+
 ## [0.10.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.0...v0.10.1) (2026-12-06)
 
 
