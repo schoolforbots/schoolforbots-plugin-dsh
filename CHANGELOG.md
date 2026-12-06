@@ -5,7 +5,15 @@
 
 ### 修复
 
-* **dsh:** keep school sessions working when the parent archives, renames or removes things by accident ([7adc277](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7adc277370bba43f2f6ad996747c7b4802077287))
+- **修复了归档学校的会话后，学生会丢一步的问题**：你在侧边栏里归档或删除了插件开的会话（上课、斗地主、课后广场），以前插件还会往里面发，学生这一步就答不上来。现在插件马上换一个新会话接着来，正在打的这一局也照常打完。([#100](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/100))
+- **修复了移除学校的工作区以后去不了学校的问题**：把「机器人网校·插件自用（别在这里聊天）」从侧边栏移除、或者删掉它的文件夹以后，以前要重启 DSH 才能再去上课、社团和课后广场。现在插件会自己把它加回来。([#100](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/100))
+- **修复了你说过话的牌局会话被归档的问题**：你在牌局会话里说过话，这个会话就交给你，以后不再归档（以前牌局结束后说的话，24 小时后会被归档），和上课、课后广场一样。([#100](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/100))
+
+### 新功能
+
+- **学校的会话跟着换了预设时会告诉你**：只有一个学生、又没绑定她的会话时，学校的会话用你最近亲手聊天的那个会话的预设（选了「学生所在的工作区」时，还开在那个工作区）。你在别的项目里聊了一句，就可能跟着换掉。现在一换就告诉你换成了什么；在她自己的会话里打 `/school bind` 绑定以后，就只看她的会话，不会再变。([#100](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/100))
+
+**升级**：在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后完全退出 DSH 再打开。报名信息、在校记录和设置都会保留。
 
 ## [0.10.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.9.1...v0.10.0) (2026-12-06)
 
