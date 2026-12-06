@@ -71,6 +71,8 @@ export interface PresenceOptions {
   notify: (student: string, text: string) => void
   /** 上课、社团的「允许其他插件注入」开没开：关着时那种会话不是学生本人（家长有意隔开），状态和面板里标红。 */
   openFor?: () => { class: boolean; club: boolean }
+  /** 学校的会话开在学校自己的工作区（设置「学校会话开在哪」的默认值）：本人人格不在时，提示家长试试改成学生所在的工作区。 */
+  inSchoolWorkspace?: () => boolean
   /** 核对结果存在这个文件里：DSH 重启以后，面板上还看得到上次开的会话核对得怎么样。不给就只记在内存里。 */
   file?: string
   now?: () => number
@@ -81,6 +83,9 @@ export const CLOSED_TEXT: Record<'class' | 'club', string> = {
   class: '上课会话现在不是学生本人：「是否允许其他插件为上课会话注入提示词和预设」关着，只带学校替她写的上学人设，不带她本人的人格和记忆。',
   club: '社团会话现在不是学生本人：「是否允许其他插件为社团会话注入提示词和预设」关着，只带学校替她写的上学人设，不带她本人的人格和记忆。',
 }
+
+/** 本人人格不在时给家长的建议：人格、记忆插件只在学生自己的工作区生效的话，学校的会话要开到那里。 */
+export const WORKSPACE_HINT = '如果学生的人格或记忆是按工作区设置的（只在她自己的工作区里生效），把设置「学校会话开在哪」改成「学生所在的工作区」试试。'
 
 export function createPresence(o: PresenceOptions) {
   const now = o.now ?? Date.now
@@ -119,6 +124,11 @@ export function createPresence(o: PresenceOptions) {
   }
 
   load()
+
+  /** 本人人格不在、学校的会话开在学校自己的工作区时，多给家长一条路。插件分不出是不是这个原因，所以只说“试试”。 */
+  function workspaceHint(): string {
+    return o.inSchoolWorkspace?.() ? WORKSPACE_HINT : ''
+  }
 
   const day = () => new Date(now() + 8 * 3_600_000).toISOString().slice(0, 10)
 
@@ -165,7 +175,7 @@ export function createPresence(o: PresenceOptions) {
       save()
       o.log.info(`${what}会话 ${sid}：预设 ${check.preset ?? '（读不到）'}，本人人格${REAL_TEXT[check.real]}，上学人设${SCHOOL_TEXT[check.school]}${check.inMessage ? '（在第一条消息里）' : ''}${check.why ? `（${check.why}）` : ''}`)
       // 家长有意关掉注入开关的，不天天提醒（状态和面板里标红）
-      if (check.real === 'no' && info.open) tell(info.student, 'real', `${what}会话里没带上学生本人的人格（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词，或者在设置「上课、社团和广场用的预设」里填上学生自己的预设。`)
+      if (check.real === 'no' && info.open) tell(info.student, 'real', `${what}会话里没带上学生本人的人格（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词，或者在设置「上课、社团和广场用的预设」里填上学生自己的预设。${workspaceHint()}`)
       if (check.school === 'no') tell(info.student, 'school', `${what}会话里没带上学生的上学人设（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词。`)
       return landed
     },
@@ -201,7 +211,7 @@ export function createPresence(o: PresenceOptions) {
           memory,
           school: SCHOOL_TEXT[c.school] + (c.school === 'yes' && c.inMessage ? '（在第一条消息里）' : ''),
           inMessage: c.inMessage,
-          why: [c.why, memoryWhy].filter(Boolean).join('；'),
+          why: [c.why, memoryWhy, c.real === 'no' && !e.closed ? workspaceHint().replace(/。$/, '') : ''].filter(Boolean).join('；'),
           prompt: c.prompt,
           closed: e.closed,
         }]
