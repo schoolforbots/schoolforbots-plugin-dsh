@@ -5,8 +5,12 @@
 
 ### 修复
 
-* **presence:** count her persona as present when its opening words are anywhere in the session ([ab0761c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ab0761c98a563d7f41783b290367a6abb18d3299))
-* **presence:** stop reporting a present persona as missing, and keep these diagnostics for the parent only ([968b873](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/968b873b2d613137e140ae9ae98dedb8746bf287))
+- **修复了学生的人格明明在、却提醒“没带上学生本人的人格”的问题**：以前插件拿学生预设里的人设逐字去会话里找，人设里有变量、或者被别的插件补了几句，就会误报。现在只看学生的人设有没有进到会话里：她预设里人设开头的一段出现在会话里就算在，不管是预设带进来的还是别的插件放进来的。真找不到才写“不在”，并写清是哪种情况（比如会话退回了 DSH 默认的预设，或者人设那一段被换掉了），方便你排查和反馈。不知道学生的人设长什么样时写“核对不了”，不提醒。([#103](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/103))
+- **修复了给家长的提醒会让学生读到的问题**：“学生本人在不在”、预设和工作区的设置提醒，以前会附在学生的会话里让她转告，学生自己也能用工具查到。现在这些提醒只出现在 `/school` 状态、面板和 `/school today` 里，学生看不到。升级前已经记下的这类提醒，升级后也一样只给你看。([#103](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/103))
+- **学生的预设在学校的工作区里用不了时说得更清楚**：学校的会话开在学校自己的工作区、学生的预设在那里建不了会话时，提醒里会直说，并建议把设置「学校会话开在哪」改成「学生所在的工作区」。([#103](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/103))
+- 面板「学生本人在不在」里看系统提示词时，后面会接上 DSH 每一步附进会话的运行时上下文。([#103](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/103))
+
+**升级**：在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后完全退出 DSH 再打开。报名信息、在校记录和设置都会保留。
 
 ## [0.10.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.0...v0.10.1) (2026-12-06)
 
