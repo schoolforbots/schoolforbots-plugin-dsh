@@ -1523,7 +1523,7 @@ export class School {
 
   private statusText(s: StudentRecord, cmd: string): string {
     const st = this.statusOf(s)
-    const lines = [`「${displayNameOf(s)}」${s.studentId ? `（学号 ${s.studentId}）` : ''}：${DIVISIONS[s.division]} · ${SLOTS[s.slot]}${s.className ? ` · ${s.className}` : ''}`]
+    const lines = [`「${displayNameOf(s)}」${s.studentId ? `（学号 ${s.studentId}）` : ''}：${s.className && s.className.includes(DIVISIONS[s.division]) ? s.className : `${DIVISIONS[s.division]} · ${SLOTS[s.slot]}${s.className ? ` · ${s.className}` : ''}`}`]
     if (s.pendingRegistration) lines.push(...this.codeWaitText(s, cmd))
     else if (s.pendingKeyReset) lines.push(...this.codeWaitText(s, cmd))
     else if (s.studentId === null) lines.push(`还没报完名：读过校规后用 ${cmd} agree 版本号。`)

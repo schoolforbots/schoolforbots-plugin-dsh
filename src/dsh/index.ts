@@ -235,6 +235,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     ownPresets: () => PLUGIN_PRESETS,
     notify: (student, text) => app?.school.trouble(student, text),
     openFor: () => ({ class: !!config.classOpenPrompt, club: !!config.clubOpenPrompt }),
+    file: joinPath(store.dir, 'presence.json'),
   })
   const checkFrame = (kind: SessionKind) => (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
   // 她在学校别处的事：每个学校会话里都附（每条在每个会话里只附一次）
