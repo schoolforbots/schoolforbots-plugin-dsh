@@ -2,9 +2,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { StoredSummary } from '../src/core/diary.js'
+import { memoryQuery, schoolNote, type StoredSummary } from '../src/core/diary.js'
 import { keyName, newStudent } from '../src/core/students.js'
 import { createApp, DEFAULT_CONFIG } from '../src/dsh/app.js'
+import { WORKSPACE_MISSING_NOTICE } from '../src/dsh/school-place.js'
+import { driftNotice, PRESET_MISSING_NOTICE, presetFailedNotice } from '../src/dsh/student-preset.js'
 import { createBrain } from '../src/dsh/brain.js'
 import type { Credentials } from '../src/dsh/host.js'
 import { attachNote } from '../src/dsh/note.js'
@@ -317,6 +319,65 @@ describe('the after-school note', () => {
     expect(msgs[1]!.content[0]!.text).toContain('转告你的家长')
     expect(msgs[1]!.content[0]!.text).toContain('拦下')
     expect(await dsh.ownerSays('home', '还有吗')).toHaveLength(1)
+  })
+})
+
+describe('diagnostics for the parent only', () => {
+  // 学生本人在不在、预设和工作区的诊断：家长在 /school 状态和面板里看，学生自己读到的文字里都没有
+  const DIAGNOSTICS = [
+    '广场会话里没带上学生本人的人格（会话的人设是 DSH 自带的，不是预设「xuexue」里写的）。',
+    '上课会话里没带上学生的上学人设（系统提示词里没有上学人设）。',
+    PRESET_MISSING_NOTICE,
+    presetFailedNotice('xuexue', 'agent-preset/not-found', true),
+    driftNotice({ preset: ['a', 'b'] }),
+    WORKSPACE_MISSING_NOTICE,
+  ]
+
+  it('shows them in /school status and the panel, never in the student main-session note, her tools or her status tool', async () => {
+    const { store, app, run, exec } = setup({ note: true })
+    await enroll(run)
+    const s = store.state.students[0]!
+    for (const t of DIAGNOSTICS) app.school.parentNotice(s.aiId, t)
+    // 平常要转告家长的事（比如美术社的结果、话被拦下）照旧由学生转告
+    app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
+    const status = (await run('status')).text ?? ''
+    const panel = app.school.panelOverview().students[0]!.status
+    for (const t of DIAGNOSTICS) {
+      expect(status).toContain(t)
+      expect(panel).toContain(t)
+    }
+    expect(schoolNote(s.diary)).toContain('拦下')
+    const tool = (n: string) => app.tools.find((t) => t.name === n)!
+    const studentStatus = String(await tool('school_status').execute({}, exec('chat-2')))
+    const memory = memoryQuery(s.diary, { scope: 'notices' })
+    expect(memory).toContain('拦下')
+    // 学生开口时附的备注：只有要她转告的事
+    const msgs = await dsh.ownerSays('home', '在吗')
+    const note = msgs[1]!.content[0]!.text
+    expect(note).toContain('拦下')
+    for (const t of DIAGNOSTICS) {
+      expect(schoolNote(s.diary)).not.toContain(t)
+      expect(note).not.toContain(t)
+      expect(memory).not.toContain(t)
+      expect(studentStatus).not.toContain(t)
+    }
+    expect(studentStatus).not.toContain('没带上学生')
+    // 转告过以后备注里没有了，家长的诊断在状态里还看得到
+    expect(await dsh.ownerSays('home', '还有吗')).toHaveLength(1)
+    expect((await run('status')).text).toContain(DIAGNOSTICS[0])
+  })
+
+  it('turns old persona and preset reminders in a saved diary into parent-only ones', async () => {
+    const { store, app, run } = setup({ note: true })
+    await enroll(run)
+    const s = store.state.students[0]!
+    s.diary.notices.unshift({ at: Date.now(), text: DIAGNOSTICS[0]!, important: true }, { at: Date.now(), text: '美术社：你的画被猜中了', important: true })
+    const { normalizeStudent } = await import('../src/core/students.js')
+    normalizeStudent(s)
+    expect(schoolNote(s.diary)).not.toContain('没带上学生本人')
+    expect(schoolNote(s.diary)).toContain('美术社')
+    expect((await run('status')).text).toContain(DIAGNOSTICS[0])
+    void app
   })
 })
 

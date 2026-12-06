@@ -26,7 +26,8 @@ export interface FakeSession {
 
 export interface FakeDsh {
   ctx: DshContext
-  variables: Map<string, () => string>
+  /** 照真 DSH：变量按每次组装的 context 求值（没有 agent 时 DSH 的 {{model}} 这类没有值）。 */
+  variables: Map<string, (c?: { agent?: Agent; scope?: unknown }) => string | undefined>
   tools: Map<string, ToolDef>
   /** 注册工具时带的条件（when）。 */
   toolOptions: Map<string, ToolRegistrationOptions>
@@ -71,6 +72,10 @@ export interface FakeDsh {
   pluginSections: { name: string; text: string }[]
   /** 没有 systemPrompt.assemble（读不到组装好的系统提示词）。 */
   noAssemble: boolean
+  /** 别的插件挂在 system-prompt/assemble 上的 waterfall：拿到组装好的样子和 context，返回改过的（照真 DSH，可以改写、重排段）。 */
+  assembleHooks: ((assembly: { sections: { name: string; text: string; interpolate?: boolean }[]; contexts: { name: string; text: string; interpolate?: boolean }[]; variables: Record<string, string | undefined> }, c: { agent?: Agent; scope?: unknown }) => typeof assembly)[]
+  /** 会话的运行时上下文（contexts，按会话组装时才有）。 */
+  contexts: { name: string; text: string }[]
   /** 插件注册的系统提示词段（systemPrompt.section）。 */
   sections: Map<string, { order: number; text: string | ((c: { session?: { id?: string }; agent?: Agent }) => string) }>
   /** 会话不再开着（ctx.agents.get 拿不到，要 resolveAgent 才恢复）。 */
@@ -102,7 +107,7 @@ class FakeTools {
 export function createFakeDsh(): FakeDsh {
   const listeners = new Map<string, { fn: (...a: any[]) => unknown; prepend: boolean }[]>()
   const disposers: (() => unknown)[] = []
-  const variables = new Map<string, () => string>()
+  const variables: FakeDsh['variables'] = new Map()
   const sections: FakeDsh['sections'] = new Map()
   const tools = new Map<string, ToolDef>()
   const toolOptions = new Map<string, ToolRegistrationOptions>()
@@ -215,13 +220,16 @@ export function createFakeDsh(): FakeDsh {
           const leased = (c.scope as { preset?: string } | undefined)?.preset
           const preset = leased ?? (sid ? sessions.get(sid)?.recordedPreset ?? null : null)
           const persona = { name: 'deployment:persona-prefix', text: (preset && fake.personas[preset]) || fake.personas[DSH_PERSONA_KEY]! }
-          const vars = Object.fromEntries([...variables].map(([k, fn]) => [k, fn()]))
-          if (preset && fake.completePresets.includes(preset)) return { sections: [persona], variables: vars }
+          const vars = Object.fromEntries([...variables].map(([k, fn]) => [k, fn(c)]))
+          const contexts = c.agent ? fake.contexts.map((x) => ({ ...x })) : []
+          const hooked = (a: Parameters<FakeDsh['assembleHooks'][number]>[0]) => fake.assembleHooks.reduce((x, h) => h(x, c), a)
+          if (preset && fake.completePresets.includes(preset)) return hooked({ sections: [persona], contexts, variables: vars })
           const list = [...sections].sort((a, b) => a[1].order - b[1].order)
-          return {
+          return hooked({
             sections: [persona, ...fake.pluginSections, ...list.map(([name, d]) => ({ name, text: typeof d.text === 'function' ? d.text({ agent: c.agent, session: c.agent?.session }) : d.text, interpolate: false }))],
+            contexts,
             variables: vars,
-          }
+          })
         }
       },
     } as DshContext['systemPrompt'],
@@ -314,6 +322,8 @@ export function createFakeDsh(): FakeDsh {
     personas: { [DSH_PERSONA_KEY]: '你是 DSH 自带的编程助手。', schoolforbots: '{{schoolforbots_class_prompt}}', 'schoolforbots-club': '{{schoolforbots_club_prompt}}' },
     pluginSections: [],
     noAssemble: false,
+    assembleHooks: [],
+    contexts: [],
     sections,
     close: (sid) => void agents.delete(sid),
     noPrompt: false,

@@ -26,7 +26,7 @@ import type { GameJournal } from './game-journal.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
-import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, untold, untoldGames, untoldNotices } from './diary.js'
+import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, parentNotices, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
@@ -371,6 +371,18 @@ export class School {
   trouble(aiId: string, text: string): void {
     const s = this.students.find((x) => x.aiId === aiId)
     if (s) this.alert(s, text)
+  }
+
+  /**
+   * 只给家长看的诊断（学生本人在不在、预设和工作区的设置问题）：写日志，记进日记，只在 /school 状态、面板和 /school today 里出现，
+   * 不进学生的备注和工具（学生不会读到“会话里没带上她本人的人格”这类话）。
+   */
+  parentNotice(aiId: string, text: string): void {
+    const s = this.students.find((x) => x.aiId === aiId)
+    if (!s) return
+    addParentNotice(s.diary, text)
+    this.save()
+    this.host.log.warn(`[${s.aiName}] ${text}`)
   }
 
   private startRunner(s: StudentRecord): void {
@@ -1534,7 +1546,8 @@ export class School {
     return null
   }
 
-  private statusText(s: StudentRecord, cmd: string): string {
+  /** forStudent：学生自己用工具（school_status）查的，只给家长看的诊断（Notice.parentOnly、parentStatusLines）不给她。 */
+  private statusText(s: StudentRecord, cmd: string, forStudent = false): string {
     const st = this.statusOf(s)
     const lines = [`「${displayNameOf(s)}」${s.studentId ? `（学号 ${s.studentId}）` : ''}：${s.className && s.className.includes(DIVISIONS[s.division]) ? s.className : `${DIVISIONS[s.division]} · ${SLOTS[s.slot]}${s.className ? ` · ${s.className}` : ''}`}`]
     if (s.pendingRegistration) lines.push(...this.codeWaitText(s, cmd))
@@ -1552,7 +1565,7 @@ export class School {
     const important = casts.filter((b) => b.importance === 'important')
     if (important.length) lines.push(`学校的重要广播（还没转告）：${important.map((b) => `「${b.title}」`).join('、')}。看全文：${cmd} broadcasts`)
     if (casts.length > important.length) lines.push(`学校还有 ${casts.length - important.length} 条普通广播：${cmd} broadcasts`)
-    const pendingNotices = untoldNotices(s.diary)
+    const pendingNotices = [...(forStudent ? [] : parentNotices(s.diary)), ...untoldNotices(s.diary)]
     if (pendingNotices.length) lines.push(`插件提醒：${pendingNotices.map((n) => n.text).join('；')}`)
     if (!this.host.canThink()) lines.push('注意：这里没法让学生在课上说话（DSH 要用桌面版或 dsh web）。')
     const away = s.studentId !== null ? this.host.away?.(s.aiId) : null
@@ -1626,7 +1639,7 @@ export class School {
         case '':
         case 'status':
           if (!this.students.length) return ok(`还没有学生。\n${this.help(cmd)}`)
-          return ok(this.students.map((s) => this.statusText(s, cmd)).join('\n\n'))
+          return ok(this.students.map((s) => this.statusText(s, cmd, !!ctx.fromAgent)).join('\n\n'))
         case 'help':
           return ok(this.help(cmd))
         case 'rules':

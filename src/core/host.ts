@@ -41,6 +41,8 @@ export interface SchoolHost {
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }
   /** 宿主自己的几行状态（比如 DSH 里会话用哪个预设）：写进 /school 状态和面板。不提供就没有。 */
   statusLines?(student: string): string[]
+  /** 只给家长看的几行状态（比如"学生本人在不在"的核对结果）：写进 /school 状态和面板，学生用工具查状态时不给她。不提供就没有。 */
+  parentStatusLines?(student: string): string[]
   /** 宿主核对的"学生本人在不在"（每种会话最近的一个），放进面板。info 是放在最前面的几行说明。不提供就没有。 */
   presence?(student: string): { rows: unknown[]; closed: string[]; info?: string[] }
   /**

@@ -196,7 +196,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
     students: () => store.state.students.map((x) => x.aiId),
     save: () => store.save(),
-    notify: (student, text) => app?.school.trouble(student, text),
+    // 只给家长看（/school 状态、面板），不进学生的备注
+    notify: (student, text) => app?.school.parentNotice(student, text),
     ownPresets: () => PLUGIN_PRESETS,
     isSchoolSession,
     // 插件自己的目录（学校的工作区在它下面）：不当成学生所在的工作区
@@ -206,6 +207,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       if (config.sessionPlace === 'student') app?.sync()
     },
     workspaceMatters: () => config.sessionPlace === 'student',
+    inSchoolWorkspace: () => config.sessionPlace !== 'student',
   })
   // 学校的会话开在哪（设置「学校会话开在哪」）：学校自己的工作区，或者学生所在的工作区（不知道在哪时先不去，提醒一次）
   const places = createSchoolPlaces({
@@ -216,7 +218,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     presets,
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
     save: () => store.save(),
-    notify: (student, text) => app?.school.trouble(student, text),
+    // 只给家长看（/school 状态、面板），不进学生的备注
+    notify: (student, text) => app?.school.parentNotice(student, text),
     onFound: () => app?.sync(),
   })
   // 设置「让只认家长消息的记忆插件也在学校里工作」：送进上课、牌局、广场会话的消息用 user 来源
@@ -234,7 +237,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     schoolPersona: (student) => store.state.students.find((x) => x.aiId === student)?.persona ?? '',
     frame: (kind, student) => (kind === 'class' ? classFrameOf(student) : kind === 'club' ? clubFrameOf(student) : squareFrameOf(student)),
     ownPresets: () => PLUGIN_PRESETS,
-    notify: (student, text) => app?.school.trouble(student, text),
+    // 只给家长看（/school 状态、面板），不进学生的备注
+    notify: (student, text) => app?.school.parentNotice(student, text),
     openFor: () => ({ class: !!config.classOpenPrompt, club: !!config.clubOpenPrompt }),
     file: joinPath(store.dir, 'presence.json'),
     inSchoolWorkspace: () => config.sessionPlace !== 'student',

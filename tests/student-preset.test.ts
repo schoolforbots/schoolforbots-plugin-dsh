@@ -8,7 +8,7 @@ import { createGameRoom } from '../src/dsh/game-room.js'
 import type { Models } from '../src/dsh/models.js'
 import { createOwnerTurns } from '../src/dsh/owner-turn.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
-import { createStudentPresets, frameLands, PRESET_MISSING_NOTICE, SCHOOL_FRAME_SECTION, type StudentPresets } from '../src/dsh/student-preset.js'
+import { createStudentPresets, frameLands, presetFailedNotice, PRESET_MISSING_NOTICE, SCHOOL_FRAME_SECTION, type StudentPresets } from '../src/dsh/student-preset.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -332,4 +332,25 @@ describe('school instructions with a preset that makes its persona the whole sys
     expect(r.checked[0]).toBe(`${cls!.sid}:unknown`)
     expect(cls!.first).toContain('上课的说明')
   })
+})
+
+describe('a preset that cannot be used where the school sessions open', () => {
+  for (const inSchoolWorkspace of [true, false]) {
+    it(`says so plainly and suggests the student's workspace only while sessions open in the school's own (${inSchoolWorkspace})`, async () => {
+      const dsh = createFakeDsh()
+      const notices: string[] = []
+      const presets = createStudentPresets({
+        ctx: dsh.ctx, log, setting: () => 'xuexue', binding: () => ({}), students: () => ['ai1'], save: () => {},
+        notify: (_s, t) => void notices.push(t), inSchoolWorkspace: () => inSchoolWorkspace,
+      })
+      // 预设 xuexue 在这里没有：DSH 抛 agent-preset/not-found，插件不指定预设再建一次
+      const { sessionId } = await presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')
+      expect(dsh.sessions.get(sessionId)!.preset).toBeUndefined()
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toBe(presetFailedNotice('xuexue', notices[0]!.match(/失败（(.*?)），/)![1]!, inSchoolWorkspace))
+      expect(notices[0]!.includes('预设「xuexue」在那里用不了')).toBe(inSchoolWorkspace)
+      expect(notices[0]!.includes('「学校会话开在哪」改成「学生所在的工作区」')).toBe(inSchoolWorkspace)
+      await dsh.dispose()
+    })
+  }
 })
