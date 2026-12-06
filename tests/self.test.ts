@@ -12,7 +12,7 @@ import { createGameRoom } from '../src/dsh/game-room.js'
 import type { PreStepDecision, UserMessage } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
 import { sessionPrompt } from '../src/dsh/persona-check.js'
-import { createPresence, type SessionKind } from '../src/dsh/presence.js'
+import { createPresence, WORKSPACE_HINT, type SessionKind } from '../src/dsh/presence.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
@@ -50,7 +50,7 @@ describe('the student herself in every school session', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean; file?: string } = {}) {
+  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean; file?: string; inSchoolWorkspace?: boolean } = {}) {
     if (o.complete) dsh.completePresets = ['jingjing']
     const open = o.open ?? true
     const sectionApi = o.sectionApi ?? true
@@ -63,7 +63,7 @@ describe('the student herself in every school session', () => {
     // 注入开关关着时，插件自带预设的变量（和 index.ts 一样，只有上学人设和学校说明）
     dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
     dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
-    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}) })
+    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
     const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('class') })
     const game = createGameRoom({
@@ -188,6 +188,17 @@ describe('the student herself in every school session', () => {
     expect(notices).toEqual([])
   })
 
+  for (const inSchoolWorkspace of [true, false]) {
+    it(`suggests opening school sessions in her own workspace when her persona is missing, only while they open in the school's (${inSchoolWorkspace})`, async () => {
+      dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club']
+      const r = setup({ inSchoolWorkspace })
+      await runAll(r)
+      const told = notices.find((n) => n.includes('没带上学生本人的人格'))!
+      expect(told.includes(WORKSPACE_HINT)).toBe(inSchoolWorkspace)
+      expect(r.presence.rows('ai1').every((x) => x.why.includes('「学生所在的工作区」试试') === inSchoolWorkspace)).toBe(true)
+    })
+  }
+
   it('tells the parent once a day when her own persona is missing', async () => {
     dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 学生的预设不见了：退回 DSH 默认的
     const r = setup()
@@ -195,6 +206,8 @@ describe('the student herself in every school session', () => {
     expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['不在', '不在', '不在'])
     // 一次"开不了预设"的提醒，一次"没带上本人人格"的提醒（三种会话合起来，一天一次）
     expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
+    // 学校的会话开在学校自己的工作区：提示家长试试改成学生所在的工作区（setup 没给 inSchoolWorkspace，不提示）
+    expect(notices.some((n) => n.includes('学生所在的工作区'))).toBe(false)
   })
 })
 
