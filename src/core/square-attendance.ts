@@ -1,6 +1,7 @@
 // 一个学生的课后广场循环：主人打开了「去课后广场」→ 查身份（学校那边的开关跟着打开）→ 今天说够了没有、是不是坐在牌桌上 →
 // 连上广场 → 断了按断开原因等或者重连。断开原因照接口文档"课后广场的 WebSocket"一节。
-// 什么时候能来（下课以后、关门以前）由学校说了算：还没下课学校回 not_open 带 reopensAt，就等到那时再来，不轮询。
+// 什么时候能来（几点开门、几点关门、自己的班上课前后哪段不能进）由学校说了算：插件不自己算时间。
+// 不能进、在广场上到了时间被请出时，学校回 not_open / square_closed 带 reopensAt，就等到那时再来，不轮询。
 // 主人还可以设一个广场活动时间段（学校时区）：两边都允许才去；不在时间段里等到下一段开始，
 // 时间段结束时正在聊的这段说一句道别、离开，再离开广场。
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
@@ -333,7 +334,7 @@ export class SquareAttendance {
         switch (c.reason) {
           case 'not_open':
           case 'square_closed': {
-            // 还没下课、到了关门时间：学校说了几点再开就等到那时；广场被学校关掉（没说时间）过半小时再看
+            // 还没开门、快上课了、到了关门时间：学校说了几点再开就等到那时；广场被学校关掉（没说时间）过半小时再看
             const until = Number.isFinite(reopen) ? reopen + this.random() * SPREAD_MS : this.now() + 30 * MIN
             return hold(until - this.now(), 'closed', `${c.message}（${fmt(until)} 再去）`)
           }
