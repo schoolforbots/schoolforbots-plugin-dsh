@@ -71,7 +71,7 @@ export const Config = Schema
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：学生在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
       statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有还没说过的社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结）。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
       playEverywhere: live(Schema.boolean().default(DEFAULT_CONFIG.playEverywhere)).description('课外活动在所有会话里都能用。\n启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。'),
-      clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('社团：留最近几局的会话。\n调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的，24 小时内不归档。\n取值范围：1～20 的整数。'),
+      clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('社团：留最近几局的会话。\n调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的会话交给你，不归档。\n取值范围：1～20 的整数。'),
       clubToolsBefore: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛前能用的工具（重要）。\n配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsDuring: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：比赛中能用的工具（重要）。\n配置：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：比赛中不用工具。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
       clubToolsAfter: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛后能用的工具（重要）。\n配置：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛后总结。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。'),
@@ -205,6 +205,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     onWorkspace: () => {
       if (config.sessionPlace === 'student') app?.sync()
     },
+    workspaceMatters: () => config.sessionPlace === 'student',
   })
   // 学校的会话开在哪（设置「学校会话开在哪」）：学校自己的工作区，或者学生所在的工作区（不知道在哪时先不去，提醒一次）
   const places = createSchoolPlaces({

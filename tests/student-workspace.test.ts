@@ -71,6 +71,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     isSchoolSession: isSchool,
     ownDir: dir,
     onWorkspace: (s) => void learned.push(s),
+    workspaceMatters: () => cfg.mode === 'student',
   })
   const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), mode: () => cfg.mode, presets, binding, save: () => {}, notify })
   const asUser = () => cfg.asUser
@@ -472,5 +473,124 @@ describe('the two settings in the plugin', () => {
     const text = await status()
     expect(text).toContain('学校会话开在：学生所在的工作区，还不知道她在哪个工作区，先不去')
     expect(text).toContain('注意：学校会话要开在学生所在的工作区')
+  })
+})
+
+/** 家长在一个工作区里、用某个预设的聊天会话（开着）。 */
+async function chatIn(dsh: FakeDsh, path: string, preset: string): Promise<{ sid: string; wsId: string }> {
+  if (!dsh.presets.includes(preset)) dsh.presets.push(preset)
+  const ws = await dsh.ctx.workspaceRegistry!.create(path, path)
+  const { sessionId } = await dsh.ctx.sessionController!.create({ workspaceId: ws.id, agentPreset: preset })
+  await dsh.ctx.sessionController!.resolveAgent(sessionId)
+  return { sid: sessionId, wsId: ws.id }
+}
+
+describe('what the parent may do by accident', () => {
+  it('keeps using a school session the parent renamed and never renames it back', async () => {
+    const h = harness()
+    await h.think()
+    const [sid] = ofKind(h.dsh, '上课')[0]!
+    await h.dsh.ctx.sessionController!.rename({ sessionId: sid, title: '鲸鲸的数学课' })
+    expect(await h.think('ai1', '下一题')).toBe('好的')
+    expect(h.dsh.sessions.size).toBe(1)
+    expect(h.dsh.sessions.get(sid)!.title).toBe('鲸鲸的数学课')
+    expect(h.dsh.sessions.get(sid)!.messages.length).toBe(2)
+  })
+
+  it('opens a new session when the parent archives (deletes) the one in use, and does not archive it again', async () => {
+    const h = harness()
+    await h.think()
+    await h.game('ai1', 1)
+    await h.step()
+    const first = new Map([...h.dsh.sessions].map(([id, s]) => [s.title!.split('·')[0]!, id]))
+    // 家长在侧边栏里把三个会话都归档（DSH 里的“删除”也是归档）
+    for (const id of first.values()) h.dsh.archived.push(id)
+    expect(await h.think('ai1', '下一题')).toBe('好的')
+    expect(await h.game('ai1', 2)).toBe('好的')
+    expect(await h.step()).toBe('好的')
+    await tick()
+    expect(h.dsh.sessions.size).toBe(6)
+    for (const id of first.values()) {
+      // 归档了的没再收到消息，插件也不再记着它
+      expect(h.dsh.sessions.get(id)!.messages.length).toBe(1)
+      expect(h.dsh.archived.filter((x) => x === id)).toHaveLength(1)
+    }
+    expect([...h.ledgers.class, ...h.ledgers.game, ...h.ledgers.square].map((r) => r.sid).some((x) => [...first.values()].includes(x))).toBe(false)
+  })
+
+  it('opens a new session in her workspace when the parent archives the one kept there', async () => {
+    const h = harness({ mode: 'student' })
+    const home = await homeIn(h.dsh, join(h.dir, '..', `${normPath(h.dir).split('/').pop()}-home`))
+    h.bindings.get('ai1')!.home = home.sid
+    await h.game('ai1', 1)
+    const [kept] = ofKind(h.dsh, '斗地主')[0]!
+    h.dsh.archived.push(kept)
+    expect(await h.game('ai1', 2)).toBe('好的')
+    const games = ofKind(h.dsh, '斗地主')
+    expect(games).toHaveLength(2)
+    expect(games[1]![1].workspaceId).toBe(home.wsId)
+    expect(h.ledgers.game.map((r) => r.sid)).toEqual([games[1]![0]])
+  })
+
+  it('registers the school workspace again when the parent removes it from the sidebar', async () => {
+    const h = harness()
+    await h.think()
+    const ws = h.dsh.workspaces.find((w) => w.title === SCHOOL_WORKSPACE_TITLE)!
+    h.dsh.workspaces.splice(h.dsh.workspaces.indexOf(ws), 1)
+    h.brain.newLesson('ai1', Date.now() + 1)
+    expect(await h.think()).toBe('好的')
+    expect(await h.game()).toBe('好的')
+    const again = h.dsh.workspaces.find((w) => w.title === SCHOOL_WORKSPACE_TITLE)!
+    expect(again.id).not.toBe(ws.id)
+    expect(normPath(again.path)).toBe(normPath(ws.path))
+    expect(ofKind(h.dsh, '斗地主')[0]![1].workspaceId).toBe(again.id)
+  })
+
+  it('never archives a game session the parent talked in after the game, however long ago', async () => {
+    const h = harness()
+    await h.game('ai1', 1)
+    const [one] = ofKind(h.dsh, '斗地主')[0]!
+    await h.dsh.ownerSays(one, '这局打得不错')
+    for (let i = 2; i <= 6; i++) {
+      h.clock.t += 2 * 86_400_000
+      await h.game('ai1', i)
+    }
+    await tick()
+    expect(h.dsh.archived).not.toContain(one)
+    // 剩下的照常按名额（3 个）归档
+    expect(ofKind(h.dsh, '斗地主').filter(([id]) => !h.dsh.archived.includes(id))).toHaveLength(4)
+  })
+
+  it('tells the parent when her preset follows a chat in another project, and says how to stop it', async () => {
+    const h = harness()
+    const base = `${normPath(h.dir).split('/').pop()}`
+    const hers = await chatIn(h.dsh, join(h.dir, '..', `${base}-hers`), 'jingjing')
+    await h.dsh.ownerSays(hers.sid, '你好')
+    expect(h.notices).toEqual([])
+    const work = await chatIn(h.dsh, join(h.dir, '..', `${base}-work`), 'coder')
+    await h.dsh.ownerSays(work.sid, '帮我改个 bug')
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]![1]).toContain('用预设「coder」（原来是「jingjing」）')
+    expect(h.notices[0]![1]).toContain('/school bind')
+    // 学校自己的工作区：工作区换了不用说
+    expect(h.notices[0]![1]).not.toContain('开在')
+    // 绑定以后只看她的会话，别的会话里聊天不再改
+    h.bindings.get('ai1')!.home = hers.sid
+    await h.dsh.ownerSays(hers.sid, '你好')
+    await h.dsh.ownerSays(work.sid, '再改一个')
+    expect(h.presets.resolve('ai1')).toEqual({ preset: 'jingjing', from: 'home' })
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('also says where school sessions move when they open in her workspace', async () => {
+    const h = harness({ mode: 'student' })
+    const base = `${normPath(h.dir).split('/').pop()}`
+    const hers = await chatIn(h.dsh, join(h.dir, '..', `${base}-hers`), 'jingjing')
+    await h.dsh.ownerSays(hers.sid, '你好')
+    const work = await chatIn(h.dsh, join(h.dir, '..', `${base}-work`), 'jingjing')
+    await h.dsh.ownerSays(work.sid, '帮我改个 bug')
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]![1]).toContain(`${base}-work`)
+    expect(h.notices[0]![1]).not.toContain('用预设')
   })
 })

@@ -67,11 +67,18 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
   const locating = new Set<string>()
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
 
+  /**
+   * 学校自己的工作区。家长在侧边栏里把它移除了（DSH 只取消登记，目录和会话都还在）、把目录删了：重新登记、重新建目录，
+   * 不拿已经不在的工作区 id 去开会话（那样 DSH 会报 workspace/not-found，上课、社团、广场全都去不了）。
+   * 家长改了工作区的名字：插件重启后改回来，名字里写着“别在这里聊天”。
+   */
   async function ensureOwn(): Promise<{ id: string; path: string }> {
-    if (own) return own
     const reg = registry()
     if (!reg) throw new Error('这个 DSH 没有工作区服务（要用桌面版或 dsh web）')
     mkdirSync(o.dir, { recursive: true })
+    if (own && reg.list().some((w) => w.id === own!.id)) return own
+    if (own) o.log.info('学校自己的工作区不在 DSH 的工作区名单里了（可能被移除了），重新登记')
+    own = null
     const ws = reg.list().find((w) => samePath(w.path, o.dir)) ?? (await reg.create(o.dir, SCHOOL_WORKSPACE_TITLE))
     if (ws.title !== SCHOOL_WORKSPACE_TITLE) await ws.setTitle?.(SCHOOL_WORKSPACE_TITLE).catch(() => undefined)
     own = { id: ws.id, path: ws.path }

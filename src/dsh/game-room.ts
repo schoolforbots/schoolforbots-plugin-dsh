@@ -11,7 +11,7 @@
 //   名单空着的阶段不多问模型：赛前名单空就不做赛前准备，赛后名单空就不做赛后总结。
 // - 关着注入开关时，别的插件在 agent/pre-step 往牌局会话里附的消息去掉（和上课一样），主人说过话的会话除外。
 // - 主人在会话里说话：打牌时、赛前说的，会话让给主人（不自动归档、不算进上限），这一局换到新会话（补上这一局前面的想法）；
-//   赛后总结时说的，马上停掉总结，之后按"打完后才说话的"算；打完后说的，算进上限，24 小时内说过话的先不归档。
+//   赛后总结时说的，马上停掉总结；打完后说的也一样：会话交给家长，插件不再用、不归档、不算进上限（和上课、广场一样）。
 // - 每个学生留最近 keep 局的会话（正在用的这一局也算），开下一局的会话时、插件启动时把超出的归档。归档不是删除。
 // - 会话开不了、藏不住工具、出错、超时：返回 null，这一步交保底动作（不用别的模型顶替学生，见 core/school.ts）。
 import type { GameMind } from '../core/game-mind.js'
@@ -19,7 +19,7 @@ import { thoughtOf } from '../core/game-mind.js'
 import { fence } from '../core/prompts.js'
 import { replyText } from './brain.js'
 import { createSender } from './deliver.js'
-import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
+import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
@@ -33,7 +33,6 @@ const KEEP_KINDS = new Set([GAME_SOURCE_KIND, 'runtime-context'])
 export const DEFAULT_KEEP_GAMES = 3
 export const MAX_KEEP_GAMES = 20
 /** 打完后主人说过话的会话：这么久以内不归档。 */
-const OWNER_GRACE_MS = 24 * 3_600_000
 /** 每个阶段一步最多调几次工具。 */
 const TOOL_LIMIT = { before: 3, during: 1, after: 3 } as const
 
@@ -53,7 +52,7 @@ export interface GameSessionRecord {
   gameId?: number
   /** 打牌时、赛前主人说了话：会话让给主人，不归档、不算进上限。 */
   yielded?: true
-  /** 打完后主人最后一次说话的时刻：24 小时内不归档。 */
+  /** 打完后（或者没在打牌时）家长最后一次说话的时刻：会话交给家长，插件不再用、也不归档。 */
   ownerAt?: number
   /** 中途换掉的（超时、出错）：马上归档，不占名额。 */
   retired?: true
@@ -276,8 +275,8 @@ export function createGameRoom(o: GameRoomOptions) {
     return { sid, agent }
   }
 
-  /** 这个会话在不在该在的地方、还能不能接着用。 */
-  const fitsHere = (student: string, agent: Agent) => places.fits(student, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded
+  /** 这个会话在不在该在的地方、还能不能接着用（家长归档、删除了的不再用：DSH 不让它再跑）。 */
+  const fitsHere = (student: string, sid: string, agent: Agent) => places.fits(student, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !isArchived(o.ctx, sid)
 
   /**
    * 学生所在的工作区里一直接着用的那个牌局会话（插件重启前开的也算）：拿得到、还在她的工作区里就接着用（算最新的，不归档）。
@@ -288,7 +287,7 @@ export function createGameRoom(o: GameRoomOptions) {
     if (!rec) return null
     try {
       const agent = await agentOf(rec.sid)
-      if (!fitsHere(student, agent) || !restrict(agent, !!rec.openTools, student)) {
+      if (!fitsHere(student, rec.sid, agent) || !restrict(agent, !!rec.openTools, student)) {
         retire(rec.sid)
         return null
       }
@@ -313,7 +312,7 @@ export function createGameRoom(o: GameRoomOptions) {
     if (seat.sid) {
       try {
         const agent = await agentOf(seat.sid)
-        if (fitsHere(student, agent)) return { sid: seat.sid, agent }
+        if (fitsHere(student, seat.sid, agent)) return { sid: seat.sid, agent }
         o.log.info('牌局会话不在该在的工作区里，换一个新会话')
       } catch (error) {
         o.log.info(`牌局会话恢复不了（${(error as Error).message}），新开一个`)
@@ -350,7 +349,7 @@ export function createGameRoom(o: GameRoomOptions) {
     }
   }
 
-  /** 每个学生留最近 keep 个会话（正在用的也算，接着用的那个算最新的），超出的归档；让给主人的、24 小时内主人说过话的不动。 */
+  /** 每个学生留最近 keep 个会话（正在用的也算，接着用的那个算最新的），超出的归档；家长在里面说过话的（让给家长的）一直不动，也不算进名额。 */
   async function tidy(only?: string): Promise<void> {
     if (disposed) return
     const keep = Math.min(MAX_KEEP_GAMES, Math.max(1, Math.floor(o.keep() || DEFAULT_KEEP_GAMES)))
@@ -358,8 +357,10 @@ export function createGameRoom(o: GameRoomOptions) {
     const students = new Set(records.map((r) => r.student))
     for (const student of students) {
       if (only && student !== only) continue
-      const mine = records.filter((r) => r.student === student && !r.yielded).sort((a, b) => b.openedAt - a.openedAt)
-      const due = mine.filter((r, i) => r.retired || i >= keep).filter((r) => !inUse.has(r.sid) && !(r.ownerAt !== undefined && now() - r.ownerAt < OWNER_GRACE_MS))
+      // 家长归档了的：不再记着，也不占名额
+      const mine = records.filter((r) => r.student === student && !r.yielded && r.ownerAt === undefined).sort((a, b) => b.openedAt - a.openedAt)
+      const gone = mine.filter((r) => isArchived(o.ctx, r.sid))
+      const due = [...gone, ...mine.filter((r) => !gone.includes(r)).filter((r, i) => r.retired || i >= keep)].filter((r) => !inUse.has(r.sid))
       for (const r of due) await archive(r.sid)
     }
   }

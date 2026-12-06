@@ -22,7 +22,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import type { ThinkRequest } from '../core/classroom.js'
 import { fence } from '../core/prompts.js'
 import { createSender } from './deliver.js'
-import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
+import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
@@ -242,6 +242,8 @@ export function createBrain(o: BrainOptions) {
     if (ids.some((x) => x !== sid)) return false
     if (!places.fits(student, agent.session?.header?.cwd)) return false
     if (agent.session?.header?.isSeeded) return false
+    // 家长归档、删除了的：DSH 不让它再跑，换新会话
+    if (isArchived(o.ctx, sid)) return false
     return true
   }
 
@@ -394,8 +396,9 @@ export function createBrain(o: BrainOptions) {
     const inUse = new Set([...sessions.values(), ...pending.keys()])
     const due: ClassSessionRecord[] = []
     for (const student of new Set(records.map((r) => r.student))) {
+      // 家长归档了的：不再记着，也不占名额
       const mine = records.filter((r) => r.student === student && !r.ownerTook)
-      const keep = new Set(mine.filter((r) => !r.retired).slice(-KEEP_LESSONS).map((r) => r.sid))
+      const keep = new Set(mine.filter((r) => !r.retired && !isArchived(o.ctx, r.sid)).slice(-KEEP_LESSONS).map((r) => r.sid))
       for (const r of mine) {
         if (inUse.has(r.sid)) continue
         if (r.retired || !keep.has(r.sid) || (!r.stay && r.lessonAt === lessonAt.get(r.student))) due.push(r)

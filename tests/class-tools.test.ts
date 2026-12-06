@@ -145,7 +145,7 @@ describe('class sessions with tools', () => {
     expect(fourth.kind).toBe('deny')
     expect(fourth.reason).toContain('已经调了 3 次工具')
     // 不是上课会话：不管
-    const other = await dsh.ctx.sessionController!.create({ workspaceId: 'w', agentPreset: 'standard' })
+    const other = await dsh.ctx.sessionController!.create({ agentPreset: 'standard' })
     expect((await dsh.preExecute(String(other.sessionId), 'memory_search', { kind: 'ask' })).kind).toBe('ask')
   })
 })

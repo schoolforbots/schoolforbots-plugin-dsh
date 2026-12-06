@@ -110,6 +110,7 @@ export function createFakeDsh(): FakeDsh {
   const sessions: FakeDsh['sessions'] = new Map()
   const workspaces: { id: string; path: string; title?: string }[] = []
   let n = 0
+  let wsN = 0
   let turn = 0
   const running = new Map<string, { turn: number; cancel: () => void }>()
 
@@ -249,9 +250,13 @@ export function createFakeDsh(): FakeDsh {
         if (fake.archiveFails) throw new Error('archive failed')
         if (!fake.archived.includes(sid)) fake.archived.push(sid)
       },
+      // 照真 DSH：归档名单（家长在侧边栏归档、删除的也在里面）
+      get archivedSessionIds() {
+        return fake.archived
+      },
       list: () => workspaces as never,
       create: async (path, title) => {
-        const w = { id: `ws${workspaces.length + 1}`, path, title }
+        const w = { id: `ws${++wsN}`, path, title }
         workspaces.push(w)
         return w as never
       },
@@ -259,6 +264,8 @@ export function createFakeDsh(): FakeDsh {
     sessionController: {
       create: async (req) => {
         // 照真 DSH：先解析预设（没有就抛错，不建会话），再建会话；会话记录用了哪个预设
+        // 照真 DSH：工作区不在名单里（被移除了）报 workspace/not-found
+        if (req.workspaceId !== undefined && !workspaces.some((w) => w.id === req.workspaceId)) throw Object.assign(new Error(`workspace "${req.workspaceId}" not found`), { code: 'workspace/not-found' })
         const preset = req.agentPreset ?? fake.defaultPreset
         if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
         const sid = `s${++n}`

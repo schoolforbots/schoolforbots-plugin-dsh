@@ -73,6 +73,8 @@ export interface WorkspaceRegistry {
   create(path: string, title?: string): Promise<Workspace>
   /** 归档一个会话：侧边栏不再显示，能取消归档；stopActivity 时先停掉它还在跑的事。 */
   archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>
+  /** 归档了的会话（家长在侧边栏里归档、“删除”的也在这里）。DSH 不让归档了的会话再跑一步（archived-session-gate）。 */
+  readonly archivedSessionIds?: readonly string[]
 }
 
 export interface PreStepPayload {
@@ -167,6 +169,16 @@ export function service<T>(ctx: DshContext, name: keyof DshContext & string): T 
     return (ctx.get?.(name) as T | undefined) ?? undefined
   } catch {
     return undefined
+  }
+}
+
+/** 这个会话被归档了没有（家长在侧边栏里归档、删除）。读不到归档名单时当作没有。 */
+export function isArchived(ctx: DshContext, sid: string): boolean {
+  try {
+    const ids = service<WorkspaceRegistry>(ctx, 'workspaceRegistry')?.archivedSessionIds
+    return Array.isArray(ids) && ids.includes(sid)
+  } catch {
+    return false
   }
 }
 
