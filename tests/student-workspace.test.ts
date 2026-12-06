@@ -403,7 +403,7 @@ describe('messages to school sessions with a user source', () => {
 })
 
 describe('the school loop while she cannot go', () => {
-  it('starts no class, club or square loop for a student the host says is away, and says why in the status', async () => {
+  it('starts no class loop for a student the host says is away, keeps club and square waiting with the reason, and says why in the status', async () => {
     const a = newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' })
     const b = newStudent({ ownerName: '阿杰', aiName: '阿花', division: 'junior', slot: 'evening', email: 'a@example.com' })
     for (const s of [a, b]) {
@@ -429,10 +429,17 @@ describe('the school loop while she cannot go', () => {
     cleanup.push(() => school.dispose())
     school.sync()
     const inner = school as unknown as { runners: Map<string, unknown>; clubRunners: Map<string, unknown>; squareRunners: Map<string, unknown>; statusText(s: unknown, cmd: string): string }
-    for (const m of [inner.runners, inner.clubRunners, inner.squareRunners]) {
-      expect(m.has(a.aiId)).toBe(false)
+    expect(inner.runners.has(a.aiId)).toBe(false)
+    expect(inner.runners.has(b.aiId)).toBe(true)
+    // 社团和广场的循环留着，自己先不去（正在打的局、正在聊的段收尾以后才走，不中途离开）
+    for (const m of [inner.clubRunners, inner.squareRunners]) {
+      expect(m.has(a.aiId)).toBe(true)
       expect(m.has(b.aiId)).toBe(true)
     }
+    const club = inner.clubRunners.get(a.aiId) as { status: { phase: string; message: string } }
+    const end = Date.now() + 3000
+    while (club.status.phase !== 'off' && Date.now() < end) await new Promise((r) => setTimeout(r, 20))
+    expect(club.status).toMatchObject({ phase: 'off', message: '还不知道她在哪个工作区' })
     expect(inner.statusText(a, '/school')).toContain('注意：还不知道她在哪个工作区')
   })
 })

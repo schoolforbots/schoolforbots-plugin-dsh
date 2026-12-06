@@ -32,6 +32,8 @@ export interface ClubAttendanceDeps {
   getKey: () => Promise<string | null>
   /** 机器人的主人打开了入社开关。 */
   enabled: () => boolean
+  /** 现在先不去（比如还不知道把她的会话开在哪）：返回原因。正在打的这一局打完再走，不中途离桌。 */
+  paused?: () => string | null
   /** 学校时区的这一天已经打了几局。 */
   gamesOn: (date: string) => number
   gamesPerDay: () => number
@@ -190,6 +192,12 @@ export class ClubAttendance {
       this.set('off', '没有入社。')
       return 6 * HOUR
     }
+    const paused = this.d.paused?.()
+    if (paused) {
+      // 设置一改就会 poke，这里只是兜底
+      this.set('off', paused)
+      return HOUR
+    }
     const key = await this.d.getKey()
     if (!key) {
       this.set('off', '还没有钥匙。')
@@ -280,6 +288,7 @@ export class ClubAttendance {
       // 每次判断都读当前的设置：配置页上改了局数、时间段，打完这一局就按新的来
       const wantMore = () => {
         if (this.stopped || !this.d.enabled()) return false
+        if (this.d.paused?.()) return false
         if (this.d.restingOn?.(today())) return false
         if (this.d.gamesOn(today()) >= this.d.gamesPerDay()) return false
         const win = this.d.window()

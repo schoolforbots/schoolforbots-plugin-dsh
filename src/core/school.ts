@@ -494,6 +494,7 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.club.enabled,
+      paused: () => (s.studentId !== null && this.host.away?.(s.aiId)) || null,
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
@@ -624,6 +625,7 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.enabled && !!this.cfg.square,
+      paused: () => (s.studentId !== null && this.host.away?.(s.aiId)) || null,
       linesOn: (date) => this.squareLinesOn(s, date),
       linesPerDay: () => this.squarePerDay(),
       window: () => {
@@ -769,18 +771,29 @@ export class School {
     return this.clubRunners.get(s.aiId)?.status ?? null
   }
 
+  /** 每个学生上次 sync 时是不是不能去（不能去/能去变了才叫醒社团、广场的循环）。 */
+  private readonly wasAway = new Map<string, boolean>()
+
   /** 按档案开关上学循环：开着、报完名的学生去上学，别的停下。 */
   sync(): void {
     if (this.disposed) return
     for (const s of this.students) {
-      // 宿主说她现在不能去（比如还不知道把她的会话开在哪）：上课、社团、广场都先不去
-      const want = this.cfg.enabled && s.enabled && s.studentId !== null && !this.host.away?.(s.aiId)
+      // 宿主说她现在不能去（比如还不知道把她的会话开在哪）：上课、社团、广场都先不去。
+      // 社团和广场不停掉循环，让它们自己收尾：正在打的这一局打完、正在聊的这段道别以后再走，不中途离开
+      const base = this.cfg.enabled && s.enabled && s.studentId !== null
+      const want = base && !this.host.away?.(s.aiId)
       if (want) this.startRunner(s)
       else this.stopRunner(s.aiId)
-      if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
+      if (base && s.club.enabled && this.canPlay()) this.startClubRunner(s)
       else this.stopClubRunner(s.aiId)
-      if (want && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
+      if (base && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
       else this.stopSquareRunner(s.aiId)
+      // 能不能去变了：叫醒社团、广场的循环马上重新看（不能去了就收尾离开，能去了就不用等到下一轮）
+      if (this.wasAway.get(s.aiId) !== !want) {
+        this.wasAway.set(s.aiId, !want)
+        this.clubRunners.get(s.aiId)?.poke()
+        this.squareRunners.get(s.aiId)?.poke()
+      }
       if (!this.cfg.square && s.studentId !== null) this.squareOffAtSchool(s)
     }
     for (const s of this.students) {

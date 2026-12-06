@@ -266,7 +266,7 @@ describe('SquareChat and SquareAttendance tell when she leaves', () => {
     await school?.close()
     school = null
   })
-  async function setup(o: { enabled?: () => boolean; mind?: SquareMind } = {}) {
+  async function setup(o: { enabled?: () => boolean; mind?: SquareMind; paused?: () => string | null } = {}) {
     school = await startMockSchool()
     const s = school
     s.square = true
@@ -279,6 +279,7 @@ describe('SquareChat and SquareAttendance tell when she leaves', () => {
       plugin: { type: 'dsh', version: 'test' },
       getKey: async () => s.key,
       enabled: o.enabled ?? (() => true),
+      ...(o.paused ? { paused: o.paused } : {}),
       linesOn: () => 0,
       linesPerDay: () => 40,
       said: () => {},
@@ -329,6 +330,23 @@ describe('SquareChat and SquareAttendance tell when she leaves', () => {
     }
     await waitUntil(() => t.left.length > 0)
     expect(t.left).toEqual(['off'])
+  })
+
+  it('says goodbye and leaves when she cannot go any more (for example the school sessions have nowhere to open), and waits until she can', async () => {
+    let paused: string | null = null
+    const t = await setup({ paused: () => paused })
+    t.s.onHello = (ws) => t.s.push(ws, inChat() as never)
+    await waitUntil(() => t.s.hellos.length === 1)
+    paused = '还不知道她在哪个工作区，先不去'
+    runner!.poke()
+    await waitUntil(() => t.left.length > 0)
+    await waitUntil(() => runner!.status.phase === 'waiting')
+    expect(runner!.status.message).toBe('还不知道她在哪个工作区，先不去')
+    expect(t.s.hellos).toHaveLength(1)
+    // 能去了：叫醒以后马上再去
+    paused = null
+    runner!.poke()
+    await waitUntil(() => t.s.hellos.length === 2)
   })
 
   it('does not count a dropped connection as leaving, nor a refusal at the door', async () => {

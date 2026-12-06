@@ -27,6 +27,8 @@ export interface SquareAttendanceDeps {
   getKey: () => Promise<string | null>
   /** 主人打开了「去课后广场」（也要在上学）。 */
   enabled: () => boolean
+  /** 现在先不去（比如还不知道把她的会话开在哪）：返回原因。正在聊的这段说一句道别再走。 */
+  paused?: () => string | null
   /** 学校时区的这一天在广场上说了几句。 */
   linesOn: (date: string) => number
   linesPerDay: () => number
@@ -132,6 +134,9 @@ export class SquareAttendance {
 
   /** 此刻能不能在广场上（只看主人设的时间段）：能的话 until 是这一段结束的时刻（没有时间段是 null）。 */
   private windowAt(): { until: number | null } | { next: number; w: { start: string; end: string } } | { error: string } {
+    // 先不去：和时间段到了一样，正在聊的这段道别、离开
+    const paused = this.d.paused?.()
+    if (paused) return { error: paused }
     const w = this.d.window?.() ?? null
     if (!w) return { until: null }
     if ('error' in w) return w
@@ -204,6 +209,12 @@ export class SquareAttendance {
       const perDay = Math.floor(this.d.linesPerDay())
       this.set('done-today', perDay < 2 ? `一天最多说几句设成了 ${Math.max(0, perDay)}，不够聊一段，不去课后广场。` : '今天在课后广场说的话够多了，明天再去。')
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
+    }
+    const paused = this.d.paused?.()
+    if (paused) {
+      // 设置一改就会 poke，这里只是兜底
+      this.set('waiting', paused)
+      return HOUR
     }
     const at = this.windowAt()
     if ('error' in at) {
