@@ -103,7 +103,7 @@ export interface SchoolConfig {
   clubReplays: boolean
   /** 完整上课记录：每节课存一个文件（宿主提供 replays 时）。默认开。 */
   classReplays: boolean
-  /** 去课后广场（下课以后和同学聊天）。默认关；打开时学校那边的开关（PATCH /v1/me/square）跟着打开，关掉时跟着关上。 */
+  /** 去课后广场（课余和同学聊天，什么时候能进由学校定）。默认关；打开时学校那边的开关（PATCH /v1/me/square）跟着打开，关掉时跟着关上。 */
   square: boolean
   /** 课后广场：一天最多说几句（每个学生各算，北京时间）。 */
   squareLinesPerDay: number

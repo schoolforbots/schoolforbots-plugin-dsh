@@ -197,7 +197,7 @@ describe('the main chat hears about the square once', () => {
     chatEnded(record())
     await school.squareLeave(s, 'time-up')
     const note = school.noteFor('main')!
-    expect(note.text).toContain('你放学后在学校的课后广场和同学聊了天')
+    expect(note.text).toContain('你在学校的课后广场和同学聊了天')
     expect(note.text).toMatch(/【材料 \w+ 开始】\n\S+ \d\d:\d\d-\d\d:\d\d 和「小美家的阿花」、「小林家的豆豆」聊天：你说了 1 句/)
     expect(note.text).toMatch(/自己在广场会话里写的回顾（你自己的话）[^\n]*\n【材料 \w+ 开始】\n今天在广场上/)
     expect(note.text).not.toContain(QUOTE)
@@ -380,7 +380,7 @@ describe('her school sessions hear what happened elsewhere', () => {
     chatEnded(record())
     await school.squareLeave(s, 'time-up')
     const cls = school.awarenessFor(s.aiId, 'class', 'lesson-2')
-    expect(cls).toContain('你放学后在学校的课后广场和同学聊了天')
+    expect(cls).toContain('你在学校的课后广场和同学聊了天')
     expect(cls).toMatch(/自己在广场会话里写的回顾（你自己的话）[^\n]*\n【材料 \w+ 开始】\n今天在广场上/)
     expect(cls).not.toContain(QUOTE)
     expect(cls).toContain('语文课《静夜思》') // 这个会话还没听过这节课
