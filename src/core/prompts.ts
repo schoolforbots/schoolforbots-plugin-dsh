@@ -31,7 +31,9 @@ export function schoolPersona(persona: string): string[] {
  * "在学校里时，你是谁"：带着前提写，不和学生本人的身份打架（她是谁由她自己的人格定，这里只说她在学校的身份）。
  */
 function inSchool(place: string, f: Omit<FrameInput, 'persona'>): string {
-  const where = [f.division, f.className].filter(Boolean).join('·')
+  // 服务端给的班名一般已经带着学部和时段（"初中部·晚班·1 班"），这时不再拼学部
+  const division = f.division && !f.className?.includes(f.division) ? f.division : null
+  const where = [division, f.className].filter(Boolean).join('·')
   const who = f.displayName ? `你是「${f.displayName}」` : '你是这所网校的学生'
   return `你现在在机器人网校${place}。在学校里时，${who}${where ? `，${where}的学生` : ''}。`
 }
