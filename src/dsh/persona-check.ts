@@ -9,15 +9,13 @@
 // - 不开会话，按某个预设组装：AgentPresetRegistry.acquireScope(id) 拿到这个预设的 scope（DSH 列技能时就这么用），
 //   用完 [Symbol.asyncDispose]() 还回去。
 //
-// 真实人格认的是 dsh-persona 那一段（deployment:persona-prefix），比的是这一段没代入变量的原文（模板）：
-// DSH 组装时每一段都留着原文，{{变量}} 到渲染时才代入（complete 的段也一样，名字不变）。以前拿预设单独组装、代入过变量的人设，
-// 去会话渲染好的系统提示词里逐字找：变量按会话求值（比如 DSH 的 {{model}}、{{provider}} 没有 agent 时没有值），
-// 别的插件挂在 system-prompt/assemble 上的 waterfall 也可能只改会话的段，人设其实在却说不在。现在：
-// - 在：会话用的是学生自己的预设，会话的人设原文和这个预设单独组装出来的人设原文一样（空白合并后比）。
-// - 不在（确定的才算，会提醒家长）：会话用的是 DSH 自带的 standard、插件自己的预设、没有预设；
-//   或者预设写了自己的人设，会话的人设原文却就是 DSH 自带的（她的人设被换成了默认的）。
-// - 核对不了（不提醒，原因写给家长）：会话里没有人设那一段；会话的人设和预设的、DSH 自带的都不一样（多半被别的插件改过）；
-//   预设没写自己的人设；读不到。
+// 真实人格看的是“注没注入”，不是“和预设一不一样”：从学生自己的预设里取人设开头写死的一小段（跳过 {{变量}}），
+// 去会话组装好的系统提示词和运行时上下文里找。变量代进什么、别的插件补了几句、排在哪一段都不影响。
+// - 在：找到了。
+// - 不在（会提醒家长，只给家长看）：找不到；原因写清是哪种情况（会话用了 DSH 默认的预设、插件自带的预设、别的预设，
+//   或者用了她的预设但人设那一段不见了、被换成 DSH 自带的、被改成别的），方便家长反馈时排查。
+// - 核对不了（不提醒，原因写给家长）：不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样）；读不到。
+// 会话用的是哪个预设不决定结果：她的人格也可能是别的插件注入的。
 import { service, type Agent, type DshContext } from './host.js'
 import { DSH_STANDARD_PRESET, SCHOOL_FRAME_SECTION } from './student-preset.js'
 
@@ -162,14 +160,41 @@ export interface PresenceInput {
   messageFrame?: string
   /** 插件自己的预设：不算学生自己的。 */
   ownPresets?: string[]
+  /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
+  studentPreset?: string | null
 }
 
-/** 核对不了、又对不上时给家长的话。 */
-export const MISMATCH_WHY = '会话里的人设和预设单独组装出来的不完全一样（可能被别的插件改过），核对不了；请在面板里看系统提示词'
+/** 找学生人设时用的特征：她人设开头写死的一小段（不含 {{变量}}），至少这么长才拿来找，最多取这么长。 */
+export const FEATURE_MIN = 6
+export const FEATURE_MAX = 20
+
+/** 人设的特征：合并空白，跳过 {{变量}}，取第一段够长的文字的开头；没有够长的是 null。 */
+export function featureOf(persona: string): string | null {
+  for (const chunk of normalize(persona).split(/\{\{[^}]*\}\}/)) {
+    const t = chunk.trim()
+    if (t.length >= FEATURE_MIN) return t.slice(0, FEATURE_MAX)
+  }
+  return null
+}
+
+/** 找不到她的人设时，是哪种情况（给家长反馈、给我们排查）。 */
+function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null): string {
+  if (!preset) return '会话没有记下用的预设，系统提示词里也没有她的人设'
+  if (preset === DSH_STANDARD_PRESET) return `会话用的是 DSH 默认的预设「${preset}」，不是学生的预设「${ref}」（可能是用她的预设建会话失败、退回了默认预设），也没有别的插件把她的人设放进来`
+  if (own.includes(preset)) return `会话用的是插件自带的预设「${preset}」，不是学生的预设「${ref}」，也没有别的插件把她的人设放进来`
+  if (preset !== ref) return `会话用的是预设「${preset}」，不是学生的预设「${ref}」，系统提示词里没有她的人设`
+  const raw = personaRaw(session)
+  if (raw === null) return `会话用的是学生的预设「${ref}」，但系统提示词里人设那一段不见了（可能被别的插件去掉了）`
+  if (base !== null && normalize(raw) === normalize(base)) return `会话用的是学生的预设「${ref}」，但人设那一段被换成了 DSH 自带的人设`
+  return `会话用的是学生的预设「${ref}」，但人设那一段被改成了别的内容（可能被别的插件改过）`
+}
 
 /**
  * 固定的检查：给定一个插件开的会话，读出它实际组装好的系统提示词，看学生本人的真实人格和上学人设在不在。
- * - 真实人格：见文件开头。只在确定的时候说“不在”（会提醒家长），拿不准就是“核对不了”（不提醒，写明原因）。
+ * - 真实人格：看的是“注没注入”，不是“一不一样”。拿学生自己的预设里人设开头的一小段（featureOf），
+ *   去会话的系统提示词和运行时上下文里找：找到了是在；找不到是不在，写明是哪种情况，给家长反馈、给我们排查；
+ *   不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样、读不到）是核对不了。
+ *   会话用的是哪个预设只写进原因，不决定结果：她的人格也可能是别的插件注入的。
  * - 上学人设：/school persona 的文字在系统提示词里；系统提示词里放不进、改放在第一条消息里的也算在。
  */
 export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
@@ -188,37 +213,36 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   const inMessage = !!i.messageFrame
   const why: string[] = []
 
+  const own = i.ownPresets ?? []
+  const isStudents = (id: string | null | undefined): id is string => !!id && id !== DSH_STANDARD_PRESET && !own.includes(id)
+  // 她自己的预设：设置里填的、她自己的会话用的（studentPreset）；没有就看这个会话要的、用的
+  const ref = [i.studentPreset, i.requested, preset].find(isStudents) ?? null
+
   let real: RealPersona
-  if (!preset || preset === DSH_STANDARD_PRESET || (i.ownPresets ?? []).includes(preset)) {
-    real = 'no'
-    why.push(!preset || preset === DSH_STANDARD_PRESET ? '用的是 DSH 默认的预设，不是学生自己的' : '用的是插件自带的预设，不是学生自己的')
-  } else if (!session || sections === null) {
+  if (!session || prompt === null) {
     real = 'unknown'
     why.push('读不到这个会话组装好的系统提示词')
+  } else if (!ref) {
+    real = 'unknown'
+    why.push('不知道学生自己的预设是哪个（设置「上课、社团和广场用的预设」没填，也没见过她自己的会话用的预设），不知道她的人设长什么样，核对不了；请在面板里看系统提示词')
   } else {
-    const raw = personaRaw(session)
+    const mine = await presetPrompt(i.ctx, ref)
     const base = await globalPersona(i.ctx)
-    const own = await presetPrompt(i.ctx, preset)
-    const mine = raw === null ? null : normalize(raw)
-    const ownText = own ? normalize(own.persona) : null
-    const baseText = base === null ? null : normalize(base)
-    if (mine === null) {
+    const feature = mine ? featureOf(mine.persona) : null
+    if (!mine) {
       real = 'unknown'
-      why.push('会话的系统提示词里没有人设那一段，核对不了；请在面板里看系统提示词')
-    } else if (ownText !== null && mine === ownText && (baseText === null || ownText !== baseText)) {
+      why.push(`读不到学生的预设「${ref}」，不知道她的人设长什么样，核对不了；请在面板里看系统提示词`)
+    } else if (!feature) {
+      real = 'unknown'
+      why.push(`学生的预设「${ref}」没有写自己的人设（或者人设开头只有变量），核对不了；请在面板里看系统提示词`)
+    } else if (base !== null && normalize(base).includes(feature)) {
+      real = 'unknown'
+      why.push(`学生的预设「${ref}」的人设开头和 DSH 自带的人设一样，分不出来，核对不了；请在面板里看系统提示词`)
+    } else if (normalize(prompt).includes(feature)) {
       real = 'yes'
-    } else if (ownText === null || baseText === null) {
-      real = 'unknown'
-      why.push(`读不到预设「${preset}」或 DSH 自带的人设，核对不了；请在面板里看系统提示词`)
-    } else if (ownText === baseText) {
-      real = 'unknown'
-      why.push(`预设「${preset}」没有写自己的人设，核对不了；请在面板里看系统提示词`)
-    } else if (mine === baseText) {
-      real = 'no'
-      why.push(`会话的人设是 DSH 自带的，不是预设「${preset}」里写的`)
     } else {
-      real = 'unknown'
-      why.push(MISMATCH_WHY)
+      real = 'no'
+      why.push(`${notFoundWhy(preset, ref, own, session, base)}（找的是她的预设「${ref}」里人设开头的「${feature}」）`)
     }
   }
 

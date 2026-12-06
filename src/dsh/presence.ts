@@ -1,7 +1,7 @@
 // "学生本人在不在"：插件每开一个会话（上课、牌局、广场）就核对一次，记下每种会话最近的一个，给家长在面板和 /school 状态里看。
 //
 // 核对三样（persona-check.ts 读 DSH 组装好的系统提示词）：
-// - 本人人格：会话用的是学生自己的预设，会话里人设那一段的原文和她预设里的一样（判断规则见 persona-check.ts，拿不准是“核对不了”）；
+// - 本人人格：她预设里人设开头的一小段有没有出现在会话里（判断规则见 persona-check.ts，不知道她的人设长什么样是“核对不了”）；
 // - 记忆：别的插件（记忆、人格这类）有没有往这个会话里附东西。能核对的只有 pre-step 附进来的消息（插件不再过滤它们）；
 //   记忆插件写在系统提示词里的段分不出是谁的，面板上把系统提示词全文和各段的名字列出来给家长看；
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
@@ -68,6 +68,8 @@ export interface PresenceOptions {
   /** 学校说明能不能放进系统提示词那一段（DSH 有 systemPrompt.section）。 */
   sectionApi: boolean
   ownPresets: () => string[]
+  /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设从这里取。没有是 null。 */
+  studentPreset?: (student: string) => string | null
   notify: (student: string, text: string) => void
   /** 上课、社团的「允许其他插件注入」开没开：关着时那种会话不是学生本人（家长有意隔开），状态和面板里标红。 */
   openFor?: () => { class: boolean; club: boolean }
@@ -164,6 +166,7 @@ export function createPresence(o: PresenceOptions) {
         schoolPersona: o.schoolPersona(info.student),
         ...(landed ? {} : { messageFrame: o.frame(kind, info.student) }),
         ownPresets: o.ownPresets(),
+        studentPreset: o.studentPreset?.(info.student) ?? null,
       })
       const entry: Entry = { kind, student: info.student, sid, at: now(), check, memoryMessages: 0, runtime: false, closed: !info.open }
       const mine = latest.get(info.student) ?? new Map<SessionKind, Entry>()

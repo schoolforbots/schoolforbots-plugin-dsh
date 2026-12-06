@@ -325,7 +325,7 @@ describe('the after-school note', () => {
 describe('diagnostics for the parent only', () => {
   // 学生本人在不在、预设和工作区的诊断：家长在 /school 状态和面板里看，学生自己读到的文字里都没有
   const DIAGNOSTICS = [
-    '广场会话里没带上学生本人的人格（会话的人设是 DSH 自带的，不是预设「xuexue」里写的）。',
+    '广场会话里没带上学生本人的人格（会话用的是学生的预设「xuexue」，但人设那一段被换成了 DSH 自带的人设）。',
     '上课会话里没带上学生的上学人设（系统提示词里没有上学人设）。',
     PRESET_MISSING_NOTICE,
     presetFailedNotice('xuexue', 'agent-preset/not-found', true),

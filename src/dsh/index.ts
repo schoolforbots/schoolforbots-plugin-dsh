@@ -237,6 +237,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     schoolPersona: (student) => store.state.students.find((x) => x.aiId === student)?.persona ?? '',
     frame: (kind, student) => (kind === 'class' ? classFrameOf(student) : kind === 'club' ? clubFrameOf(student) : squareFrameOf(student)),
     ownPresets: () => PLUGIN_PRESETS,
+    studentPreset: (student) => presets.resolve(student)?.preset ?? null,
     // 只给家长看（/school 状态、面板），不进学生的备注
     notify: (student, text) => app?.school.parentNotice(student, text),
     openFor: () => ({ class: !!config.classOpenPrompt, club: !!config.clubOpenPrompt }),
