@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.10.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.9.1...v0.10.0) (2026-12-06)
+
+
+### 新功能
+
+* **panel:** suggest opening school sessions in the student's workspace when her own persona is missing ([c01b5bd](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c01b5bde63d29ac980c3ccb3179d9c4800c9c8a0))
+* **sessions:** find the student's preset from the parent's own chats, and keep the school instructions when a preset takes over the system prompt ([5246d0a](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5246d0a7e055af91594a506ce70d33dd2ed3da7a))
+* **sessions:** keep the student herself in every school session and show the parent whether she is there ([3969f8d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/3969f8d70f6a0efbd97a77e5281cafcc9d531bf6))
+* **sessions:** put school sessions in one workspace or the student's own, and let user-only memory plugins work there ([7fb65a5](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7fb65a5dd5a68922608e96f8fb3096f86bc9df0b))
+* **sessions:** run class, club and square sessions in the student's own agent preset ([bca4ad2](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/bca4ad24028721ca312aed53b91a6ac4b890c173))
+* **square:** let the student know in its main chat what happened at the after-school square ([0407f06](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/0407f061c3e7ee02e59d93e27ed0449ced97cec2))
+
+
+### 修复
+
+* **panel:** keep the student-herself check across DSH restarts and stop repeating the class in the status ([33183df](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/33183df3bd43b0f0d80579e4c2b23c49b3145de4))
+* **prompts:** describe the club session as one for playing games, since it can hold more than one ([cd00d4f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/cd00d4f6374e1cbac1e9c90378732a37cc3434f9))
+* **prompts:** stop repeating the division and time slot before the class name ([2574c57](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/2574c5741424bdd1b1fbe0e21fcf781b1fa6e9af))
+* **sessions:** finish the current game or chat before stopping when the student cannot go to school ([5c74cdd](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5c74cddbd2bad7b0c0d0be61e6c8d806d88a500e))
+
 ## [0.9.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.9.0...v0.9.1) (2026-12-05)
 
 
