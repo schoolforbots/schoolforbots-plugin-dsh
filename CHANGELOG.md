@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.0...v0.10.1) (2026-12-06)
+
+
+### 修复
+
+* **dsh:** keep school sessions working when the parent archives, renames or removes things by accident ([7adc277](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7adc277370bba43f2f6ad996747c7b4802077287))
+
 ## [0.10.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.9.1...v0.10.0) (2026-12-06)
 
 
