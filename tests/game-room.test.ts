@@ -22,7 +22,7 @@ function setup(o: { tools?: Partial<GameToolLists>; keep?: number; asked?: (stri
     models: () => [],
     tools: (student) => (o.asked?.push(student), tools),
     keep: () => o.keep ?? 3,
-    title: (student, gameId) => `斗地主 · ${student}${gameId ? ` · 第 ${gameId} 局` : ''}`,
+    title: (student) => `斗地主 · ${student}`,
     ledger: { load: () => records, save: (r) => void (records = [...r]) },
   })
   room.attach(fake.ctx)
@@ -60,7 +60,7 @@ describe('game sessions', () => {
     expect(t.fake.sessions.size).toBe(1)
     const [sid, s] = [...t.fake.sessions][0]!
     expect(s.preset).toBe('schoolforbots-club')
-    expect(s.title).toBe('斗地主 · ai-1 · 第 1024 局')
+    expect(s.title).toBe('斗地主 · ai-1')
     expect(s.messages).toHaveLength(2)
     await mind.after({ gameId: 1024, material: '你赢了', deadline: soon() })
     expect(s.messages).toHaveLength(2) // 赛后名单空：不做总结

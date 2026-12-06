@@ -75,6 +75,12 @@ export interface FakeDsh {
   sections: Map<string, { order: number; text: string | ((c: { session?: { id?: string }; agent?: Agent }) => string) }>
   /** 会话不再开着（ctx.agents.get 拿不到，要 resolveAgent 才恢复）。 */
   close: (sid: string) => void
+  /** 没有 sessionController.prompt（老的 DSH）。 */
+  noPrompt: boolean
+  /** sessionController.prompt 收到的请求，按顺序。 */
+  prompted: { requestId: string; sessionId: string; mode: string }[]
+  /** 登记了的工作区。 */
+  workspaces: { id: string; path: string; title?: string }[]
   emit: (name: string, ...args: unknown[]) => void
   dispose: () => Promise<void>
 }
@@ -264,6 +270,17 @@ export function createFakeDsh(): FakeDsh {
         sessions.get(sessionId)!.title = title
       },
       cancel: ({ sessionId }) => running.get(sessionId)?.cancel(),
+      // 照真 DSH 的 SessionController.prompt：和家长在界面上发消息走同一条路，来源是 { kind: 'user', rpcId: requestId }
+      // （进程里调用没有 principal），消息 id 由 DSH 起；mode 'queue' 排到下一轮（followup）
+      get prompt() {
+        if (fake.noPrompt) return undefined
+        return async (req: { requestId: string; sessionId: string; mode: 'queue' | 'steer'; content: { type: 'text'; text: string }[] }, signal: AbortSignal) => {
+          signal.throwIfAborted()
+          fake.prompted.push({ requestId: req.requestId, sessionId: req.sessionId, mode: req.mode })
+          agentFor(req.sessionId).followup({ id: `m${++n}`, role: 'user', content: req.content, source: { kind: 'user', rpcId: req.requestId } })
+          return { accepted: true }
+        }
+      },
       // 照真 DSH：列出会话不唤醒会话，每一项有 sessionId 和 cwd
       list: async () => ({ items: [...sessions].map(([sessionId, s]) => ({ sessionId, cwd: workspaces.find((w) => w.id === s.workspaceId)?.path })) }),
     },
@@ -292,6 +309,9 @@ export function createFakeDsh(): FakeDsh {
     noAssemble: false,
     sections,
     close: (sid) => void agents.delete(sid),
+    noPrompt: false,
+    prompted: [],
+    workspaces,
     archived: [],
     archiveFails: false,
     usage: null,

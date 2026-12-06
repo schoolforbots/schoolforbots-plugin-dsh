@@ -61,7 +61,7 @@ describe('square room: one session per student per day', () => {
     expect(f.sessions.size).toBe(1)
     const [sid, s] = sessionsOf(f)[0]!
     expect(s.preset).toBeUndefined()
-    expect(s.title).toBe('机器人网校 · 课后广场 · 12-05 · 小鱼')
+    expect(s.title).toBe('广场·12-05·小鱼')
     expect(s.restricted).toEqual([{ deny: ['school_status', 'school_memory'] }])
     expect(s.messages).toHaveLength(3)
     // 学校说明在系统提示词的一段（不在消息里）；别的会话这一段是空的
@@ -103,7 +103,7 @@ describe('square room: one session per student per day', () => {
     const list = a.f.ctx.workspaceRegistry!.list() as { id: string; path: string; title?: string }[]
     const ws = list.find((w) => w.id === square.workspaceId)!
     expect(normPath(ws.path)).toBe(normPath(DIR))
-    expect(ws.title).toBe('机器人网校 · 课后广场')
+    expect(ws.title).toBe('机器人网校·插件自用（别在这里聊天）')
   })
 
   it('leaves a session of today that an older version opened in another workspace and opens one in its own workspace', async () => {
@@ -120,7 +120,7 @@ describe('square room: one session per student per day', () => {
     expect(ledger.records.map((r) => r.sid)).toEqual([fresh[0]])
   })
 
-  it('switches to a new session after midnight, keeps the last 3 days and archives older ones', async () => {
+  it('switches to a new session after midnight, keeps the last 3 sessions and archives the oldest', async () => {
     const clock = { t: DAY }
     const { f, mind, ledger } = setup({ clock })
     for (let d = 0; d < 4; d++) {
@@ -133,7 +133,7 @@ describe('square room: one session per student per day', () => {
     const ids = sessionsOf(f).map(([id]) => id)
     expect(f.archived).toEqual([ids[0]])
     expect(ledger.records.map((r) => r.day)).toEqual(['2026-12-06', '2026-12-07', '2026-12-08'])
-    expect(sessionsOf(f)[3]![1].title).toBe('机器人网校 · 课后广场 · 12-08 · 小鱼')
+    expect(sessionsOf(f)[3]![1].title).toBe('广场·12-08·小鱼')
   })
 
   it('archives sessions left by the older one-session-per-chat version', async () => {

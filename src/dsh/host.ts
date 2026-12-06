@@ -50,6 +50,15 @@ export interface SessionController {
   cancel?(req: { sessionId: string }): unknown
   /** 列出会话（不唤醒会话）：每一项有 sessionId 和 cwd。拿绑定的主会话在哪个目录用。 */
   list?(req: Record<string, never>, signal?: AbortSignal): Promise<{ items?: { sessionId?: string; cwd?: string }[] }>
+  /**
+   * 往会话里送一条消息，和家长在界面上发消息走同一条路：DSH 把它记成来源 { kind: 'user', rpcId: requestId }
+   * （插件在进程里调用时没有 principal）。mode 'queue' 是排到下一轮（followup）。signal 必须给（DSH 先 throwIfAborted）。
+   * 出处：DSH 的 SessionController.prompt / SessionPromptRequest。
+   */
+  prompt?(
+    req: { requestId: string; sessionId: string; mode: 'queue' | 'steer'; content: TextBlock[] },
+    signal: AbortSignal,
+  ): Promise<unknown>
 }
 
 export interface Workspace {
@@ -167,5 +176,15 @@ export function service<T>(ctx: DshContext, name: keyof DshContext & string): T 
  */
 export function isOwnerTyped(src: MessageSource | undefined): boolean {
   if (!src || src.plugin || src.principal) return false
+  // 插件自己用 user 来源送进学校会话的消息（sessionController.prompt，rpcId 是插件起的）：不是家长亲手打的
+  if (isSchoolRpc(src)) return false
   return src.kind === 'user'
+}
+
+/** 插件用 user 来源送消息时起的 requestId 的开头：凭它认出是插件送的，不是家长亲手打的。 */
+export const SCHOOL_RPC_PREFIX = 'schoolforbots-'
+
+/** 这条消息是不是插件用 user 来源送进学校会话的（rpcId 是插件起的）。 */
+export function isSchoolRpc(src: MessageSource | undefined): boolean {
+  return typeof src?.rpcId === 'string' && src.rpcId.startsWith(SCHOOL_RPC_PREFIX)
 }

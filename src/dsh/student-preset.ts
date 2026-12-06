@@ -11,11 +11,16 @@
 // DSH 自带的 standard 和插件自己的预设不算学生自己的预设：读到了也不记、不用。
 // 记下的值都在 binding 里（存档），重启后还在。
 //
+// 学生所在的工作区（设置「学校会话开在哪」选了“学生所在的工作区”时用，school-place.ts）：顺序和找预设一样，
+// 绑定的主会话所在的目录（homeWorkspace，连同从哪个主会话读的 homeWorkspaceFrom）> 家长最近亲手聊天的会话所在的目录（recentWorkspace，
+// 只有一个学生时记给它；好几个学生时只记给绑定了这个会话的那个）。和预设一起记，在插件自己的目录下的（学校的工作区）不算。
+//
 // 预设不存在、建会话失败（DSH 的 sessionController.create 抛 agent-preset/not-found、agent-preset/invalid，这时不会建出会话）：
 // 不指定预设再建一次，同一个学生、同一个预设只提醒家长一次（用上了以后再坏，再提醒一次）。
 //
 // 出处：deepseek-harness 的 packages/preset/agent-preset-registry/src/index.ts（AgentPresetRegistry：
 // presetForSession(session) 同步读会话记录的预设 id，没记录时是 null；会话创建时不带预设也会记下默认预设的 id）。
+import { resolve as resolvePath } from 'node:path'
 import { service, type Agent, type DshContext, type Logger, type Session, type SessionController } from './host.js'
 
 /** DSH 的预设注册表里插件用到的部分。 */
@@ -53,6 +58,10 @@ export interface StudentPresets {
   onSessionEvent(session: { id?: string } | undefined, event: { type?: string; data?: unknown } | undefined): void
   /** 给家长看的一行（/school 状态、面板）。 */
   describe(student: string): string
+  /** 学生所在的工作区（目录）、从哪来；不知道是 null。只读。 */
+  workspace(student: string): { path: string; from: Exclude<PresetSource, 'setting'> } | null
+  /** 和 workspace 一样，不知道时再看一眼绑定的主会话在哪个目录（sessionController.list，不唤醒会话）。 */
+  locate(student: string): Promise<{ path: string; from: Exclude<PresetSource, 'setting'> } | null>
 }
 
 export interface StudentPresetOptions {
@@ -72,6 +81,10 @@ export interface StudentPresetOptions {
   ownPresets?: () => string[]
   /** 插件自己开的会话（上课、社团、广场）：家长在里面说话时不从这里学。 */
   isSchoolSession?: (sid: string) => boolean
+  /** 插件自己的目录：会话在它下面（学校自己的工作区）时，不当成学生所在的工作区。 */
+  ownDir?: string
+  /** 学到了（或者换了）学生所在的工作区。 */
+  onWorkspace?: (student: string) => void
 }
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
@@ -98,10 +111,31 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     }
   }
 
-  /** 改 binding 里的几项；有变化才存档。 */
+  /** 路径比较用（和 brain.ts 的 normPath 一样，这里不引用 brain.ts）。 */
+  const norm = (p: string) => {
+    const x = resolvePath(p).replace(/[\\/]+/g, '/').replace(/\/+$/, '')
+    return process.platform === 'win32' ? x.toLowerCase() : x
+  }
+  /** 这个目录能不能算学生所在的工作区：不是空的、不在插件自己的目录下。 */
+  const placeable = (cwd: unknown): cwd is string => {
+    if (typeof cwd !== 'string' || !cwd.trim()) return false
+    if (!o.ownDir) return true
+    const own = norm(o.ownDir)
+    const p = norm(cwd)
+    return p !== own && !p.startsWith(`${own}/`)
+  }
+
+  /** 这个会话所在的目录；会话没开着、读不到、是学校的目录是 null。 */
+  function readCwd(sid: string, agent?: Agent): string | null {
+    const cwd = agent?.session?.header?.cwd ?? o.ctx.agents?.get?.(sid)?.session?.header?.cwd
+    return placeable(cwd) ? cwd : null
+  }
+
+  /** 改 binding 里的几项；有变化才存档。学生所在的工作区变了告诉 onWorkspace。 */
   function put(student: string, values: Record<string, string | undefined>): void {
     const b = o.binding(student)
     if (!b) return
+    const before = workspaceOf(student)?.path
     let changed = false
     for (const [k, v] of Object.entries(values)) {
       if (v === undefined ? !(k in b) : b[k] === v) continue
@@ -109,7 +143,35 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       else b[k] = v
       changed = true
     }
-    if (changed) o.save()
+    if (!changed) return
+    o.save()
+    const after = workspaceOf(student)?.path
+    if (after && after !== before) {
+      try {
+        o.onWorkspace?.(student)
+      } catch {
+        // 只是通知
+      }
+    }
+  }
+
+  /** 记下来的学生所在的工作区（不读开着的会话）。 */
+  function workspaceOf(student: string): { path: string; from: 'home' | 'recent' } | null {
+    const b = o.binding(student)
+    if (!b) return null
+    if (b.home && b.homeWorkspaceFrom === b.home && placeable(b.homeWorkspace)) return { path: b.homeWorkspace, from: 'home' }
+    if (placeable(b.recentWorkspace)) return { path: b.recentWorkspace, from: 'recent' }
+    return null
+  }
+
+  function workspace(student: string): { path: string; from: 'home' | 'recent' } | null {
+    const b = o.binding(student)
+    if (!b) return null
+    if (b.home) {
+      const live = readCwd(b.home)
+      if (live) put(student, { homeWorkspace: live, homeWorkspaceFrom: b.home })
+    }
+    return workspaceOf(student)
   }
 
   /** 找到了预设：以后再找不到时可以再提醒一次。 */
@@ -134,6 +196,22 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
 
   return {
     resolve,
+    workspace,
+    async locate(student) {
+      const known = workspace(student)
+      const b = o.binding(student)
+      if (!b?.home || (known && known.from === 'home')) return known
+      const list = service<SessionController>(o.ctx, 'sessionController')?.list
+      if (typeof list !== 'function') return known
+      try {
+        const r = await list.call(service<SessionController>(o.ctx, 'sessionController'), {})
+        const cwd = r?.items?.find((x) => x?.sessionId === b.home)?.cwd
+        if (placeable(cwd) && o.binding(student)?.home === b.home) put(student, { homeWorkspace: cwd, homeWorkspaceFrom: b.home })
+      } catch (error) {
+        o.log.info('读不到主会话在哪个目录：', (error as Error)?.message ?? error)
+      }
+      return workspace(student)
+    },
     pick(student) {
       const r = resolve(student)
       if (r) {
@@ -167,13 +245,16 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     learn(sid, agent) {
       if (!sid || o.isSchoolSession?.(sid)) return
       const preset = readSession(sid, agent)
-      if (!preset) return
+      const cwd = readCwd(sid, agent)
+      if (!preset && !cwd) return
       const all = o.students()
       const bound = all.filter((s) => o.binding(s)?.home === sid)
+      const home = { ...(preset ? { homePreset: preset, homePresetFrom: sid, recentPreset: preset } : {}), ...(cwd ? { homeWorkspace: cwd, homeWorkspaceFrom: sid, recentWorkspace: cwd } : {}) }
+      const recent = { ...(preset ? { recentPreset: preset } : {}), ...(cwd ? { recentWorkspace: cwd } : {}) }
       // 绑定了这个会话的学生：记进主会话的；没绑定时只有一个学生才记给它，好几个学生不猜
-      for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid, recentPreset: preset })
-      if (!bound.length && all.length === 1) put(all[0]!, { recentPreset: preset })
-      for (const s of bound.length ? bound : all.length === 1 ? all : []) found(s)
+      for (const s of bound) put(s, home)
+      if (!bound.length && all.length === 1) put(all[0]!, recent)
+      if (preset) for (const s of bound.length ? bound : all.length === 1 ? all : []) found(s)
     },
     onSessionEvent(session, event) {
       const sid = String(session?.id ?? '')
@@ -184,6 +265,8 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const picked = (event.data as { agentPreset?: unknown } | undefined)?.agentPreset
       const preset = event.type === 'agent-preset/selected' ? (usable(picked) ? picked.trim() : null) : readSession(sid)
       if (preset) for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid })
+      const cwd = event.type === 'turn/start' ? readCwd(sid) : null
+      if (cwd) for (const s of bound) put(s, { homeWorkspace: cwd, homeWorkspaceFrom: sid })
     },
     describe(student) {
       const r = resolve(student)
