@@ -85,6 +85,19 @@ export interface StudentPresetOptions {
   ownDir?: string
   /** 学到了（或者换了）学生所在的工作区。 */
   onWorkspace?: (student: string) => void
+  /** 学校的会话开在学生所在的工作区（设置「学校会话开在哪」）：这时工作区换了也要告诉家长。 */
+  workspaceMatters?: () => boolean
+}
+
+/**
+ * 没绑定主会话、只有一个学生时，学校的会话跟着“家长最近亲手聊天的会话”走：家长在别的项目里聊了一句，预设（和工作区）就跟着换了。
+ * 换了就告诉家长一次，说清怎么固定下来。
+ */
+export function driftNotice(change: { preset?: [string, string]; workspace?: [string, string] }): string {
+  const what: string[] = []
+  if (change.preset) what.push(`用预设「${change.preset[1]}」（原来是「${change.preset[0]}」）`)
+  if (change.workspace) what.push(`开在 ${change.workspace[1]}（原来在 ${change.workspace[0]}）`)
+  return `学校的会话以后${what.join('，')}：你刚才亲手聊天的那个会话是这样的。如果那不是学生的会话，在她自己的会话里打 /school bind 绑定，以后就只看她的会话。`
 }
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
@@ -253,7 +266,17 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const recent = { ...(preset ? { recentPreset: preset } : {}), ...(cwd ? { recentWorkspace: cwd } : {}) }
       // 绑定了这个会话的学生：记进主会话的；没绑定时只有一个学生才记给它，好几个学生不猜
       for (const s of bound) put(s, home)
-      if (!bound.length && all.length === 1) put(all[0]!, recent)
+      if (!bound.length && all.length === 1) {
+        const s = all[0]!
+        const was = { preset: resolve(s), ws: workspaceOf(s) }
+        put(s, recent)
+        // 跟着最近亲手聊天的会话换了预设、工作区：告诉家长（原来就是从这里来的才算“换了”；设置、绑定的主会话优先，不受影响）
+        const now = { preset: resolve(s), ws: workspaceOf(s) }
+        const change: { preset?: [string, string]; workspace?: [string, string] } = {}
+        if (was.preset?.from === 'recent' && now.preset?.from === 'recent' && was.preset.preset !== now.preset.preset) change.preset = [was.preset.preset, now.preset.preset]
+        if (o.workspaceMatters?.() && was.ws?.from === 'recent' && now.ws?.from === 'recent' && norm(was.ws.path) !== norm(now.ws.path)) change.workspace = [was.ws.path, now.ws.path]
+        if (change.preset || change.workspace) o.notify(s, driftNotice(change))
+      }
       if (preset) for (const s of bound.length ? bound : all.length === 1 ? all : []) found(s)
     },
     onSessionEvent(session, event) {

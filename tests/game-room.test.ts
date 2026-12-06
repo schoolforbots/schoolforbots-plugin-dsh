@@ -139,7 +139,7 @@ describe('game sessions', () => {
     expect(t.fake.archived).toContain([...t.fake.sessions.keys()][1])
   })
 
-  it('archives sessions beyond the limit but not ones the owner talked in lately', async () => {
+  it('archives sessions beyond the limit but never one the parent talked in', async () => {
     const t = setup({ keep: 2 })
     fake = t.fake
     t.fake.reply = () => '1'
@@ -151,7 +151,7 @@ describe('game sessions', () => {
     await play(t.room, 4)
     await new Promise((r) => setTimeout(r, 20))
     const ids = [...t.fake.sessions.keys()]
-    expect(t.fake.archived).not.toContain(one) // 24 小时内说过话
+    expect(t.fake.archived).not.toContain(one) // 家长说过话：交给家长，不归档，也不算进名额
     expect(t.fake.archived).toContain(ids[1])
     expect(t.fake.archived).not.toContain(ids[2])
     expect(t.fake.archived).not.toContain(ids[3])

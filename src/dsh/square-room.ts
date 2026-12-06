@@ -19,7 +19,7 @@ import { join } from 'node:path'
 import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
 import { replyText } from './brain.js'
 import { createSender } from './deliver.js'
-import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
+import { isArchived, isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
@@ -204,7 +204,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (seat.sid && !lost.has(seat.sid)) {
       try {
         const agent = await agentOf(seat.sid)
-        if (!inOwnWorkspace(student, agent)) o.log.info('广场会话不在该在的工作区里，换一个新会话')
+        if (isArchived(o.ctx, seat.sid)) o.log.info('广场会话被归档了，换一个新会话')
+        else if (!inOwnWorkspace(student, agent)) o.log.info('广场会话不在该在的工作区里，换一个新会话')
         else if (openTools(agent)) {
           seat.day = day
           return { sid: seat.sid, agent, fresh: seat.fresh }
@@ -280,8 +281,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     for (const student of new Set(records.map((r) => r.student))) {
       if (only && student !== only) continue
       const mine = records.filter((r) => r.student === student && !r.ownerTook)
-      // 正在用的那个一定算一个；剩下的按开的先后，留最新的几个
-      const keep = new Set([...mine.filter((r) => inUse.has(r.sid)), ...mine.filter((r) => !r.retired && r.day && !inUse.has(r.sid)).sort((a, b) => b.openedAt - a.openedAt)].slice(0, SQUARE_KEEP).map((r) => r.sid))
+      // 正在用的那个一定算一个；剩下的按开的先后，留最新的几个（家长归档了的不再记着，也不占名额）
+      const keep = new Set([...mine.filter((r) => inUse.has(r.sid)), ...mine.filter((r) => !r.retired && r.day && !inUse.has(r.sid) && !isArchived(o.ctx, r.sid)).sort((a, b) => b.openedAt - a.openedAt)].slice(0, SQUARE_KEEP).map((r) => r.sid))
       const due = mine.filter((r) => !inUse.has(r.sid) && (r.retired || !r.day || !keep.has(r.sid)))
       for (const r of due) await archive(r.sid)
     }
