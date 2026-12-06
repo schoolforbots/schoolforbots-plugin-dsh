@@ -231,6 +231,35 @@ describe('ClubAttendance', () => {
     expect(school.hellos).toHaveLength(0)
   })
 
+  it('does not go while she cannot (for example the school sessions have nowhere to open), and goes once woken up', async () => {
+    school = await startMockSchool()
+    school.calendar = { ...school.calendar, clubs: { enabled: true, closures: [] } }
+    let paused: string | null = '还不知道她在哪个工作区，先不去'
+    runner = new ClubAttendance({
+      http: createSchoolHttp({ base: school.base }),
+      clubUrl: school.classUrl.replace('/v1/class', '/v1/club'),
+      plugin: { type: 'dsh', version: 'test' },
+      getKey: async () => school!.key,
+      enabled: () => true,
+      paused: () => paused,
+      gamesOn: () => 0,
+      gamesPerDay: () => 5,
+      window: () => null,
+      table: () => ({ ask: async () => null, settings: () => ({ humansOnly: false, invites: 'decline', reactChance: 0 }), onGame: () => {} }),
+      loadResume: () => null,
+      saveResume: () => {},
+      loadHold: () => null,
+      saveHold: () => {},
+    })
+    void runner.run()
+    await waitUntil(() => runner!.status.phase === 'off')
+    expect(runner.status.message).toBe('还不知道她在哪个工作区，先不去')
+    expect(school.hellos).toHaveLength(0)
+    paused = null
+    runner.poke()
+    await waitUntil(() => school!.hellos.length > 0)
+  })
+
   it('stays away when the hours in the settings are wrong, instead of going any time', async () => {
     school = await startMockSchool()
     school.calendar = { ...school.calendar, clubs: { enabled: true, closures: [] } }
