@@ -83,9 +83,13 @@ export interface AppConfig extends SchoolConfig {
   studentPreset: string
   /** 注入开关关着时，上课会话用的插件自带预设。 */
   preset: string
+  /** 学校的会话开在哪：学校自己的工作区（school），或者学生所在的工作区（student）。 */
+  sessionPlace: 'school' | 'student'
+  /** 送进学校会话的消息用 user 来源，只认家长消息的记忆插件也在学校里工作。 */
+  userSource: boolean
 }
 
-export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: true, clubOpenTools: true, studentPreset: '', preset: 'schoolforbots' }
+export const DEFAULT_CONFIG: AppConfig = { ...DEFAULT_SCHOOL_CONFIG, classModel: '', clubModel: '', classTools: '', clubToolsBefore: '', clubToolsDuring: '', clubToolsAfter: '', classOpenPrompt: true, clubOpenPrompt: true, classOpenTools: true, clubOpenTools: true, studentPreset: '', preset: 'schoolforbots', sessionPlace: 'school', userSource: true }
 
 export interface AppDeps {
   config: AppConfig
@@ -94,7 +98,7 @@ export interface AppDeps {
   brain: Brain
   /** 斗地主每局一个会话；没有就不去社团，开不了、答不上时出牌交保底（不用别的模型顶替学生）。 */
   gameRoom?: GameRoom
-  /** 课后广场每个学生每天一个会话（放在单独的工作区「机器人网校 · 课后广场」）；没有就不去广场。 */
+  /** 课后广场每个学生每天一个会话（开在哪见 school-place.ts）；没有就不去广场。 */
   squareRoom?: SquareRoom
   /** 课后广场的聊天记录（square-chats.jsonl）。 */
   squareLog?: SquareLog
@@ -102,6 +106,8 @@ export interface AppDeps {
   presets?: StudentPresets
   /** 学生本人在不在：状态里写一行汇总，面板上列出每种会话最近的一个。 */
   presence?: Presence
+  /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行；还不知道学生所在的工作区时，她先不去学校。 */
+  where?: { describe(student: string): string[]; away(student: string): string | null }
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
@@ -147,8 +153,22 @@ export function createApp(d: AppDeps) {
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
-      ...(d.presets || d.presence ? { statusLines: (student: string) => [...(d.presets ? [d.presets.describe(student)] : []), ...(d.presence ? d.presence.summary(student) : [])] } : {}),
-      ...(d.presence ? { presence: (student: string) => ({ rows: d.presence!.rows(student), closed: d.presence!.closedKinds().map((k) => CLOSED_TEXT[k]) }) } : {}),
+      ...(d.presets || d.presence || d.where
+        ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : []), ...(d.presence ? d.presence.summary(student) : [])] }
+        : {}),
+      ...(d.presence
+        ? {
+            presence: (student: string) => {
+              const away = d.where?.away(student)
+              return {
+                rows: d.presence!.rows(student),
+                closed: [...(away ? [away] : []), ...d.presence!.closedKinds().map((k) => CLOSED_TEXT[k])],
+                info: d.where ? d.where.describe(student) : [],
+              }
+            },
+          }
+        : {}),
+      ...(d.where ? { away: (student: string) => d.where!.away(student) } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
       ...(d.replayViewer
         ? {

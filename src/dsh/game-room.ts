@@ -1,9 +1,10 @@
 // 斗地主每局一个会话：DSH 那一半的 GameMind。
 //
-// - 会话开在单独的工作区「机器人网校 · 斗地主牌局」。「允许其他插件为社团会话注入提示词和预设」开着时（默认）用学生自己的预设
+// - 会话开在哪由设置「学校会话开在哪」定（school-place.ts）：学校自己的工作区（默认，和上课、广场同一个），
+//   或者学生所在的工作区（只留一个牌局会话，一局接一局一直接着用：记录上标 stay，重启后也接着用；每局开始时重讲一次规则）。
+//   标题是「斗地主·MM-DD·名字」（开会话那天）。「允许其他插件为社团会话注入提示词和预设」开着时（默认）用学生自己的预设
 //   （带着她本人的人格和记忆，student-preset.ts），"在斗地主社"的说明和上学人设排在系统提示词的最后；关着时（家长有意隔开）
 //   用随插件安装的预设 schoolforbots-club（只有上学人设和"在斗地主社"的说明）。
-//   和上课的工作区分开：上课的写着"别在这里聊天"，牌局的会话打完后主人可以打开来复盘。
 // - 一局一个会话，从赛前准备用到赛后总结。进房后没打成，会话留给下一局；今天不打了，没用上的会话归档。
 // - 工具：赛前、打牌时、赛后各一份名单（都默认空）。会话里放开三份的并集，每次调用前（tools/pre-execute）再按当前阶段查，
 //   不在这一阶段名单里的、要主人批准的都直接拒绝。打牌时一步最多调 1 次，赛前、赛后最多 3 次。
@@ -13,13 +14,13 @@
 //   赛后总结时说的，马上停掉总结，之后按"打完后才说话的"算；打完后说的，算进上限，24 小时内说过话的先不归档。
 // - 每个学生留最近 keep 局的会话（正在用的这一局也算），开下一局的会话时、插件启动时把超出的归档。归档不是删除。
 // - 会话开不了、藏不住工具、出错、超时：返回 null，这一步交保底动作（不用别的模型顶替学生，见 core/school.ts）。
-import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
 import type { GameMind } from '../core/game-mind.js'
 import { thoughtOf } from '../core/game-mind.js'
 import { fence } from '../core/prompts.js'
-import { normPath, replyText } from './brain.js'
-import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
+import { replyText } from './brain.js'
+import { createSender } from './deliver.js'
+import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
+import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClubLog } from './club-log.js'
@@ -27,7 +28,6 @@ import type { StudentPresets } from './student-preset.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const GAME_SOURCE_KIND = 'schoolforbots'
-const ROOM_TITLE = '机器人网校 · 斗地主牌局'
 const KEEP_KINDS = new Set([GAME_SOURCE_KIND, 'runtime-context'])
 /** 每个学生默认留最近几局的牌局会话；主人可以改成 1–20。 */
 export const DEFAULT_KEEP_GAMES = 3
@@ -63,13 +63,19 @@ export interface GameSessionRecord {
   openTools?: true
   /** 系统提示词里放不进学校说明（预设压掉了、核对不了）：说明放在第一条消息里。 */
   frameInMessage?: true
+  /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
+  stay?: true
 }
 
 export interface GameRoomOptions {
   ctx: DshContext
   log: Logger
-  /** 牌局工作区的目录。 */
+  /** 不给 places 时，学校自己的工作区放在这里。 */
   dir: string
+  /** 会话开在哪（设置「学校会话开在哪」）。不给就总是开在 dir 的学校工作区。 */
+  places?: SchoolPlaces
+  /** 设置「让只认家长消息的记忆插件也在学校里工作」：送进牌局会话的消息用 user 来源（deliver.ts）。 */
+  asUser?: () => boolean
   preset: string
   picker: Models
   /** 社团用的模型设置（按顺序，空的往下找）。 */
@@ -77,8 +83,8 @@ export interface GameRoomOptions {
   /** 三份名单（已经去掉 DSH 里没有的）。给了 student 是开新会话时：去掉的名字告诉机器人的主人。 */
   tools: (student?: string) => GameToolLists
   keep: () => number
-  /** 会话名：日期、学生、这一局（gameId 是学校的牌局编号，还没发牌是 null；名字里写那天第几局，不写编号）。 */
-  title: (student: string, gameId: number | null) => string
+  /** 会话名：「斗地主·MM-DD·名字」，openedAt 是开会话的时刻。 */
+  title: (student: string, openedAt: number) => string
   /** 几个学生共用一个预设时，每个会话第一条消息开头写明是谁。 */
   personaNote?: (student: string) => string
   ledger?: { load(): GameSessionRecord[]; save(records: GameSessionRecord[]): void }
@@ -145,8 +151,8 @@ export function createGameRoom(o: GameRoomOptions) {
   const pending = new Map<string, Pending>()
   const toolCalls = new Map<string, number>()
   const archiving = new Set<string>()
-  let workspace: { id: string; path: string } | null = null
-  let sourceKind = GAME_SOURCE_KIND
+  /** 已经放开（限好）工具的会话：接着用时不再限一次。 */
+  const restricted = new WeakSet<Agent>()
   let disposed = false
   let records: GameSessionRecord[] = (() => {
     try {
@@ -156,6 +162,10 @@ export function createGameRoom(o: GameRoomOptions) {
     }
   })()
   for (const r of records) ours.add(r.sid)
+  const places =
+    o.places ??
+    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
+  const sender = createSender({ ctx: o.ctx, log: o.log, kind: GAME_SOURCE_KIND, ...(o.asUser ? { asUser: o.asUser } : {}) })
 
   const controller = () => service<SessionController>(o.ctx, 'sessionController')
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
@@ -178,18 +188,6 @@ export function createGameRoom(o: GameRoomOptions) {
     }
   }
 
-  async function ensureWorkspace() {
-    const reg = registry()
-    if (!reg) throw new Error('这个 DSH 没有工作区服务')
-    mkdirSync(o.dir, { recursive: true })
-    const want = normPath(o.dir)
-    if (workspace && normPath(workspace.path) === want) return workspace
-    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, ROOM_TITLE))
-    if (ws.title !== ROOM_TITLE) await ws.setTitle?.(ROOM_TITLE).catch(() => undefined)
-    workspace = ws
-    return ws
-  }
-
   async function agentOf(sid: string): Promise<Agent> {
     const live = o.ctx.agents?.get?.(sid)
     if (live) return live
@@ -205,6 +203,13 @@ export function createGameRoom(o: GameRoomOptions) {
   }
 
   function restrict(agent: Agent, all = false, student?: string): boolean {
+    if (restricted.has(agent)) return true
+    const ok = restrictOnce(agent, all, student)
+    if (ok) restricted.add(agent)
+    return ok
+  }
+
+  function restrictOnce(agent: Agent, all = false, student?: string): boolean {
     const tools = agent.ctx?.tools
     if (typeof tools?.restrict !== 'function') return false
     if (all) {
@@ -230,7 +235,12 @@ export function createGameRoom(o: GameRoomOptions) {
 
   /** 给这个学生开一个新的牌局会话（旧的留着，按上限归档）。开不了抛错。 */
   async function open(student: string): Promise<{ sid: string; agent: Agent }> {
-    const ws = await ensureWorkspace()
+    const ws = await places.where(student)
+    if (!ws) throw new Error('还不知道学生所在的工作区，不去社团')
+    if (ws.student) {
+      const kept = await reuseStay(student)
+      if (kept) return kept
+    }
     const openMode = !!o.open?.()
     // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的社团预设
     const preset = openMode ? o.presets?.pick(student) : o.preset
@@ -243,7 +253,8 @@ export function createGameRoom(o: GameRoomOptions) {
     ours.add(sid)
     const seat = seatOf(student)
     const allTools = openMode && !!o.openTools?.()
-    records.push({ sid, student, openedAt: now(), ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}) })
+    const openedAt = now()
+    records.push({ sid, student, openedAt, ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), ...(ws.student ? { stay: true as const } : {}) })
     save()
     const agent = await agentOf(sid)
     if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) {
@@ -260,9 +271,40 @@ export function createGameRoom(o: GameRoomOptions) {
     seat.used = false
     seat.fresh = true
     seat.rulesSent = false
-    await controller()!.rename({ sessionId: sid, title: o.title(student, seat.gameId) }).catch(() => undefined)
+    await controller()!.rename({ sessionId: sid, title: o.title(student, openedAt) }).catch(() => undefined)
     void tidy(student)
     return { sid, agent }
+  }
+
+  /** 这个会话在不在该在的地方、还能不能接着用。 */
+  const fitsHere = (student: string, agent: Agent) => places.fits(student, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded
+
+  /**
+   * 学生所在的工作区里一直接着用的那个牌局会话（插件重启前开的也算）：拿得到、还在她的工作区里就接着用（算最新的，不归档）。
+   * 每一局从头再讲一次规则、补上开场（学校说明放不进系统提示词时也再放一次）。
+   */
+  async function reuseStay(student: string): Promise<{ sid: string; agent: Agent } | null> {
+    const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.retired && !r.yielded && r.ownerAt === undefined)
+    if (!rec) return null
+    try {
+      const agent = await agentOf(rec.sid)
+      if (!fitsHere(student, agent) || !restrict(agent, !!rec.openTools, student)) {
+        retire(rec.sid)
+        return null
+      }
+      rec.openedAt = now()
+      save()
+      const seat = seatOf(student)
+      seat.sid = rec.sid
+      seat.used = false
+      seat.fresh = true
+      seat.rulesSent = false
+      return { sid: rec.sid, agent }
+    } catch (error) {
+      o.log.info(`牌局会话恢复不了（${(error as Error).message}），新开一个`)
+      retire(rec.sid)
+      return null
+    }
   }
 
   /** 现在的会话（没有、用不了就开新的）。 */
@@ -270,11 +312,13 @@ export function createGameRoom(o: GameRoomOptions) {
     const seat = seatOf(student)
     if (seat.sid) {
       try {
-        return { sid: seat.sid, agent: await agentOf(seat.sid) }
+        const agent = await agentOf(seat.sid)
+        if (fitsHere(student, agent)) return { sid: seat.sid, agent }
+        o.log.info('牌局会话不在该在的工作区里，换一个新会话')
       } catch (error) {
         o.log.info(`牌局会话恢复不了（${(error as Error).message}），新开一个`)
-        retire(seat.sid)
       }
+      retire(seat.sid)
     }
     return open(student)
   }
@@ -306,7 +350,7 @@ export function createGameRoom(o: GameRoomOptions) {
     }
   }
 
-  /** 每个学生留最近 keep 局（正在用的也算），超出的归档；让给主人的、24 小时内主人说过话的不动。 */
+  /** 每个学生留最近 keep 个会话（正在用的也算，接着用的那个算最新的），超出的归档；让给主人的、24 小时内主人说过话的不动。 */
   async function tidy(only?: string): Promise<void> {
     if (disposed) return
     const keep = Math.min(MAX_KEEP_GAMES, Math.max(1, Math.floor(o.keep() || DEFAULT_KEEP_GAMES)))
@@ -317,20 +361,6 @@ export function createGameRoom(o: GameRoomOptions) {
       const mine = records.filter((r) => r.student === student && !r.yielded).sort((a, b) => b.openedAt - a.openedAt)
       const due = mine.filter((r, i) => r.retired || i >= keep).filter((r) => !inUse.has(r.sid) && !(r.ownerAt !== undefined && now() - r.ownerAt < OWNER_GRACE_MS))
       for (const r of due) await archive(r.sid)
-    }
-  }
-
-  function send(agent: Agent, msg: UserMessage): void {
-    try {
-      agent.followup(msg)
-    } catch (error) {
-      if (sourceKind !== 'user') {
-        sourceKind = 'user'
-        msg.source = { kind: 'user', plugin: GAME_SOURCE_KIND }
-        agent.followup(msg)
-        return
-      }
-      throw error
     }
   }
 
@@ -365,16 +395,11 @@ export function createGameRoom(o: GameRoomOptions) {
         o.log.warn('牌局会话换模型失败（用默认模型）：', (error as Error)?.message)
       }
     }
-    const msg: UserMessage = {
-      id: randomUUID(),
-      role: 'user',
-      content: [{ type: 'text', text: [...head, text].join('\n') }],
-      source: { kind: sourceKind, ...(sourceKind === 'user' ? { plugin: GAME_SOURCE_KIND } : {}) },
-    }
+    const msg = sender.prepare([...head, text].join('\n'))
     const left = deadline - now()
     const done = new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
-        if (pending.get(sid)?.msgId !== msg.id) return
+        if (pending.get(sid)?.msgId !== msg.key) return
         pending.delete(sid)
         try {
           controller()?.cancel?.({ sessionId: sid })
@@ -385,10 +410,16 @@ export function createGameRoom(o: GameRoomOptions) {
         retire(sid)
         resolve(null)
       }, left)
-      pending.set(sid, { student, msgId: msg.id, armed: false, turn: null, text: '', choice, resolve, timer })
+      pending.set(sid, { student, msgId: msg.key, armed: false, turn: null, text: '', choice, resolve, timer })
       toolCalls.set(sid, 0)
     })
-    send(agent, msg)
+    sender.send(agent, sid, msg).catch((error) => {
+      const p = pending.get(sid)
+      if (p?.msgId !== msg.key) return
+      o.log.warn('牌局会话送不进消息：', (error as Error)?.message ?? error)
+      retire(sid)
+      settle(sid, p, null)
+    })
     return done
   }
 
@@ -431,6 +462,7 @@ export function createGameRoom(o: GameRoomOptions) {
         seat.gameId = null
         seat.thoughts = []
         seat.sid = null
+        seat.rulesSent = false
         const tools = o.tools().before
         if (!tools.length && !allOpen()) return // 赛前名单空：不多问模型，第一步时再开会话
         try {
@@ -453,7 +485,6 @@ export function createGameRoom(o: GameRoomOptions) {
           rec.gameId = gameId
           save()
         }
-        void controller()?.rename({ sessionId: seat.sid, title: o.title(student, gameId) }).catch(() => undefined)
       },
       async turn(req) {
         const seat = seatOf(student)
@@ -496,8 +527,8 @@ export function createGameRoom(o: GameRoomOptions) {
         const sid = seat.sid
         seat.sid = null
         seat.phase = null
-        // 开了没打成的会话：归档
-        if (sid && !seat.used) retire(sid)
+        // 开了没打成的会话：归档（学生所在的工作区里一直接着用的那个不归档）
+        if (sid && !seat.used && !recordOf(sid)?.stay) retire(sid)
         void tidy(student)
       },
     }
@@ -552,7 +583,7 @@ export function createGameRoom(o: GameRoomOptions) {
           }
           // 让给主人的、主人允许别的插件注入的：不过滤
           if (rec?.yielded || rec?.ownerAt !== undefined || rec?.open) return decision
-          const kept = decision.messages.filter((m) => KEEP_KINDS.has(String(m?.source?.kind)) || m?.source?.plugin === GAME_SOURCE_KIND)
+          const kept = decision.messages.filter((m) => KEEP_KINDS.has(String(m?.source?.kind)) || m?.source?.plugin === GAME_SOURCE_KIND || isSchoolRpc(m?.source))
           return { ...decision, messages: kept }
         },
         { prepend: true },
@@ -575,7 +606,7 @@ export function createGameRoom(o: GameRoomOptions) {
           return
         }
         const p = pending.get(sid)
-        if (p && m.id === p.msgId) p.armed = true
+        if (p && sender.matches(m, p.msgId)) p.armed = true
         return
       }
       const p = pending.get(sid)

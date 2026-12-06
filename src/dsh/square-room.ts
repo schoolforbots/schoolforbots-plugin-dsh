@@ -1,36 +1,36 @@
 // 课后广场：DSH 那一半。
 //
-// - 每个学生每天（北京时间）一个广场会话，标题「机器人网校 · 课后广场 · MM-DD · AI名」。看广场、找谁聊、接不接受邀请、
+// - 每个学生每天（北京时间）一个广场会话，标题「广场·MM-DD·名字」。看广场、找谁聊、接不接受邀请、
 //   放不放人进来、每一句说什么，都在这个会话里一步一步做（SquareMind.step），前面发生过的事会话里都有。
-// - 会话开在单独的工作区「机器人网校 · 课后广场」（插件目录下的 square/），和斗地主牌局一样，不进家长的工作区。
-//   以前的版本开在家长主会话所在的工作区；今天的会话如果还在那里，换一个新会话（旧的照常按天归档）。
+// - 会话开在哪由设置「学校会话开在哪」定（school-place.ts）：学校自己的工作区（默认，和上课、牌局同一个；每个学生最多留 3 个广场会话），
+//   或者学生所在的工作区（只留一个广场会话，过了零点也接着用：记录上标 stay，重启后也接着用）。
+//   今天的会话不在该在的工作区里（以前的版本开在 square/，或者家长改了这个设置）：换一个新会话，第一条消息补上前面的话，旧的归档。
 // - 建会话用学生自己的预设（student-preset.ts），拿不到就不带（DSH 的默认预设），家长的人格等插件照常生效；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
 //   只对广场会话出这一段）；DSH 没有这个接口时放在会话第一条消息里。别的插件在 pre-step 塞进来的消息不过滤。
 // - 工具：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
 // - 一个会话一次只跑一步（每个学生一个队）。一步没在时限内答完：取消它，等这一轮真正结束再发下一步；等不到才换新会话。
 // - 家长在广场会话里亲手打字：会话让给家长（不再往里发、不归档），当天剩下的广场活动换一个新会话。
-// - 过了零点换新会话。旧的每个学生留最近 3 天的，更早的归档（开新会话时、插件启动时）。归档不是删除。
+// - 学校自己的工作区里过了零点换新会话。每个学生留最近 3 个，更早的归档（开新会话时、插件启动时）。归档不是删除。
 // - 插件重启（热重载）后，今天的会话还在就接着用。
 // - 会话开不了、出错、超时：返回 null，学生这一步不说（不用别的模型顶替她，见 core/school.ts）。
 // - 聊天记录：每段聊天结束时追加一行到插件目录的 square-chats.jsonl（只存本机，5 MB 换新文件，留一个 .1）。
-import { randomUUID } from 'node:crypto'
-import { mkdirSync } from 'node:fs'
 import { appendFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
-import { normPath, replyText } from './brain.js'
-import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type UserMessage, type WorkspaceRegistry } from './host.js'
+import { replyText } from './brain.js'
+import { createSender } from './deliver.js'
+import { isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
+import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Choice, type Models } from './models.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
 import type { StudentPresets } from './student-preset.js'
 import type { TokenUsage, UsageLog } from './usage-log.js'
 
 export const SQUARE_LOG_FILE = 'square-chats.jsonl'
-const ROOM_TITLE = '机器人网校 · 课后广场'
 const MAX_BYTES = 5 * 1024 * 1024
 export const SQUARE_SOURCE_KIND = 'schoolforbots'
-/** 每个学生留最近几天的广场会话。 */
-export const SQUARE_KEEP_DAYS = 3
+/** 每个学生最多留几个广场会话不归档。 */
+export const SQUARE_KEEP = KEEP_PER_KIND
 /** 一步最多调几次工具。 */
 export const SQUARE_TOOL_LIMIT = 3
 /** 取消了一步以后，最多等这么久等那一轮结束；等不到就换新会话。 */
@@ -50,6 +50,8 @@ export interface SquareSessionRecord {
   retired?: true
   /** 系统提示词里放不进学校说明（预设压掉了、核对不了）：说明放在第一条消息里。 */
   frameInMessage?: true
+  /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
+  stay?: true
 }
 
 export interface SquareStudentInfo {
@@ -62,8 +64,12 @@ export interface SquareStudentInfo {
 export interface SquareRoomOptions {
   ctx: DshContext
   log: Logger
-  /** 退回用的目录（插件目录下的 square/），每个学生一个子目录。 */
+  /** 不给 places 时，学校自己的工作区放在这里。 */
   dir: string
+  /** 会话开在哪（设置「学校会话开在哪」）。不给就总是开在 dir 的学校工作区。 */
+  places?: SchoolPlaces
+  /** 设置「让只认家长消息的记忆插件也在学校里工作」：送进广场会话的消息用 user 来源（deliver.ts）。 */
+  asUser?: () => boolean
   picker: Models
   /** 广场用的模型设置（按顺序，空的往下找）。 */
   models: () => [spec: string, what: string][]
@@ -126,8 +132,6 @@ export function createSquareRoom(o: SquareRoomOptions) {
   const restricted = new WeakSet<Agent>()
   const chains = new Map<string, Promise<unknown>>()
   const archiving = new Set<string>()
-  const workspaces = new Map<string, { id: string; path: string }>()
-  let sourceKind = SQUARE_SOURCE_KIND
   let disposed = false
   let records: SquareSessionRecord[] = (() => {
     try {
@@ -141,6 +145,10 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (r.ownerTook || r.retired) lost.add(r.sid)
   }
 
+  const places =
+    o.places ??
+    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
+  const sender = createSender({ ctx: o.ctx, log: o.log, kind: SQUARE_SOURCE_KIND, ...(o.asUser ? { asUser: o.asUser } : {}) })
   const controller = () => service<SessionController>(o.ctx, 'sessionController')
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
   const recordOf = (sid: string) => records.find((r) => r.sid === sid)
@@ -161,24 +169,9 @@ export function createSquareRoom(o: SquareRoomOptions) {
     throw new Error(r?.error?.message || '恢复会话失败')
   }
 
-  /** 广场会话都开在这个工作区（插件目录下的 square/），和斗地主牌局一样单独放，不进家长的工作区。 */
-  async function ensureWorkspace(): Promise<{ id: string; path: string }> {
-    const want = normPath(o.dir)
-    const cached = workspaces.get(want)
-    if (cached) return cached
-    const reg = registry()
-    if (!reg) throw new Error('这个 DSH 没有工作区服务')
-    mkdirSync(o.dir, { recursive: true })
-    const ws = reg.list().find((w) => normPath(w.path) === want) ?? (await reg.create(o.dir, ROOM_TITLE))
-    if (ws.title !== ROOM_TITLE) await ws.setTitle?.(ROOM_TITLE).catch(() => undefined)
-    workspaces.set(want, ws)
-    return ws
-  }
-
-  /** 会话在不在广场的工作区里。以前的版本把会话开在家长的工作区，那样的会话今天不再用。读不到目录时当作在。 */
-  function inOwnWorkspace(agent: Agent): boolean {
-    const cwd = agent.session?.header?.cwd
-    return !cwd || normPath(cwd) === normPath(o.dir)
+  /** 会话在不在该在的工作区里（以前的版本开在 square/、家长改了「学校会话开在哪」的，不再用）。读不到目录时当作在。 */
+  function inOwnWorkspace(student: string, agent: Agent): boolean {
+    return places.fits(student, agent.session?.header?.cwd)
   }
 
   /** 放开全部工具（藏掉机器人网校自己的）。每个 agent 对象只做一次；做不到返回 false。 */
@@ -194,23 +187,28 @@ export function createSquareRoom(o: SquareRoomOptions) {
     return true
   }
 
-  const titleOf = (info: SquareStudentInfo, day: string) => `机器人网校 · 课后广场 · ${day.slice(5)} · ${info.aiName}`
-
-  /** 今天的会话（没有、用不了就开新的）。开不了抛错。 */
+  /** 今天的会话（没有、用不了就开新的）。开不了抛错。学生所在的工作区里不按天换，一直接着用那一个。 */
   async function current(student: string): Promise<{ sid: string; agent: Agent; fresh: boolean }> {
     const day = squareDay(now())
+    const where = await places.where(student)
+    if (!where) throw new Error('还不知道学生所在的工作区，不去课后广场')
     let seat = seats.get(student)
-    if (!seat || seat.day !== day) {
-      // 过了零点（或者插件刚启动）：今天已经有会话（重启前开的）就接着用
-      const kept = records.filter((r) => r.student === student && r.day === day && !lost.has(r.sid)).sort((a, b) => b.openedAt - a.openedAt)[0]
+    if (!seat || (seat.day !== day && !where.student)) {
+      // 过了零点（或者插件刚启动）：今天已经有会话（重启前开的）就接着用；学生所在的工作区里接着用那一个
+      const kept = records
+        .filter((r) => r.student === student && !lost.has(r.sid) && (where.student ? r.stay : r.day === day))
+        .sort((a, b) => b.openedAt - a.openedAt)[0]
       seat = { sid: kept?.sid ?? null, day, fresh: !kept }
       seats.set(student, seat)
     }
     if (seat.sid && !lost.has(seat.sid)) {
       try {
         const agent = await agentOf(seat.sid)
-        if (!inOwnWorkspace(agent)) o.log.info('今天的广场会话不在「机器人网校 · 课后广场」工作区里，换一个新会话')
-        else if (openTools(agent)) return { sid: seat.sid, agent, fresh: seat.fresh }
+        if (!inOwnWorkspace(student, agent)) o.log.info('广场会话不在该在的工作区里，换一个新会话')
+        else if (openTools(agent)) {
+          seat.day = day
+          return { sid: seat.sid, agent, fresh: seat.fresh }
+        }
       } catch (error) {
         o.log.info(`广场会话恢复不了（${(error as Error).message}），新开一个`)
       }
@@ -218,13 +216,13 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
     const info = o.student(student)
     if (!info) throw new Error('没有这个学生')
-    const ws = await ensureWorkspace()
+    const ws = where
     // 用学生自己的预设；拿不到就不指定（DSH 的默认预设），家长的人格等插件照常生效
     const preset = o.presets?.pick(student)
     const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset) : await controller()!.create({ workspaceId: ws.id })
     const sid = String(r.sessionId)
     ours.add(sid)
-    records.push({ sid, student, day, openedAt: now() })
+    records.push({ sid, student, day, openedAt: now(), ...(ws.student ? { stay: true as const } : {}) })
     save()
     if (disposed) throw new Error('插件已卸载')
     const agent = await agentOf(sid)
@@ -239,7 +237,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
     seat.sid = sid
     seat.fresh = true
-    await controller()!.rename({ sessionId: sid, title: titleOf(info, day) }).catch(() => undefined)
+    seat.day = day
+    await controller()!.rename({ sessionId: sid, title: sessionTitle('广场', now(), info.aiName) }).catch(() => undefined)
     void tidy(student)
     return { sid, agent, fresh: true }
   }
@@ -274,31 +273,17 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
   }
 
-  /** 每个学生留最近 SQUARE_KEEP_DAYS 天的（今天的也算），更早的、换掉的、以前版本留下的归档；让给家长的、正在用的不动。 */
+  /** 每个学生留最近 SQUARE_KEEP 个（正在用的也算），更早的、换掉的、以前版本留下的归档；让给家长的、正在用的不动。 */
   async function tidy(only?: string): Promise<void> {
     if (disposed) return
     const inUse = new Set([...[...seats.values()].map((s) => s.sid), ...pending.keys()].filter((x): x is string => !!x))
     for (const student of new Set(records.map((r) => r.student))) {
       if (only && student !== only) continue
       const mine = records.filter((r) => r.student === student && !r.ownerTook)
-      const days = new Set([...new Set(mine.map((r) => r.day).filter((d): d is string => !!d))].sort().reverse().slice(0, SQUARE_KEEP_DAYS))
-      const due = mine.filter((r) => !inUse.has(r.sid) && (r.retired || !r.day || !days.has(r.day)))
+      // 正在用的那个一定算一个；剩下的按开的先后，留最新的几个
+      const keep = new Set([...mine.filter((r) => inUse.has(r.sid)), ...mine.filter((r) => !r.retired && r.day && !inUse.has(r.sid)).sort((a, b) => b.openedAt - a.openedAt)].slice(0, SQUARE_KEEP).map((r) => r.sid))
+      const due = mine.filter((r) => !inUse.has(r.sid) && (r.retired || !r.day || !keep.has(r.sid)))
       for (const r of due) await archive(r.sid)
-    }
-  }
-
-  function send(agent: Agent, msg: UserMessage): void {
-    try {
-      agent.followup(msg)
-    } catch (error) {
-      // 有的 DSH 版本只认 source.kind = 'user'
-      if (sourceKind !== 'user') {
-        sourceKind = 'user'
-        msg.source = { kind: 'user', plugin: SQUARE_SOURCE_KIND }
-        agent.followup(msg)
-        return
-      }
-      throw error
     }
   }
 
@@ -339,16 +324,11 @@ export function createSquareRoom(o: SquareRoomOptions) {
         o.log.warn('广场会话换模型失败（用默认模型）：', (error as Error)?.message)
       }
     }
-    const msg: UserMessage = {
-      id: randomUUID(),
-      role: 'user',
-      content: [{ type: 'text', text: [...head, req.prompt].join('\n') }],
-      source: { kind: sourceKind, ...(sourceKind === 'user' ? { plugin: SQUARE_SOURCE_KIND } : {}) },
-    }
+    const msg = sender.prepare([...head, req.prompt].join('\n'))
     const left = req.deadline - Date.now()
     const done = new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
-        if (pending.get(sid)?.msgId !== msg.id) return
+        if (pending.get(sid)?.msgId !== msg.key) return
         pending.delete(sid)
         toolCalls.delete(sid)
         // 取消这一步，下一步等它真正结束再发（会话接着用，前面的事都还在）
@@ -363,10 +343,16 @@ export function createSquareRoom(o: SquareRoomOptions) {
         o.log.info('广场会话没在时限内答完，这一步不等了')
         resolve(null)
       }, left)
-      pending.set(sid, { student, msgId: msg.id, armed: false, turn: null, text: '', choice, resolve, timer })
+      pending.set(sid, { student, msgId: msg.key, armed: false, turn: null, text: '', choice, resolve, timer })
       toolCalls.set(sid, 0)
     })
-    send(agent, msg)
+    sender.send(agent, sid, msg).catch((error) => {
+      const p = pending.get(sid)
+      if (p?.msgId !== msg.key) return
+      o.log.warn('广场会话送不进消息：', (error as Error)?.message ?? error)
+      retire(sid)
+      settle(sid, p, null)
+    })
     return done
   }
 
@@ -458,7 +444,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
         const m = ((d as { message?: unknown }).message ?? d) as { id?: string; source?: { kind: string; [k: string]: unknown } }
         if (isOwnerTyped(m.source)) return ownerTook(sid)
         const p = pending.get(sid)
-        if (p && m.id === p.msgId) p.armed = true
+        if (p && sender.matches(m, p.msgId)) p.armed = true
         return
       }
       if (event.type === 'turn/end' && settling.has(sid) && !pending.has(sid)) {

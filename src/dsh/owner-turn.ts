@@ -11,6 +11,8 @@
 // - 插件附的快照（form 是 snapshot：runtime-context、time-context、我们的放学备注）不算人，不改变判断；
 //   别的插件写进来、又不是快照的消息（比如转发插件的 plugin:qq-bridge）算"别人"。
 // - 一轮开始时没有可判定的输入：不是机器人的主人的轮次（默认拒绝，不沿用上一轮）。
+// - 插件自己用 user 来源送进学校会话的消息（rpcId 是插件起的，见 deliver.ts）不算机器人的主人亲手打的（isOwnerTyped）；
+//   学校自己的会话（上课、牌局、广场）里也不顺手学预设和工作区（onOwner 不叫）。
 // 同一轮后面的步骤（模型调完工具再接着想）没有新的输入，沿用这一轮开头的判断。
 import { isOwnerTyped, type Agent, type DshContext, type MessageSource, type PreStepDecision, type PreStepPayload } from './host.js'
 
@@ -26,6 +28,8 @@ export function fromPerson(src: MessageSource | undefined): boolean {
 export interface OwnerTurnOptions {
   /** 家长亲手发起了一轮（会话 sid）：比如顺手读这个会话用的预设（student-preset.ts）。只是观察，出错不影响判断。 */
   onOwner?: (sid: string, agent?: Agent) => void
+  /** 学校自己的会话：家长在里面说话也不叫 onOwner（不从这里学主会话的预设和工作区）。 */
+  isSchoolSession?: (sid: string) => boolean
 }
 
 export function createOwnerTurns(o: OwnerTurnOptions = {}) {
@@ -34,6 +38,7 @@ export function createOwnerTurns(o: OwnerTurnOptions = {}) {
   const pending = new Map<string, boolean>()
   const told = (sid: string, agent?: Agent) => {
     try {
+      if (o.isSchoolSession?.(sid)) return
       o.onOwner?.(sid, agent)
     } catch {
       // 只是观察

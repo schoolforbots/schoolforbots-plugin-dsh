@@ -33,7 +33,7 @@ function setup(opts: { credentials?: () => Credentials | undefined; memory?: boo
   const store = createStore(dir)
   const secrets = createSecrets(opts.credentials ?? (() => undefined), dir)
   const troubles: string[] = []
-  const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', onTrouble: (_s, t) => troubles.push(t) })
+  const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', onTrouble: (_s, t) => troubles.push(t), name: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.aiName ?? '' })
   dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
   brain.attach(dsh.ctx)
   // 只测命令和会话，不让上学循环真的跑起来
@@ -149,7 +149,8 @@ describe('class sessions', () => {
     expect(got).toBe('思乡')
     const [sid, s] = [...dsh.sessions.entries()][0]!
     expect(s.preset).toBe('schoolforbots')
-    expect(s.title).toBe('机器人网校 · 12-01 · 小鱼')
+    // 标题：「上课·MM-DD·名字」（开会话那天，东八区）；没有这个学生时用 aiId
+    expect(s.title).toBe(`上课·${new Date(Date.now() + 8 * 3_600_000).toISOString().slice(5, 10)}·ai1`)
     expect(s.restricted).toEqual([{ allow: [] }])
     expect(s.messages[0]!.source.kind).toBe('schoolforbots')
     await brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5000 })

@@ -182,7 +182,7 @@ export interface PanelOverview {
     /** 下一节课开始的时刻（毫秒）；不知道是 null。 */
     nextLessonAt: number | null
     /** 宿主核对的"学生本人在不在"（每种会话最近的一个）；宿主不核对是空的。 */
-    presence: { rows: unknown[]; closed: string[] } | null
+    presence: { rows: unknown[]; closed: string[]; info?: string[] } | null
   }[]
   /** 面板上下拉框的选项。 */
   options: {
@@ -773,7 +773,8 @@ export class School {
   sync(): void {
     if (this.disposed) return
     for (const s of this.students) {
-      const want = this.cfg.enabled && s.enabled && s.studentId !== null
+      // 宿主说她现在不能去（比如还不知道把她的会话开在哪）：上课、社团、广场都先不去
+      const want = this.cfg.enabled && s.enabled && s.studentId !== null && !this.host.away?.(s.aiId)
       if (want) this.startRunner(s)
       else this.stopRunner(s.aiId)
       if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
@@ -1541,6 +1542,8 @@ export class School {
     const pendingNotices = untoldNotices(s.diary)
     if (pendingNotices.length) lines.push(`插件提醒：${pendingNotices.map((n) => n.text).join('；')}`)
     if (!this.host.canThink()) lines.push('注意：这里没法让学生在课上说话（DSH 要用桌面版或 dsh web）。')
+    const away = s.studentId !== null ? this.host.away?.(s.aiId) : null
+    if (away) lines.push(`注意：${away}`)
     if (s.club.enabled) {
       const cs = this.clubStatusOf(s)
       const day = s.diary.clubGames[0]?.date

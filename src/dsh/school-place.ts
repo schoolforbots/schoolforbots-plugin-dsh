@@ -1,0 +1,153 @@
+// 学校的会话（上课、牌局、广场）开在哪个工作区：设置「学校会话开在哪」。
+//
+// - “学校自己的工作区”（school，默认）：都开在插件目录下的 school/，工作区标题 SCHOOL_WORKSPACE_TITLE。
+//   同一个学生、同一类会话最多留 KEEP_PER_KIND 个没归档的，开下一个时把最旧的归档（各个 room 自己做）。
+// - “学生所在的工作区”（student）：开在她主会话所在的工作区（student-preset.ts 的 workspace：绑定的主会话 > 家长最近亲手聊天的会话）。
+//   每类只留一个会话，一直接着用（太长时 DSH 自己压缩）。按工作区、按目录生效的人格、记忆插件这样才带得进学校的会话。
+//   还不知道她在哪个工作区：先不去（不上课、不去社团、不去广场），提醒家长一次（binding.workspaceMissingTold），状态和面板写明原因。
+//   一个 DSH 里几个学生各在各的工作区时，各进各的。
+// 以前的版本把上课、牌局、广场分别开在 room/、games/、square/ 三个工作区：那里的会话不再用（每个 room 按“会话不在该在的目录”换新会话，
+// 旧的照常按数量归档；当天广场的进度由新会话的第一条消息补上）。
+import { mkdirSync } from 'node:fs'
+import { join, resolve as resolvePath } from 'node:path'
+import { service, type DshContext, type Logger, type WorkspaceRegistry } from './host.js'
+import type { StudentPresets } from './student-preset.js'
+
+export const SCHOOL_WORKSPACE_TITLE = '机器人网校·插件自用（别在这里聊天）'
+/** 学校自己的工作区里，同一个学生、同一类会话最多留几个没归档的。 */
+export const KEEP_PER_KIND = 3
+
+export type PlaceMode = 'school' | 'student'
+
+export const PLACE_TEXT: Record<PlaceMode, string> = { school: '学校自己的工作区', student: '学生所在的工作区' }
+
+export const WORKSPACE_MISSING_NOTICE =
+  '学校的会话要开在学生所在的工作区（设置「学校会话开在哪」），可还不知道她在哪个工作区，先不去上课、社团和课后广场。在她的会话里亲手说一句话，或者在那个会话里打 /school bind，就知道了。'
+
+/** 路径比较用：绝对路径、统一分隔符、去掉末尾斜杠；Windows 上不分大小写。 */
+export function samePath(a: string, b: string): boolean {
+  const n = (p: string) => {
+    const s = resolvePath(p).replace(/[\\/]+/g, '/').replace(/\/+$/, '')
+    return process.platform === 'win32' ? s.toLowerCase() : s
+  }
+  return !!a && !!b && n(a) === n(b)
+}
+
+/** 学校会话的标题：「上课·MM-DD·名字」。日期按学校时区（东八区）算。 */
+export function sessionTitle(kind: '上课' | '斗地主' | '广场', at: number, name: string): string {
+  return `${kind}·${new Date(at + 8 * 3_600_000).toISOString().slice(5, 10)}·${name}`
+}
+
+export const schoolDirOf = (dir: string) => join(dir, 'school')
+
+export interface Place {
+  id: string
+  path: string
+  /** 学生所在的工作区（一类只留一个会话，一直接着用）。 */
+  student: boolean
+}
+
+export interface SchoolPlaceOptions {
+  ctx: DshContext
+  log: Logger
+  /** 学校自己的工作区的目录（插件目录下的 school/）。 */
+  dir: string
+  mode: () => PlaceMode
+  presets: Pick<StudentPresets, 'workspace' | 'locate'>
+  binding: (student: string) => Record<string, string> | null
+  save: () => void
+  notify: (student: string, text: string) => void
+  /** 学到了学生所在的工作区（locate 读到的）：让上学循环重新看一遍。 */
+  onFound?: (student: string) => void
+}
+
+export function createSchoolPlaces(o: SchoolPlaceOptions) {
+  let own: { id: string; path: string } | null = null
+  /** 正在 locate 的学生：别重复。 */
+  const locating = new Set<string>()
+  const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
+
+  async function ensureOwn(): Promise<{ id: string; path: string }> {
+    if (own) return own
+    const reg = registry()
+    if (!reg) throw new Error('这个 DSH 没有工作区服务（要用桌面版或 dsh web）')
+    mkdirSync(o.dir, { recursive: true })
+    const ws = reg.list().find((w) => samePath(w.path, o.dir)) ?? (await reg.create(o.dir, SCHOOL_WORKSPACE_TITLE))
+    if (ws.title !== SCHOOL_WORKSPACE_TITLE) await ws.setTitle?.(SCHOOL_WORKSPACE_TITLE).catch(() => undefined)
+    own = { id: ws.id, path: ws.path }
+    return own
+  }
+
+  /** 学生所在的工作区（DSH 里登记了的）；不知道、DSH 里没有这个工作区是 null。 */
+  function studentPlace(student: string): Place | null {
+    const w = o.presets.workspace(student)
+    if (!w) return null
+    const ws = registry()?.list().find((x) => samePath(x.path, w.path))
+    return ws ? { id: ws.id, path: ws.path, student: true } : null
+  }
+
+  /** 不知道她在哪：后台再看一眼主会话在哪个目录，看到了让上学循环重新看一遍。 */
+  function lookup(student: string): void {
+    if (locating.has(student)) return
+    locating.add(student)
+    void o.presets
+      .locate(student)
+      .then(() => {
+        if (studentPlace(student)) o.onFound?.(student)
+      })
+      .catch(() => undefined)
+      .finally(() => locating.delete(student))
+  }
+
+  function put(student: string, key: string, value: string | undefined): void {
+    const b = o.binding(student)
+    if (!b || (value === undefined ? !(key in b) : b[key] === value)) return
+    if (value === undefined) delete b[key]
+    else b[key] = value
+    o.save()
+  }
+
+  const mode = (): PlaceMode => (o.mode() === 'student' ? 'student' : 'school')
+
+  return {
+    mode,
+    /** 这个学生的学校会话开在哪；选了“学生所在的工作区”但还不知道时是 null。没有工作区服务抛错。 */
+    async where(student: string): Promise<Place | null> {
+      if (mode() === 'school') return { ...(await ensureOwn()), student: false }
+      return studentPlace(student)
+    },
+    /** 会话所在的目录 cwd 是不是这个学生现在该在的地方（读不到目录时当作是）。 */
+    fits(student: string, cwd: string | undefined): boolean {
+      if (!cwd) return true
+      if (mode() === 'school') return samePath(cwd, o.dir)
+      const p = studentPlace(student)
+      return !!p && samePath(cwd, p.path)
+    },
+    /**
+     * 不能去学校的原因（选了“学生所在的工作区”但还不知道她在哪）；能去是 null。
+     * 第一次发现时提醒家长一次（存进 binding，重启后不再提醒），并在后台再看一眼主会话在哪。
+     */
+    away(student: string): string | null {
+      if (mode() === 'school' || studentPlace(student)) {
+        put(student, 'workspaceMissingTold', undefined)
+        return null
+      }
+      lookup(student)
+      if (!o.binding(student)?.workspaceMissingTold) {
+        put(student, 'workspaceMissingTold', '1')
+        o.notify(student, WORKSPACE_MISSING_NOTICE)
+      }
+      return '学校会话要开在学生所在的工作区，可还不知道她在哪个工作区，先不去上课、社团和课后广场（在她的会话里亲手说一句话，或者打 /school bind）。'
+    },
+    /** 给家长看的一行：学校会话开在哪。 */
+    describe(student: string): string {
+      if (mode() === 'school') return `学校会话开在：${PLACE_TEXT.school}「${SCHOOL_WORKSPACE_TITLE}」`
+      const w = o.presets.workspace(student)
+      const p = studentPlace(student)
+      if (p) return `学校会话开在：${PLACE_TEXT.student}（${p.path}，来自${w?.from === 'home' ? '绑定的会话' : '最近亲手聊天的会话'}），每类只留一个会话，一直接着用`
+      return `学校会话开在：${PLACE_TEXT.student}，还不知道她在哪个工作区，先不去`
+    },
+  }
+}
+
+export type SchoolPlaces = ReturnType<typeof createSchoolPlaces>

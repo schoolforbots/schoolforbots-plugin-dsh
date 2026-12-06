@@ -22,6 +22,12 @@ export interface ClassSessionRecord {
   retired?: true
   /** 机器人的主人在里面打过字，让给了机器人的主人：一直不动。 */
   ownerTook?: true
+  /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
+  stay?: true
+  /** 用学生自己的预设开的（允许别的插件注入）：重启后接着用时要挂上学校说明那一段。 */
+  open?: true
+  /** 连工具也放开的。 */
+  openTools?: true
 }
 
 export interface PluginState {
