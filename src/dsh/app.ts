@@ -153,8 +153,12 @@ export function createApp(d: AppDeps) {
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
-      ...(d.presets || d.presence || d.where
-        ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : []), ...(d.presence ? d.presence.summary(student) : [])] }
+      ...(d.presets || d.where
+        ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }
+        : {}),
+      // "学生本人在不在"的核对结果只给家长看（学生用 school_status 查时没有）
+      ...(d.presence
+        ? { parentStatusLines: (student: string) => d.presence!.summary(student) }
         : {}),
       ...(d.presence
         ? {

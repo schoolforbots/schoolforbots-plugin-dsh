@@ -75,7 +75,7 @@ export interface StudentPresetOptions {
   students: () => string[]
   /** binding 改了：存档。 */
   save: () => void
-  /** 提醒家长。 */
+  /** 提醒家长（只给家长看的诊断，不进学生的备注）。 */
   notify: (student: string, text: string) => void
   /** 插件自己的预设（上课、社团）：不算学生自己的预设。 */
   ownPresets?: () => string[]
@@ -87,6 +87,8 @@ export interface StudentPresetOptions {
   onWorkspace?: (student: string) => void
   /** 学校的会话开在学生所在的工作区（设置「学校会话开在哪」）：这时工作区换了也要告诉家长。 */
   workspaceMatters?: () => boolean
+  /** 学校的会话开在学校自己的工作区（设置「学校会话开在哪」的默认值）：用预设建会话失败时，建议家长改成学生所在的工作区。 */
+  inSchoolWorkspace?: () => boolean
 }
 
 /**
@@ -98,6 +100,18 @@ export function driftNotice(change: { preset?: [string, string]; workspace?: [st
   if (change.preset) what.push(`用预设「${change.preset[1]}」（原来是「${change.preset[0]}」）`)
   if (change.workspace) what.push(`开在 ${change.workspace[1]}（原来在 ${change.workspace[0]}）`)
   return `学校的会话以后${what.join('，')}：你刚才亲手聊天的那个会话是这样的。如果那不是学生的会话，在她自己的会话里打 /school bind 绑定，以后就只看她的会话。`
+}
+
+/**
+ * 用学生的预设建学校的会话失败时给家长的话。学校的会话开在学校自己的工作区时，直说预设在那里用不了，建议改设置
+ * （按工作区登记的预设，在别的工作区里可能找不到）。
+ */
+export function presetFailedNotice(preset: string, why: string, inSchoolWorkspace: boolean): string {
+  const head = `用预设「${preset}」开学校的会话失败（${why}），这次改用 DSH 默认的预设，学生自己的预设没带上。`
+  if (inSchoolWorkspace) {
+    return `${head}学校的会话现在开在学校自己的工作区，预设「${preset}」在那里用不了。如果这个预设是在学生自己的工作区里设的，把设置「学校会话开在哪」改成「学生所在的工作区」；也看看设置「上课、社团和广场用的预设」填得对不对。`
+  }
+  return `${head}看看设置「上课、社团和广场用的预设」填得对不对，或者这个预设还在不在。`
 }
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
@@ -250,7 +264,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         o.log.warn(`用预设 ${preset} 开会话失败（${why}），改用 DSH 的默认预设`)
         if (!told.has(key)) {
           told.add(key)
-          o.notify(student, `用预设「${preset}」开学校的会话失败（${why}），这次改用 DSH 默认的预设，学生自己的预设没带上。看看设置「上课、社团和广场用的预设」填得对不对，或者这个预设还在不在。`)
+          o.notify(student, presetFailedNotice(preset, why, !!o.inSchoolWorkspace?.()))
         }
         return controller.create(req)
       }

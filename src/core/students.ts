@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Avatar } from './avatar.js'
 import { emptyBroadcasts, type BroadcastState } from './broadcasts.js'
-import { emptyDiary, numberAllDays, type DiaryState } from './diary.js'
+import { emptyDiary, markOldParentNotices, numberAllDays, type DiaryState } from './diary.js'
 import type { SchoolHttp } from './http.js'
 import type { Division, PluginInfo, Slot, StudentStatus } from './protocol.js'
 import type { Hold, ResumePoint } from './attendance.js'
@@ -153,6 +153,7 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.binding ??= {}
   s.diary ??= emptyDiary()
   s.diary.notices ??= []
+  markOldParentNotices(s.diary)
   s.diary.told ??= []
   s.diary.clubGames ??= []
   numberAllDays(s.diary)

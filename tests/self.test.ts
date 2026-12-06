@@ -11,7 +11,7 @@ import { createBrain } from '../src/dsh/brain.js'
 import { createGameRoom } from '../src/dsh/game-room.js'
 import type { PreStepDecision, UserMessage } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
-import { sessionPrompt } from '../src/dsh/persona-check.js'
+import { CONTEXTS_HEADING, MISMATCH_WHY, sessionPrompt } from '../src/dsh/persona-check.js'
 import { createPresence, WORKSPACE_HINT, type SessionKind } from '../src/dsh/presence.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
@@ -168,6 +168,7 @@ describe('the student herself in every school session', () => {
     const sessions = await runAll(r)
     for (const s of sessions) expect(s.first).toContain(SCHOOL)
     expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
+    expect(notices).toEqual([])
   })
 
   it('marks class and club as not her when the parent turned off the switches, and tells nobody every day', async () => {
@@ -208,6 +209,67 @@ describe('the student herself in every school session', () => {
     expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
     // 学校的会话开在学校自己的工作区：提示家长试试改成学生所在的工作区（setup 没给 inSchoolWorkspace，不提示）
     expect(notices.some((n) => n.includes('学生所在的工作区'))).toBe(false)
+  })
+  // 以前的误报：人设在会话里，只是会话组装出来的文字和预设单独组装的不一样，就说"不在"还提醒了家长。
+  // 现在比人设那一段的原文（模板）：只在确定的时候说不在。
+  describe('no false "not present"', () => {
+    it('says yes when her persona has a {{variable}} that only has a value inside the session', async () => {
+      dsh.personas.jingjing = '你是鲸鲸，{{who}}的小鲸鱼，说话慢悠悠的。'
+      // 照 DSH 的 {{model}}：只有按会话组装（有 agent）时才有值
+      dsh.variables.set('who', (c) => (c?.agent ? '阿杰家' : undefined))
+      const r = setup()
+      const sessions = await runAll(r)
+      for (const x of sessions) expect(x.prompt.startsWith('你是鲸鲸，阿杰家的小鲸鱼')).toBe(true)
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['在', '在', '在'])
+      expect(notices).toEqual([])
+    })
+
+    it('says it cannot check, and tells nobody, when another plugin rewrote her persona in the session', async () => {
+      // 别的插件挂在 system-prompt/assemble 上，只改会话（有 agent）的人设那一段
+      dsh.assembleHooks.push((a, c) => (c.agent ? { ...a, sections: a.sections.map((x) => (x.name === 'deployment:persona-prefix' ? { ...x, text: `${x.text}\n（角色卡插件补的一句）` } : x)) } : a))
+      const r = setup()
+      await runAll(r)
+      const rows = r.presence.rows('ai1')
+      expect(rows.map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
+      expect(rows.every((x) => x.why.includes(MISMATCH_WHY))).toBe(true)
+      expect(notices).toEqual([])
+    })
+
+    it('says no and tells the parent when her own persona was replaced by the DSH default in the session', async () => {
+      const base = dsh.personas['(dsh)']!
+      dsh.assembleHooks.push((a, c) => (c.agent ? { ...a, sections: a.sections.map((x) => (x.name === 'deployment:persona-prefix' ? { ...x, text: base } : x)) } : a))
+      const r = setup()
+      await runAll(r)
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['不在', '不在', '不在'])
+      expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
+    })
+
+    it('says it cannot check when the session has no persona section at all', async () => {
+      dsh.assembleHooks.push((a, c) => (c.agent ? { ...a, sections: a.sections.filter((x) => x.name !== 'deployment:persona-prefix') } : a))
+      const r = setup()
+      await runAll(r)
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
+      expect(notices).toEqual([])
+    })
+
+    it('says it cannot check when her preset has no persona of its own', async () => {
+      delete dsh.personas.jingjing
+      const r = setup()
+      await runAll(r)
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
+      expect(notices).toEqual([])
+    })
+
+    it('shows the parent the runtime context after the system prompt', async () => {
+      dsh.contexts = [{ name: 'working-directory:current', text: '当前目录：/home/xuexue' }]
+      const r = setup()
+      await runAll(r)
+      for (const row of r.presence.rows('ai1')) {
+        expect(row.real).toBe('在')
+        expect(row.prompt!.startsWith(REAL)).toBe(true)
+        expect(row.prompt).toContain(`${CONTEXTS_HEADING}\n\n当前目录：/home/xuexue`)
+      }
+    })
   })
 })
 

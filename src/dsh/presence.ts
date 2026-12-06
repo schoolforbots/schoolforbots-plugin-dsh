@@ -1,11 +1,11 @@
 // "学生本人在不在"：插件每开一个会话（上课、牌局、广场）就核对一次，记下每种会话最近的一个，给家长在面板和 /school 状态里看。
 //
 // 核对三样（persona-check.ts 读 DSH 组装好的系统提示词）：
-// - 本人人格：会话用的是学生自己的预设，她预设里的人设文字在系统提示词里；
+// - 本人人格：会话用的是学生自己的预设，会话里人设那一段的原文和她预设里的一样（判断规则见 persona-check.ts，拿不准是“核对不了”）；
 // - 记忆：别的插件（记忆、人格这类）有没有往这个会话里附东西。能核对的只有 pre-step 附进来的消息（插件不再过滤它们）；
 //   记忆插件写在系统提示词里的段分不出是谁的，面板上把系统提示词全文和各段的名字列出来给家长看；
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
-// 缺了本人人格或上学人设：写日志，提醒家长，同一个学生、同一样东西一天一次。核对不了的写日志说明原因。
+// 确定缺了本人人格或上学人设：写日志，提醒家长（只给家长看，不进学生的备注），同一个学生、同一样东西一天一次。核对不了的不提醒，写明原因。
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck } from './persona-check.js'
