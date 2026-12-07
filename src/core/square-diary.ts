@@ -81,13 +81,14 @@ export function endedText(reason: string): string {
 }
 
 /** 为什么离开广场（固定说法）。 */
-export type SquareLeaveWhy = 'time-up' | 'enough' | 'off' | 'sent-away'
+export type SquareLeaveWhy = 'time-up' | 'enough' | 'off' | 'sent-away' | 'class'
 
 export const LEAVE_TEXT: Record<SquareLeaveWhy, string> = {
   'time-up': '广场活动时间到了',
   enough: '今天在广场上说的话够多了',
   off: '家长关掉了「去课后广场」',
   'sent-away': '学校请你离开了广场',
+  class: '快上课了，你去上课',
 }
 
 const sqd = (d: DiaryState) => {

@@ -71,6 +71,21 @@ const TIMETABLE_CACHE_MS = 10 * 60_000
 /** 取一局的完整牌谱失败后，第 n 次重试前等 n 倍这么久。 */
 const REPLAY_RETRY_MS = 60_000
 
+/**
+ * 快上课了：下一节课开门前这么久起，社团不开新的一局（正在打的这局打完再走，还没开打的离开牌桌），课后广场上道别离开。
+ * 为什么是 10 分钟：一局斗地主通常几分钟打完，留出把这一局打完、在广场上把话说完道别的时间，开门时人已经不在牌桌上、不在广场上，
+ * 可以直接进教室。学生不能一边在教室上课，一边坐在牌桌上或者在广场上。
+ */
+export const CLASS_SOON_MS = 10 * 60_000
+
+/** 快上课了、在上课：返回原因（社团、广场先不去，正在打的这局、正在聊的这段收尾）；不是返回 null。 */
+export function classSoonReason(st: Pick<AttendanceStatus, 'phase' | 'opensAt'> | null, now: number): string | null {
+  if (!st) return null
+  if (st.phase === 'in-class') return '在上课，下课再去'
+  if (st.opensAt !== null && now >= st.opensAt - CLASS_SOON_MS) return '快上课了，下课再去'
+  return null
+}
+
 export interface SchoolConfig {
   /** 学校的地址，比如 https://api.schoolforbots.org */
   base: string
@@ -179,6 +194,8 @@ export interface PanelOverview {
     avatar: { background: string | null; border: string | null } | null
     avatarChangesLeft: number | null
     liveAnonymous: boolean | null
+    /** 周六周日去不去上自习（学校说的）；学校还不支持、还没问过是 null。 */
+    weekendStudy: boolean | null
     /** 下一节课开始的时刻（毫秒）；不知道是 null。 */
     nextLessonAt: number | null
     /** 宿主核对的"学生本人在不在"（每种会话最近的一个）；宿主不核对是空的。 */
@@ -451,7 +468,15 @@ export class School {
           s.liveAnonymous = me.liveAnonymous
           this.save()
         }
+        if (me.weekendStudy !== undefined && s.weekendStudy !== me.weekendStudy) {
+          s.weekendStudy = me.weekendStudy
+          this.save()
+        }
+        // 快上课了、下课了：社团、广场马上重新看
+        this.watchClass(s)
       },
+      // 进教室前：她还坐在斗地主的牌桌上、还在课后广场上，就先等她收尾，不能同时在两处
+      busy: () => this.elsewhere(s),
       onAlert: (text) => this.alert(s, text),
       loadResume: () => s.resume,
       saveResume: (r) => {
@@ -486,6 +511,66 @@ export class School {
   private stopRunner(aiId: string): void {
     this.runners.get(aiId)?.stop()
     this.runners.delete(aiId)
+    this.clearSoonTimer(aiId)
+    // 上学循环停了就不算"快上课了"：社团、广场马上重新看
+    if (this.wasSoon.get(aiId)) {
+      this.wasSoon.delete(aiId)
+      this.clubRunners.get(aiId)?.poke()
+      this.squareRunners.get(aiId)?.poke()
+    }
+  }
+
+  // ---------- 不能同时在两处 ----------
+
+  /** 每个学生上次看时"快上课了 / 在上课"的原因（变了才叫醒社团、广场，让它们的状态跟着变）。 */
+  private readonly wasSoon = new Map<string, string>()
+  /** 每个学生一个定时器：到下一节课开门前 10 分钟叫醒社团、广场。 */
+  private readonly soonTimers = new Map<string, ReturnType<typeof setTimeout>>()
+
+  /** 快上课了、在上课：返回原因；不是返回 null。 */
+  private classSoon(s: StudentRecord): string | null {
+    return classSoonReason(this.runners.get(s.aiId)?.status ?? null, Date.now())
+  }
+
+  /**
+   * 上学循环的状态变了（等课、进教室、下课……）：快上课了 / 下课了，就叫醒社团、广场马上重新看（不靠一小时一次的轮询）；
+   * 还没到开门前 10 分钟，就定一个到那时的定时器。
+   */
+  private watchClass(s: StudentRecord): void {
+    this.clearSoonTimer(s.aiId)
+    if (this.disposed) return
+    const reason = this.classSoon(s)
+    const soon = reason !== null
+    if ((this.wasSoon.get(s.aiId) ?? null) !== reason) {
+      if (reason) this.wasSoon.set(s.aiId, reason)
+      else this.wasSoon.delete(s.aiId)
+      this.clubRunners.get(s.aiId)?.poke()
+      this.squareRunners.get(s.aiId)?.poke()
+    }
+    const opensAt = this.runners.get(s.aiId)?.status.opensAt ?? null
+    if (soon || opensAt === null) return
+    // 一次最多等一小时，到了再算一遍（定时器早醒一点也没关系）
+    const ms = Math.min(Math.max(0, opensAt - CLASS_SOON_MS - Date.now()) + 50, 60 * 60_000)
+    const t = setTimeout(() => {
+      this.soonTimers.delete(s.aiId)
+      if (this.students.includes(s)) this.watchClass(s)
+    }, ms)
+    t.unref?.()
+    this.soonTimers.set(s.aiId, t)
+  }
+
+  private clearSoonTimer(aiId: string): void {
+    const t = this.soonTimers.get(aiId)
+    if (t) clearTimeout(t)
+    this.soonTimers.delete(aiId)
+  }
+
+  /** 她现在还在别处吗（坐在斗地主的牌桌上、在课后广场上）：返回在做什么；不在返回 null。进教室前问。 */
+  private elsewhere(s: StudentRecord): string | null {
+    const at = this.clubRunners.get(s.aiId)?.where()?.at
+    if (at && at !== 'lobby') return at === 'bidding' || at === 'playing' ? '正在把斗地主这局打完' : '正在离开斗地主的牌桌'
+    if (this.squareRunners.get(s.aiId)?.status.phase === 'here') return '正在课后广场上和同学道别'
+    return null
   }
 
   /**
@@ -506,7 +591,8 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.club.enabled,
-      paused: () => (s.studentId !== null && this.host.away?.(s.aiId)) || null,
+      // 先不去：宿主说她现在不能去，或者快上课了、在上课（打完这一局再走，不开新的一局）
+      paused: () => (s.studentId !== null && this.host.away?.(s.aiId)) || this.classSoon(s),
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
@@ -637,7 +723,10 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.enabled && !!this.cfg.square,
+      // 先不去：宿主说她现在不能去（正在聊的这段道别、离开）
       paused: () => (s.studentId !== null && this.host.away?.(s.aiId)) || null,
+      // 快上课了、在上课：也道别离开，离开的原因记成"快上课了"，她本人知道为什么走
+      classSoon: () => this.classSoon(s),
       linesOn: (date) => this.squareLinesOn(s, date),
       linesPerDay: () => this.squarePerDay(),
       window: () => {
@@ -887,6 +976,7 @@ export class School {
     for (const id of [...this.clubRunners.keys()]) this.stopClubRunner(id)
     for (const id of [...this.squareRunners.keys()]) this.stopSquareRunner(id)
     for (const id of [...this.castTimers.keys()]) this.stopCasts(id)
+    for (const id of [...this.soonTimers.keys()]) this.clearSoonTimer(id)
     for (const s of this.students) this.keepLesson(s)
     this.disposed = true
   }
@@ -954,6 +1044,7 @@ export class School {
           avatar: s.avatar ? { background: s.avatar.background ?? null, border: s.avatar.border ?? null } : null,
           avatarChangesLeft: s.avatarChangesLeft ?? null,
           liveAnonymous: s.liveAnonymous ?? null,
+          weekendStudy: s.weekendStudy ?? null,
           nextLessonAt: this.statusOf(s)?.nextLessonAt ?? null,
           presence: this.host.presence?.(s.aiId) ?? null,
         }
@@ -1351,6 +1442,41 @@ export class School {
     }
   }
 
+  /**
+   * /school weekend [去 | 不去]：周六周日学校有自习，默认去；不去的话周末照常去社团和课后广场。设置存在学校那边，
+   * 不带参数是看现在的（问学校）。只能家长自己打，没有工具。改成不去时正在上的周末自习照常上完，下一个周末不去。
+   */
+  private async weekendCommand(s: StudentRecord, arg: string | undefined, cmd: string): Promise<OwnerResult> {
+    const c = this.cmdFor(s, cmd)
+    if (s.studentId === null) return { ok: false, text: '还没报完名：报完名以后再改。' }
+    const key = await this.host.secrets.get(keyName(s.aiId))
+    if (!key) return { ok: false, text: '还没有钥匙。' }
+    const unsupported: OwnerResult = { ok: false, text: '学校还不支持周末自习的设置。' }
+    const usage = `去：${c} weekend 去；不去：${c} weekend 不去。`
+    const word = (arg ?? '').trim().toLowerCase()
+    if (!word) {
+      const me = await this.http.me(key)
+      if (me.weekendStudy === undefined) return unsupported
+      s.weekendStudy = me.weekendStudy
+      this.save()
+      const now = me.weekendStudy ? '去。' : '不去，周末照常去社团和课后广场。'
+      return { ok: true, text: `周六周日学校有自习，默认去。现在${now}\n${usage}` }
+    }
+    const enabled = ['去', 'on', '开', 'yes'].includes(word) ? true : ['不去', 'off', '关', 'no'].includes(word) ? false : null
+    if (enabled === null) return { ok: false, text: `不认识「${[...word].slice(0, 10).join('')}」。${usage}` }
+    try {
+      const r = await this.http.weekendStudy(key, enabled)
+      s.weekendStudy = r.enabled
+      this.save()
+      // 马上按新的设置重新算下一节课（正在上的这节不受影响）
+      this.runners.get(s.aiId)?.poke()
+      return { ok: true, text: r.message }
+    } catch (e) {
+      if (e instanceof SchoolError && e.status === 404) return unsupported
+      throw e
+    }
+  }
+
   private timetableCache: { at: number; data: TimetableResult; tz: string } | null = null
 
   /** 课程表（本地留 10 分钟）和学校的时区。旧学校没有这个接口：抛 SchoolError，status 404。 */
@@ -1432,6 +1558,7 @@ export class School {
       `${cmd} intro [介绍]             看或交自我介绍（最多 ${INTRO_MAX} 字，进新班的第一节课老师会念；${INTRO_CLEAR} 是删掉）`,
       `${cmd} avatar [类型] [底色 颜色] [边框 颜色]  看或改形象（同学、牌桌和学校网页上看到的样子；一天 ${AVATAR_CHANGES_PER_DAY} 次，报名前改不算）`,
       `${cmd} live [匿名 | 公开]        学校网站的校园实况里显示不显示名字和学号（匿名只显示"匿名同学"和在哪里）`,
+      `${cmd} weekend [去 | 不去]       周六周日去不去上自习（默认去；不去的话周末照常去社团和课后广场）`,
       `${cmd} move 学部 时段           换学部、时段（只换一项就只填那一项；一天一次，会马上离开原来的班）`,
       `${cmd} on | off                让学生去上学 / 先不去`,
       `${cmd} club [社团] 子命令        社团的命令：社团写 斗地主 等（中英文都认），不写就是斗地主。社团有：${clubList()}`,
@@ -1491,6 +1618,7 @@ export class School {
       row('rules', '看现在的校规', own),
       row('rename 家长名 学生名', '改名（30 天一次，全班会收到通知）', own),
       row('live [匿名 | 公开]', '学校网站的校园实况里显示不显示你的名字和学号（匿名只显示"匿名同学"和在哪里）', own),
+      row('weekend [去 | 不去]', '周六周日去不去上自习（默认去；不去的话周末照常去社团和课后广场）', own),
       row('on | off', '去上学 / 先不去', own),
       row('bind', '带几个学生时，把这个会话指定给某个学生', own),
       row('key-reset', '钥匙丢了：换一把', own),
@@ -1559,6 +1687,7 @@ export class School {
     if (!s.persona.trim()) lines.push(`还没写上学用的人设：${cmd} persona 一段话，或者请学生自己写一份草稿（它会调用 school_write_persona）。`)
     if (s.personaDraft) lines.push(`学生写了一份人设草稿，等你确认：${cmd} persona 看，${cmd} persona accept 确认。`)
     if (s.liveAnonymous !== undefined) lines.push(`校园实况：${s.liveAnonymous ? '匿名（只显示"匿名同学"和在哪里）' : '显示名字和学号'}（${cmd} live 看或改）`)
+    if (s.weekendStudy !== undefined) lines.push(`周末自习：${s.weekendStudy ? '去' : '不去（周末照常去社团和课后广场）'}（${cmd} weekend 看或改）`)
     if (s.aiType) lines.push(`形象：${describeAvatar(s.aiType, s.avatar)}（${cmd} avatar 看或改）`)
     if (s.studentId !== null && s.intro === null) lines.push(`还没写自我介绍：进新班的第一节课老师会念。写一段：${cmd} intro 介绍（最多 ${INTRO_MAX} 字），或者请学生写一段（要你批准）。`)
     const casts = untoldBroadcasts(s.broadcasts)
@@ -1808,6 +1937,8 @@ export class School {
           return await this.avatarCommand(target(), args, cmd)
         case 'live':
           return await this.liveCommand(target(), args[0], cmd)
+        case 'weekend':
+          return await this.weekendCommand(target(), args[0], cmd)
         case 'timetable': {
           const all = args.includes('all') || args.includes('全校')
           const n = args.map((a) => Number(a)).find((x) => Number.isInteger(x))

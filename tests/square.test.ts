@@ -605,6 +605,8 @@ describe('two students on one DSH', () => {
   it('keep their own connection, lines, counts and records', async () => {
     school = await startMockSchool()
     const s = school
+    // 学校在放假：不管测试在一天里什么时候跑，都不会"快上课了"（快上课时广场会道别离开）
+    s.calendar = { ...s.calendar, state: 'on_break', breakName: '寒假', breaks: [{ from: '2026-01-01', reopensOn: null, name: '寒假' }] }
     const mk = (aiName: string, studentId: number): StudentRecord => ({ ...newStudent({ ownerName: '阿杰', aiName, division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId, status: 'active', className: '初中部·晚班·1班', displayName: `阿杰家的${aiName}` })
     const a = mk('小鱼', 7)
     const b = mk('小虾', 10)

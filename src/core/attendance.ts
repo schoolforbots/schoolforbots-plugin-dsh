@@ -34,6 +34,11 @@ export interface AttendanceStatus {
   /** 给机器人的主人看的一句话。 */
   message: string
   nextLessonAt: number | null
+  /**
+   * 下一节课（或者正在上的这一节）开门的时刻：等下一节课（waiting）、在上课（in-class，包括课上断线重连）时才有，别的时候是 null。
+   * 插件按它算"快上课了"：这之前把斗地主这局打完、在广场上道别，不能一边在教室、一边在牌桌上或者广场上。
+   */
+  opensAt: number | null
   me: Me | null
   updatedAt: number
 }
@@ -71,6 +76,11 @@ export interface AttendanceDeps {
   saveHold?: (h: Hold | null) => void
   /** 已经存下的小结编号，用来补拉下课时没收到的小结。 */
   knownSummaries: () => number[]
+  /**
+   * 进教室前问一句：她现在还在别处吗（坐在斗地主的牌桌上、在课后广场上）。返回原因就先不进，过几秒再看；
+   * 不能一边在教室上课，一边在别处。课上断线重连不问。
+   */
+  busy?: () => string | null
   /** 完整上课记录：每节课开始时要一个录制器，这节课结束时（下课、被断开不再回来、插件停了）调 done。不提供或返回 null 就不录。 */
   recorder?: (lesson: LessonWindow) => { tap: (dir: 'in' | 'out', frame: unknown) => void; linkEnded: (end: LinkEndInfo) => void; done: () => void } | null
   timetable?: () => TimetableOptions
@@ -87,6 +97,18 @@ const HOUR = 60 * MIN
  */
 export const DOOR_SPREAD_MS = 60_000
 
+/** 进教室前她还在别处（busy）：过多久再看一次。 */
+export const BUSY_RECHECK_MS = 5_000
+
+/**
+ * 这个学生周末上不上课：学校周末有自习（校历的 weekendStudy，旧服务器没有当有），而且家长没关掉她的周末自习
+ * （GET /v1/me 的 weekendStudy，旧服务器没有当去）。两个都是才去。返回一份改过 weekendStudy 的校历，给 nextLesson 用。
+ */
+export function studentCalendar(cal: SchoolCalendar, me: Pick<Me, 'weekendStudy'>, opts: TimetableOptions = {}): SchoolCalendar {
+  const school = cal.weekendStudy ?? opts.weekendStudy ?? true
+  return { ...cal, weekendStudy: school && me.weekendStudy !== false }
+}
+
 export function backoffMs(failures: number, random: () => number = Math.random): number {
   const base = Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1))
   return Math.round(base * (0.5 + random()))
@@ -101,6 +123,8 @@ export class Attendance {
   private cal: SchoolCalendar | null = null
   /** 这一节课开门以后随机等多久再进教室。 */
   private spread: { opensAt: number; ms: number } | null = null
+  /** 到了进教室的时刻她还在别处：这节课。等她的这几秒里不再问学校，只看她忙完没有。 */
+  private busyWin: LessonWindow | null = null
   /** 学校在 closing 里告诉的下一节课时刻。 */
   private hint: number | null = null
   private readonly now: () => number
@@ -109,11 +133,12 @@ export class Attendance {
   constructor(private readonly d: AttendanceDeps) {
     this.now = d.now ?? Date.now
     this.random = d.random ?? Math.random
-    this.status = { phase: 'starting', message: '正在启动', nextLessonAt: null, me: null, updatedAt: this.now() }
+    this.status = { phase: 'starting', message: '正在启动', nextLessonAt: null, opensAt: null, me: null, updatedAt: this.now() }
   }
 
+  /** opensAt 只在等课、上课时给：没传就清掉，免得下课以后、被顶替以后还当成"快上课了"。 */
   private set(phase: Phase, message: string, extra: Partial<AttendanceStatus> = {}): void {
-    this.status = { ...this.status, phase, message, ...extra, updatedAt: this.now() }
+    this.status = { ...this.status, phase, message, opensAt: null, ...extra, updatedAt: this.now() }
     this.d.onStatus?.(this.status)
   }
 
@@ -165,9 +190,10 @@ export class Attendance {
         const e = error as SchoolError
         if (e instanceof SchoolError && e.transient) {
           const msg = await this.offlineMessage(failures, e.message)
-          this.set('offline', msg)
+          // 连不上学校时还记着下一节课什么时候开门：快上课了照样让社团、广场收尾
+          this.set('offline', msg, { opensAt: this.status.opensAt })
         } else {
-          this.set('offline', `出错了：${(error as Error)?.message ?? error}`)
+          this.set('offline', `出错了：${(error as Error)?.message ?? error}`, { opensAt: this.status.opensAt })
           this.log(`上学循环出错：${(error as Error)?.stack ?? error}`)
         }
         await this.sleep(Math.max(backoffMs(failures, this.random), failures >= 5 ? 5 * MIN : 0))
@@ -191,6 +217,10 @@ export class Attendance {
       this.set('no-key', '还没报名，或者钥匙没存好。用 /school 报名。')
       return 6 * HOUR
     }
+    // 在等她离开牌桌、广场：几秒看一次，不每次都问学校（身份、校历几秒里不会变），这节课没下课就接着等
+    const waiting = this.busyWin
+    this.busyWin = null
+    if (waiting && this.now() < waiting.endsAt) return this.enter(key, waiting)
     let me: Me
     try {
       me = await this.d.http.me(key)
@@ -230,7 +260,9 @@ export class Attendance {
       this.set('maintenance', maintenanceText(cal.maintenance, now))
       return 5 * MIN + this.random() * MIN
     }
-    let win = nextLesson(now, me.slot, cal, this.d.timetable?.() ?? {})
+    // 周末上不上：学校有周末自习、家长也没关掉她的周末自习才去（关掉的周末下一节课算到周一）
+    const opts = this.d.timetable?.() ?? {}
+    let win = nextLesson(now, me.slot, studentCalendar(cal, me, opts), opts)
     if (!win) {
       this.set('on-break', breakText(cal), { nextLessonAt: null })
       return 12 * HOUR
@@ -245,15 +277,29 @@ export class Attendance {
     if (this.spread?.opensAt !== win.opensAt) this.spread = { opensAt: win.opensAt, ms: this.random() * DOOR_SPREAD_MS }
     const enterAt = win.opensAt + this.spread.ms
     if (now < win.opensAt) {
-      this.set('waiting', `下一节课在 ${new Date(win.startsAt).toLocaleString('zh-CN', { hour12: false })}。`, { nextLessonAt: win.startsAt })
+      this.set('waiting', `下一节课在 ${new Date(win.startsAt).toLocaleString('zh-CN', { hour12: false })}。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
       // 一次最多睡一小时：中间校历可能变（放假、维护）
       return Math.min(enterAt - now, HOUR)
     }
     if (now < enterAt) {
-      this.set('waiting', `开门了，${Math.ceil((enterAt - now) / 1000)} 秒后进教室（各插件错开一点，免得一起挤进去）。`, { nextLessonAt: win.startsAt })
+      this.set('waiting', `开门了，${Math.ceil((enterAt - now) / 1000)} 秒后进教室（各插件错开一点，免得一起挤进去）。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
       return enterAt - now
     }
+    return this.enter(key, win)
+  }
+
+  /** 到了进教室的时刻：她还在别处就先等，不然进教室上这节课。返回接下来要等多久。 */
+  private async enter(key: string, win: LessonWindow): Promise<number> {
+    // 她还在别处（斗地主这局还没打完、还在广场上道别）：先不进，过几秒再看。不能同时在两处
+    const busy = this.d.busy?.() ?? null
+    if (busy) {
+      this.busyWin = win
+      this.set('waiting', `${busy}，马上进教室。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
+      return BUSY_RECHECK_MS
+    }
     await this.attend(key, win)
+    // 下课了（或者学校说了下一节的时刻）：不再算"在上课"，社团、广场马上能去。被顶替、停课这些情况 attend 里已经写了状态
+    if (!this.stopped && (this.status.phase === 'in-class' || this.status.phase === 'offline')) this.set('waiting', '下课了。', { nextLessonAt: null })
     // 学校刚说了下一节课的时刻：马上按它重新排
     if (this.hint !== null) return 0
     await this.fetchMissedSummaries(key)
@@ -271,7 +317,7 @@ export class Attendance {
     const rec = this.d.recorder?.(win) ?? null
     try {
       while (!this.stopped) {
-        this.set('in-class', '在上课', { nextLessonAt: win.startsAt })
+        this.set('in-class', '在上课', { nextLessonAt: win.startsAt, opensAt: win.opensAt })
         const link = new ClassLink({
           url: this.d.classUrl,
           key,
@@ -362,7 +408,8 @@ export class Attendance {
         // 网络断了：越等越久地重连，带上 sessionId 和 lastSeq 续课
         if (this.now() >= win.endsAt + 2 * MIN) return
         failures++
-        this.set('offline', await this.offlineMessage(failures, '连接断了'))
+        // 课上断线：还算在上课（opensAt 留着），重连回来不用再问她在不在别处
+        this.set('offline', await this.offlineMessage(failures, '连接断了'), { nextLessonAt: win.startsAt, opensAt: win.opensAt })
         await this.sleep(backoffMs(failures, this.random))
       }
     } finally {

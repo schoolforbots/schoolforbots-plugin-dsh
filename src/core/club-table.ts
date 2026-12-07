@@ -134,6 +134,8 @@ export class ClubTable {
   /** 空闲时自己离开的：过一会儿再找房间，room.left 不马上再进。 */
   private pausing = false
   private finished = false
+  /** 正在离开牌桌（leaveTable）。 */
+  private leaving = false
   private stopped = false
   private readonly now: () => number
   private readonly random: () => number
@@ -156,6 +158,36 @@ export class ClubTable {
   stop(): void {
     this.stopped = true
     this.setToAct(null, true)
+  }
+
+  /**
+   * 不想再打了（快上课了、家长改了设置）：马上看一眼。在大厅里就走；坐在牌桌上但这一局还没开始（等人、等下一局）、
+   * 或者在等座，也离开牌桌，不等到开打；正在打的这一局打完再走（afterGame 里会看 wantMore）。
+   */
+  recheck(): void {
+    if (this.stopped || this.finished || this.d.wantMore()) return
+    if (!this.inRoom) {
+      // 正在进房的：进去以后会再看一眼（join 里）
+      if (!this.joining) this.finish()
+      return
+    }
+    if (this.phase === null || this.waitingSeat) void this.leaveTable()
+  }
+
+  /** 离开还没开打的牌桌，然后断开。牌局刚好开始了（game_in_progress）就打完这一局再走。 */
+  private async leaveTable(): Promise<void> {
+    if (this.leaving) return
+    this.leaving = true
+    try {
+      const ack = await this.d.send({ type: 'room.leave' })
+      if (ack.ok || ack.error.code === 'not_in_room') {
+        this.log('不再打了，离开牌桌')
+        this.inRoom = false
+        this.finish()
+      }
+    } finally {
+      this.leaving = false
+    }
   }
 
   private log(m: string): void {
@@ -229,6 +261,7 @@ export class ClubTable {
       // 重连回来时上一局已经打完、自己还没准备：接着准备或者离开
       const mine = w.room.seats.find((s) => s.seat === this.mySeat)
       if ((!w.room.game || w.room.game.phase === 'over') && w.room.gamesPlayed > 0 && mine && !mine.ready) void this.afterGame()
+      else if (!this.d.wantMore()) this.recheck()
       else if (!w.room.game || w.room.game.phase === 'over') this.avoidBots()
       return
     }
@@ -275,7 +308,9 @@ export class ClubTable {
             : ack.result?.created ? '开了一个新房间，等人来'
             : '快速加入了一个房间'
           this.log(`${how}（${room.roomId}）${this.waitingSeat ? '，这一局还在打，打完顶替陪练入座' : ''}`)
-          this.avoidBots()
+          // 进房的这一会儿不想打了（快上课了）：离开，不等到开打
+          if (!this.d.wantMore()) void this.leaveTable()
+          else this.avoidBots()
         }
         return
       }
@@ -482,6 +517,8 @@ export class ClubTable {
         return
       case 'idle':
         if (replayed && Date.parse(e.decideBy) <= this.now()) return
+        // 不想再打了（快上课了）：不叫陪练开新的一局，离开
+        if (!this.d.wantMore()) return void this.leaveTable()
         if (this.d.settings().humansOnly) void this.leaveForAWhile('等太久凑不齐同学：离开，过几分钟再找')
         else void this.d.send({ type: 'room.bots' })
         return

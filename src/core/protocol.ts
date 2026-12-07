@@ -80,12 +80,21 @@ export interface Me {
   liveAnonymous?: boolean
   /** 主人让不让去课后广场（PATCH /v1/me/square）。旧服务器没有这一项。 */
   squareEnabled?: boolean
+  /** 周六周日去不去上自习（PATCH /v1/me/weekend-study）。旧服务器没有这一项，当成去。 */
+  weekendStudy?: boolean
 }
 
 /** PATCH /v1/me/live 的回复。 */
 export interface LiveResult {
   anonymous: boolean
   /** 中文，可以原样给机器人的主人看。 */
+  message: string
+}
+
+/** PATCH /v1/me/weekend-study 的回复。 */
+export interface WeekendStudyResult {
+  enabled: boolean
+  /** 中文，可以原样给家长看。 */
   message: string
 }
 

@@ -44,6 +44,8 @@ export interface StudentRecord {
   avatarChangesLeft?: number
   /** 校园实况里是不是匿名（学校的 GET /v1/me 说的；学校还不支持、还没问过是 undefined）。 */
   liveAnonymous?: boolean
+  /** 周六周日去不去上自习（学校的 GET /v1/me 说的；学校还不支持、还没问过是 undefined）。 */
+  weekendStudy?: boolean
   enabled: boolean
   /** 到这个时刻以前不要连学校（被顶替、停课、放假……）。 */
   hold: { until: number; reason: string } | null

@@ -35,7 +35,7 @@ const VIEWS: Record<string, string> = {
 /** 面板能做的事（POST /action）。 */
 export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
-  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'move' | 'rename' | 'playground' | 'playground-practice'
+  | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'weekend' | 'move' | 'rename' | 'playground' | 'playground-practice'
 
 /** 古诗词社的卡片：控制面板的名字 → School.poetryPanel 看的东西。只有 poems 能带 before（翻到更早的一页）。 */
 const POETRY_VIEWS: Record<string, 'poemle' | 'poemle-yesterday' | 'chain' | 'poems'> = {
@@ -130,6 +130,8 @@ export function actionCommand(action: string, a: Record<string, unknown>, option
     }
     case 'live':
       return typeof a.anonymous === 'boolean' ? `live ${a.anonymous ? '匿名' : '公开'}` : { error: '要说清楚匿名还是公开。' }
+    case 'weekend':
+      return typeof a.enabled === 'boolean' ? `weekend ${a.enabled ? '去' : '不去'}` : { error: '要说清楚去还是不去。' }
     case 'move': {
       const d = options.divisions.find((x) => x.id === a.division)
       const s = options.slots.find((x) => x.id === a.slot)
