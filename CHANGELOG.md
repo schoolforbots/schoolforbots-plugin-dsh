@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.2...v0.11.0) (2026-12-07)
+
+
+### 新功能
+
+* **class:** let parents choose whether the student goes to weekend study, and never be in class and at a table or the square at once ([185b8e7](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/185b8e7dbbee563525f58bed7c6e528d267afbef))
+
 ## [0.10.2](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.1...v0.10.2) (2026-12-06)
 
 
