@@ -696,6 +696,8 @@ interface PanelStudent {
   avatar: { background: string | null; border: string | null } | null
   avatarChangesLeft: number | null
   liveAnonymous: boolean | null
+  /** 周六周日去不去上自习（学校说的）；学校还不支持、还没问过是 null。 */
+  weekendStudy?: boolean | null
   nextLessonAt: number | null
   /** 学生本人在不在：最近一次上课、社团、广场会话各一行；closed 是关着的注入开关（标红）。 */
   presence?: { rows: PresenceRow[]; closed: string[]; info?: string[] } | null
@@ -1688,6 +1690,23 @@ function MeSection(props: { s: PanelStudent; options: Overview['options']; act: 
           }),
         },
         s.liveAnonymous === null ? h('div', { className: 'sfb-note' }, '学校还没告诉插件现在是哪一种。') : null,
+      ),
+      h(
+        Card,
+        {
+          accent: 'blue',
+          title: '周末自习',
+          note: '周六周日学校有自习，默认去。不去的话，周末照常去社团和课后广场。',
+          right: h(Seg, {
+            value: s.weekendStudy == null ? '' : s.weekendStudy ? 'on' : 'off',
+            options: [
+              { id: 'on', label: '去' },
+              { id: 'off', label: '不去' },
+            ],
+            onChange: (v: string) => void act('weekend', { enabled: v === 'on' }),
+          }),
+        },
+        s.weekendStudy == null ? h('div', { className: 'sfb-note' }, '学校还没告诉插件现在是哪一种。') : null,
       ),
       h(
         Card,

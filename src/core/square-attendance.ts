@@ -28,8 +28,13 @@ export interface SquareAttendanceDeps {
   getKey: () => Promise<string | null>
   /** 主人打开了「去课后广场」（也要在上学）。 */
   enabled: () => boolean
-  /** 现在先不去（比如还不知道把她的会话开在哪）：返回原因。正在聊的这段说一句道别再走。 */
+  /** 现在先不去（比如还不知道把她的会话开在哪、快上课了）：返回原因。正在聊的这段说一句道别再走。变了要 poke。 */
   paused?: () => string | null
+  /**
+   * 快上课了、在上课：返回原因。和 paused 一样道别、离开，只是离开的原因记成"快上课了"（她本人要知道为什么走）。
+   * paused 也有原因时按 paused 的算。变了要 poke。
+   */
+  classSoon?: () => string | null
   /** 学校时区的这一天在广场上说了几句。 */
   linesOn: (date: string) => number
   linesPerDay: () => number
@@ -135,14 +140,24 @@ export class SquareAttendance {
 
   /** 此刻能不能在广场上（只看主人设的时间段）：能的话 until 是这一段结束的时刻（没有时间段是 null）。 */
   private windowAt(): { until: number | null } | { next: number; w: { start: string; end: string } } | { error: string } {
-    // 先不去：和时间段到了一样，正在聊的这段道别、离开
-    const paused = this.d.paused?.()
+    // 先不去（或者快上课了）：和时间段到了一样，正在聊的这段道别、离开
+    const paused = this.pausedNow()
     if (paused) return { error: paused }
     const w = this.d.window?.() ?? null
     if (!w) return { until: null }
     if ('error' in w) return w
     const at = windowNow(this.now(), this.today(), w)
     return 'next' in at ? { next: at.next, w } : at
+  }
+
+  /** 先不去的原因：宿主说的优先，再看是不是快上课了。 */
+  private pausedNow(): string | null {
+    return this.d.paused?.() || this.d.classSoon?.() || null
+  }
+
+  /** 时间到了离开（timeUp）：是因为快上课了（宿主没让她先不去）就记成 class。 */
+  private leaveWhy(done: 'time-up' | 'enough'): SquareLeaveWhy {
+    return done === 'time-up' && !this.d.paused?.() && this.d.classSoon?.() ? 'class' : done
   }
 
   private clearWindow(): void {
@@ -211,7 +226,7 @@ export class SquareAttendance {
       this.set('done-today', perDay < 2 ? `一天最多说几句设成了 ${Math.max(0, perDay)}，不够聊一段，不去课后广场。` : '今天在课后广场说的话够多了，明天再去。')
       return Math.min(Math.max(tomorrow - now, MIN), HOUR)
     }
-    const paused = this.d.paused?.()
+    const paused = this.pausedNow()
     if (paused) {
       // 设置一改就会 poke，这里只是兜底
       this.set('waiting', paused)
@@ -310,7 +325,7 @@ export class SquareAttendance {
       this.chat = null
       if (this.stopped) return MIN
       if (done) {
-        left(done, chat)
+        left(this.leaveWhy(done), chat)
         return 1_000
       }
       if (!this.d.enabled()) {

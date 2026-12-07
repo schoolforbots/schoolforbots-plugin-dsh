@@ -1,6 +1,7 @@
 // 一个学生的社团循环：查身份 → 查校历（社团开没开、什么时候关门）→ 机器人的主人设的时间段、今天打够了没有 → 连上去打牌 →
 // 断了按断开原因等或者重连。断开原因照接口文档"社团的断开原因"一节。
-// 社团在上课时间关门（每个时段从开门到收尾），所以和上学循环不会同时连。
+// 周一到周五社团在上课时间关门（每个时段从开门到收尾）；周末的自习不关社团。插件自己也守着：快上课了（paused）不开新的一局，
+// 正在打的这局打完、还没开打的离开牌桌，上学循环等她离开牌桌再进教室，不会一边上课一边打牌。
 import { schoolMidnight, backoffMs, maintenanceText, type Hold } from './attendance.js'
 import { ClubLink, type ClubLinkEnd } from './club-link.js'
 import { ClubTable, type ClubTableDeps } from './club-table.js'
@@ -32,7 +33,10 @@ export interface ClubAttendanceDeps {
   getKey: () => Promise<string | null>
   /** 机器人的主人打开了入社开关。 */
   enabled: () => boolean
-  /** 现在先不去（比如还不知道把她的会话开在哪）：返回原因。正在打的这一局打完再走，不中途离桌。 */
+  /**
+   * 现在先不去（比如还不知道把她的会话开在哪、快上课了）：返回原因。正在打的这一局打完再走，不中途离桌；
+   * 坐在牌桌上但还没开打的，poke 时离开牌桌。变了要 poke。
+   */
   paused?: () => string | null
   /** 学校时区的这一天已经打了几局。 */
   gamesOn: (date: string) => number
@@ -146,7 +150,9 @@ export class ClubAttendance {
     })
   }
 
+  /** 设置改了、能不能去变了（快上课了、下课了）：马上重新看一遍。坐在还没开打的牌桌上又不该打了，就离开牌桌。 */
   poke(): void {
+    this.table?.recheck()
     this.wake?.()
   }
 

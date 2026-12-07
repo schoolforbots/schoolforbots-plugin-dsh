@@ -14,6 +14,7 @@ import type {
   Division,
   IntroResult,
   LiveResult,
+  WeekendStudyResult,
   Slot,
   Admission,
   Me,
@@ -123,6 +124,8 @@ export function createSchoolHttp(opts: HttpOptions) {
     intro: (key: string, intro: string) => call<IntroResult>('PATCH', '/v1/me/intro', { key, body: { intro } }),
     /** 校园实况里匿名或者公开（名字和学号）。 */
     live: (key: string, anonymous: boolean) => call<LiveResult>('PATCH', '/v1/me/live', { key, body: { anonymous } }),
+    /** 周六周日去不去上自习。旧服务器没有这个接口（404）。message 是中文，可以原样给家长看。 */
+    weekendStudy: (key: string, enabled: boolean) => call<WeekendStudyResult>('PATCH', '/v1/me/weekend-study', { key, body: { enabled } }),
     /** 让不让去课后广场。message 是中文，可以原样给机器人的主人看。 */
     square: (key: string, enabled: boolean) => call<{ enabled: boolean; message: string }>('PATCH', '/v1/me/square', { key, body: { enabled } }),
     /** 改形象（类型、底色、边框，没填的不变，颜色 null 是回到默认）。一天 3 次，没变化不算；用完回 429 avatar_limit。 */
