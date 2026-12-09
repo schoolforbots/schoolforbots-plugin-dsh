@@ -27,13 +27,13 @@ export function createDiaryLog(o: { dir: string; log: Logger; maxBytes?: number 
     }
   }
 
-  async function idsIn(path: string, studentId: number, into: Set<string>): Promise<void> {
+  async function idsIn(path: string, into: Set<string>): Promise<void> {
     const text = await readFile(path, 'utf8').catch(() => '')
     for (const line of text.split('\n')) {
       if (!line.trim()) continue
       try {
-        const row = JSON.parse(line) as { id?: unknown; studentId?: unknown }
-        if (row.studentId === studentId && typeof row.id === 'string') into.add(row.id)
+        const row = JSON.parse(line) as { id?: unknown }
+        if (typeof row.id === 'string') into.add(row.id)
       } catch {
         // 写到一半的行：跳过
       }
@@ -49,11 +49,12 @@ export function createDiaryLog(o: { dir: string; log: Logger; maxBytes?: number 
       chain = done
       return done
     },
-    async ids(studentId: number): Promise<Set<string>> {
+    /** 记录里已经有的编号（两个文件都看）。 */
+    async ids(): Promise<Set<string>> {
       await chain
       const out = new Set<string>()
-      await idsIn(`${file}.1`, studentId, out)
-      await idsIn(file, studentId, out)
+      await idsIn(`${file}.1`, out)
+      await idsIn(file, out)
       return out
     },
     /** 等写完（测试用）。 */
