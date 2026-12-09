@@ -4,7 +4,7 @@
 // - DSH 里现在没有的工具：tools.restrict 遇到不认识的名字会报错，整个会话就不能用来上课了。
 // 去掉的告诉机器人的主人（同一件事同一个学生 6 小时内说一次）。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/tools.md（ToolRestriction、definitions）。
-import { parseClassTools, type ClassTool } from '../core/class-tools.js'
+import { ownClassToolsNote, parseClassTools, type ClassTool } from '../core/class-tools.js'
 import { service, type DshContext, type Logger } from './host.js'
 
 /** 同一件事多久以后才再告诉机器人的主人一次。 */
@@ -13,8 +13,8 @@ const RETELL_MS = 6 * 60 * 60_000
 export interface ClassToolsOptions {
   ctx: DshContext
   log: Logger
-  /** 设置里填的内容。 */
-  text: () => string
+  /** 设置里填的内容；给了学生时是这个学生用的（她单独设了用她的，没设用全局的）。 */
+  text: (student?: string) => string
   /** 我们插件自己注册的工具名。 */
   own: () => Iterable<string>
   onNotice?: (student: string, text: string) => void
@@ -39,8 +39,8 @@ export function createClassTools(o: ClassToolsOptions) {
     }
   }
 
-  function sort(): { allowed: ClassTool[]; dropped: string[] } {
-    const text = o.text()
+  function sort(student?: string): { allowed: ClassTool[]; dropped: string[] } {
+    const text = o.text(student)
     if (!text.trim()) return { allowed: [], dropped: [] }
     const { tools, bad } = parseClassTools(text)
     const dropped = bad.map((line) => `「${line}」看不懂（一行一个工具名，冒号后面可以写一句说明）`)
@@ -57,11 +57,11 @@ export function createClassTools(o: ClassToolsOptions) {
   }
 
   return {
-    /** 现在能放开的工具（给课堂提示词用，不告诉机器人的主人）。 */
-    allowed: (): ClassTool[] => sort().allowed,
+    /** 现在能放开的工具（给课堂提示词用，不告诉家长）；给了学生时按她用的名单。 */
+    allowed: (student?: string): ClassTool[] => sort(student).allowed,
     /** 给某个学生开上课会话时：能放开的工具，去掉的告诉机器人的主人。 */
     forSession(student: string): ClassTool[] {
-      const { allowed, dropped } = sort()
+      const { allowed, dropped } = sort(student)
       for (const why of dropped) {
         const k = `${student}\n${why}`
         const at = told.get(k)
@@ -77,3 +77,15 @@ export function createClassTools(o: ClassToolsOptions) {
 }
 
 export type ClassTools = ReturnType<typeof createClassTools>
+
+/**
+ * 注入开关关着时，上课会话用插件自带的预设，系统提示词变量里列的是全局的上课工具名单（变量不知道是哪个学生）。
+ * 几个学生、这个学生放开的工具和全局的不一样时，把她自己的名单写在她每一步开头，提示词里看到的和真放开的一致。
+ * 别的情况（用她自己的预设，学校说明按学生写；只有一个学生；名单一样）给空串。
+ * @param mine 给她放开的工具（含查课程表）；all 是全局名单放开的（含查课程表）
+ */
+export function classToolsNoteFor(o: { open: boolean; several: boolean; mine: ClassTool[]; all: ClassTool[] }): string {
+  if (o.open || !o.several) return ''
+  const key = (list: ClassTool[]) => list.map((t) => `${t.name}\n${t.note}`).sort().join('\n\n')
+  return key(o.mine) === key(o.all) ? '' : ownClassToolsNote(o.mine)
+}

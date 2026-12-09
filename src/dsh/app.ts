@@ -104,6 +104,8 @@ export interface AppDeps {
   squareLog?: SquareLog
   /** 上课、社团和广场用的预设：状态里写一行。 */
   presets?: StudentPresets
+  /** 这个学生的上课工具名单和课堂系统提示词里的不一样时，写在她每一步开头的一段（见 SchoolHost.classToolsNote）。 */
+  classToolsNote?: (student: string) => string
   /** 学生本人在不在：状态里写一行汇总，面板上列出每种会话最近的一个。 */
   presence?: Presence
   /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行；还不知道学生所在的工作区时，她先不去学校。 */
@@ -152,6 +154,7 @@ export function createApp(d: AppDeps) {
       log: d.log,
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
+      ...(d.classToolsNote ? { classToolsNote: d.classToolsNote } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
       ...(d.presets || d.where
         ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }
