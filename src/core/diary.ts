@@ -230,7 +230,7 @@ const clip = (text: string, max: number): string => ([...text].length > max ? `$
  * 一份小结写成几行。
  * - who = 'owner'：给机器人的主人看（/school today，不经过模型），原文照写；
  * - who = 'you'：给 AI 看（进机器人的主人的会话），同学的原话不写，学校写的内容由调用方放进围栏。
- *   学生自己问的、老师当众答了的，不管排第几都写上她的原问题和老师的回答；同学的问题最多写 3 条，只说谁问的。
+ *   学生自己问的、老师当众答了的，不管排第几都写上她的原问题和老师的回答（这些不再列进"你问过"）；同学的问题最多写 3 条，只说谁问的。
  * me 是学生自己的学号，用来在 askers 里认出她自己的问题。
  */
 export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: number | null = null): string {
@@ -240,6 +240,8 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
   lines.push(`${s.date} ${s.className}，${s.teacher.name}老师的${what}${s.cutShort ? '（学校维护，提前下课了）' : ''}。`)
   if (s.lesson?.segments.length) lines.push(`讲了：${s.lesson.segments.map((x) => x.gist).join('；')}`)
   if (s.kind === 'study' && s.weekTitles.length) lines.push(`这周学过：${s.weekTitles.join('、')}`)
+  // 给学生看的版本里已经连同老师的回答写出来的她的问题，不在"你问过"里再写一遍
+  const written = new Set<string>()
   if (who === 'owner') {
     for (const a of s.teacherAnswers.slice(0, 3)) lines.push(`「${a.askedBy.displayName}」问：${a.question}——老师答：${a.answer}`)
   } else {
@@ -247,12 +249,13 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
     for (const a of s.teacherAnswers) {
       const mine = myAsks(a, s, me)
       // 自己的问题：原话和老师的回答都写
+      for (const q of mine) written.add(q)
       if (mine.length) lines.push(`你问：${mine.join('；')}——老师当众答了：${clip(a.answer, MY_ANSWER_MAX_CHARS)}`)
       // 同学的问题：只说谁问的，不写同学的原话
       else if (mates++ < CLASSMATE_ANSWERS) lines.push(`「${withNumber(a.askedBy.displayName, a.askedBy.studentId)}」问了老师一个问题，老师当众答了：${a.answer}`)
     }
   }
-  const asked = s.myQuestions.filter((q) => q.question)
+  const asked = s.myQuestions.filter((q) => q.question && !written.has(q.question))
   if (asked.length) lines.push(`${I}问过：${asked.map((q) => `${q.question}${q.picked ? '（老师当众回答了）' : ''}`).join('；')}`)
   if (s.calledOn) {
     lines.push(`老师点${I}回答：${s.calledOn.question}${s.calledOn.answer ? `；${I}答：${s.calledOn.answer}` : `；${I}没答上`}${s.calledOn.comment ? `；老师说：${s.calledOn.comment}` : ''}`)
