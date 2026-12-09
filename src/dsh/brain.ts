@@ -60,7 +60,8 @@ export interface BrainOptions {
   asUser?: () => boolean
   preset: string
   /** "provider/model"：上课单独用的模型；空就用 DSH 的默认模型。 */
-  classModel: () => string
+  /** 这个学生上课用的模型（她单独设了用她的，没设用全局的）。 */
+  classModel: (student: string) => string
   /** 课上 AI 连续说不出话（模型出错之类）：告诉机器人的主人。 */
   onTrouble?: (student: string, text: string) => void
   /** 查模型、换默认模型（和社团共用）。不给就自己建一个（不告诉机器人的主人）。 */
@@ -223,7 +224,7 @@ export function createBrain(o: BrainOptions) {
 
   /** 这一步用哪个模型：设置里填的能用就用它，不然用 DSH 的默认模型（会话里换回来，免得留着上一步的）。 */
   async function chooseModel(student: string): Promise<Choice> {
-    return picker.choose(student, [[o.classModel(), '上课用的模型']])
+    return picker.choose(student, [[o.classModel(student), '上课用的模型']])
   }
 
   function useModel(agent: Agent, choice: Choice): void {

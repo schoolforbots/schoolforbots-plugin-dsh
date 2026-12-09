@@ -72,7 +72,7 @@ export interface SquareRoomOptions {
   asUser?: () => boolean
   picker: Models
   /** 广场用的模型设置（按顺序，空的往下找）。 */
-  models: () => [spec: string, what: string][]
+  models: (student: string) => [spec: string, what: string][]
   student: (aiId: string) => SquareStudentInfo | null
   /** 广场会话系统提示词最后那一段学校说明。 */
   frame: (aiId: string) => string
@@ -319,7 +319,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
     const aware = o.aware?.(student, sid)
     if (aware) head.push(aware, '')
-    const choice = await o.picker.choose(student, o.models())
+    const choice = await o.picker.choose(student, o.models(student))
     if (choice.sel) {
       try {
         agent.model?.select?.(choice.sel)
