@@ -7,7 +7,9 @@
 //    没开着时用上次读到的（binding.homePreset，连同是从哪个主会话读的 homePresetFrom，换了主会话就不算）。
 // 3. 用家长最近一次亲手发消息的那个会话正在用的预设（binding.recentPreset）。家长亲手发起一轮时（owner-turn.ts）顺手读：
 //    只有一个学生时记给它；有好几个学生时只记给绑定了这个会话的那个，没绑定就不猜。
-// 4. 都拿不到：不指定预设（DSH 用它的默认预设），和以前一样，并提醒家长一次（存进 binding.presetMissingTold，重启后不再提醒）。
+// 4. 都拿不到：只带了一个学生时，不指定预设（DSH 用它的默认预设），和以前一样，并提醒家长一次（存进 binding.presetMissingTold，重启后不再提醒）。
+//    带了几个学生时，DSH 的默认预设不是她：她先不去上课、社团和课后广场（away），提醒家长一次（binding.presetAwayTold），
+//    设置里填了预设、或者绑定的主会话读到了预设，马上再去。
 // DSH 自带的 standard 和插件自己的预设不算学生自己的预设：读到了也不记、不用。
 // 记下的值都在 binding 里（存档），重启后还在。
 //
@@ -45,6 +47,10 @@ export const DSH_STANDARD_PRESET = 'standard'
 
 export const PRESET_MISSING_NOTICE = '没找到学生自己的预设，上课、斗地主、课后广场用的是 DSH 默认的预设。可以在设置「上课、社团和广场用的预设」里填上预设的名字。'
 
+/** 带了几个学生、还不知道这个学生自己的预设时，给家长的话（也是状态里写的原因）。 */
+export const presetAwayNotice = (display: string, aiName: string) =>
+  `带了几个学生时，要知道「${display}」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @${aiName} bind。`
+
 export interface StudentPresets {
   /** 这个学生现在该用哪个预设、从哪来；拿不到是 null。只读，不提醒。 */
   resolve(student: string): { preset: string; from: PresetSource } | null
@@ -62,6 +68,11 @@ export interface StudentPresets {
   workspace(student: string): { path: string; from: Exclude<PresetSource, 'setting'> } | null
   /** 和 workspace 一样，不知道时再看一眼绑定的主会话在哪个目录（sessionController.list，不唤醒会话）。 */
   locate(student: string): Promise<{ path: string; from: Exclude<PresetSource, 'setting'> } | null>
+  /**
+   * 带了几个学生、还不知道这个学生自己的预设（resolve 是 null）时，她不能去学校的原因；能去是 null。
+   * 第一次发现时提醒家长一次（存进 binding.presetAwayTold，重启后不再提醒；找到了预设清掉）。只带一个学生时总是 null。
+   */
+  away(student: string): string | null
 }
 
 export interface StudentPresetOptions {
@@ -89,6 +100,10 @@ export interface StudentPresetOptions {
   workspaceMatters?: () => boolean
   /** 学校的会话开在学校自己的工作区（设置「学校会话开在哪」的默认值）：用预设建会话失败时，建议家长改成学生所在的工作区。 */
   inSchoolWorkspace?: () => boolean
+  /** 学生给家长看的名字和 aiName（提醒里用）。 */
+  nameOf?: (student: string) => { display: string; aiName: string } | null
+  /** 记下的预设变了（读到了绑定的主会话、家长最近亲手聊天的会话用的预设）：几个学生时可能可以去学校了。 */
+  onPreset?: (student: string) => void
 }
 
 /**
@@ -113,6 +128,9 @@ export function presetFailedNotice(preset: string, why: string, inSchoolWorkspac
   }
   return `${head}看看设置「上课、社团和广场用的预设」填得对不对，或者这个预设还在不在。`
 }
+
+/** binding 里记预设的几项：变了告诉 onPreset。 */
+const PRESET_KEYS = new Set(['homePreset', 'homePresetFrom', 'recentPreset'])
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
   /** 建会话失败提醒过的（学生 + 预设）：不重复提醒。 */
@@ -164,14 +182,23 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     if (!b) return
     const before = workspaceOf(student)?.path
     let changed = false
+    let preset = false
     for (const [k, v] of Object.entries(values)) {
       if (v === undefined ? !(k in b) : b[k] === v) continue
       if (v === undefined) delete b[k]
       else b[k] = v
       changed = true
+      if (PRESET_KEYS.has(k)) preset = true
     }
     if (!changed) return
     o.save()
+    if (preset) {
+      try {
+        o.onPreset?.(student)
+      } catch {
+        // 只是通知
+      }
+    }
     const after = workspaceOf(student)?.path
     if (after && after !== before) {
       try {
@@ -238,6 +265,21 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         o.log.info('读不到主会话在哪个目录：', (error as Error)?.message ?? error)
       }
       return workspace(student)
+    },
+    away(student) {
+      const b = o.binding(student)
+      if (!b) return null
+      if (o.students().length <= 1 || resolve(student)) {
+        put(student, { presetAwayTold: undefined })
+        return null
+      }
+      const n = o.nameOf?.(student) ?? { display: student, aiName: student }
+      const text = presetAwayNotice(n.display, n.aiName)
+      if (!b.presetAwayTold) {
+        put(student, { presetAwayTold: '1' })
+        o.notify(student, text)
+      }
+      return text
     },
     pick(student) {
       const r = resolve(student)

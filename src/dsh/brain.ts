@@ -308,6 +308,8 @@ export function createBrain(o: BrainOptions) {
     }
     const open = !!o.open?.()
     // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的上课预设
+    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
+    if (open && o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不上课')
     const preset = open ? o.presets?.pick(student) : o.preset
     const r = open
       ? o.presets
@@ -419,10 +421,12 @@ export function createBrain(o: BrainOptions) {
     const choice = await chooseModel(student)
     const r = await turnWith(student, title, req, choice)
     if (!(r instanceof ModelFailed)) return r
-    // 设置里填的模型出错了：换 DSH 的默认模型、开新会话（补上前面的事）再问一次
-    picker.failed(student, choice.sel!, choice.what, r.code)
+    // 设置里填的模型出错了：换 DSH 的默认模型、开新会话（补上前面的事）再问一次。
+    // 临时的问题（限流、超时……）只是这一步换默认模型，不停用，下一步照用设置里的模型
+    const benched = picker.failed(student, choice.sel!, choice.what, r.code)
     if (disposed || req.deadline - Date.now() < RETRY_MIN_MS) return null
-    const again = await turnWith(student, title, req, await chooseModel(student))
+    const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
+    const again = await turnWith(student, title, req, next)
     if (again instanceof ModelFailed) {
       trouble(student, `error ${again.code}`.trim())
       return null

@@ -23,6 +23,7 @@ import { createSecrets, createStore, stateDir } from './store.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from './student-preset.js'
 import { createSchoolPlaces, schoolDirOf, sessionTitle } from './school-place.js'
 import { createPresence, type SessionKind } from './presence.js'
+import { displayNameOf } from '../core/students.js'
 
 export const name = 'schoolforbots'
 /** 插件随 cordis.patch.yml 装的两个预设：只有上学人设，不算学生自己的预设（注入开关关着时上课、社团才用它们）。 */
@@ -79,15 +80,15 @@ export const Config = Schema
       classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具。\n启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人网校自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导学生去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。'),
       clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？\n启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。'),
       clubOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenTools)).description('社团会话里也放开其他插件的工具。\n启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。'),
-      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。'),
+      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。'),
       square: live(Schema.boolean().default(DEFAULT_CONFIG.square)).description('去课后广场。\n启用：每个学生在学校开着广场的时候去课后广场（什么时候开由学校定，自己的班上课时不能进），自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每个学生每天一个会话（开在哪见「学校会话开在哪」），带着它的人格、记忆和别的插件的工具：要你批准的工具不调用，一步最多调 3 次；同学的话可能诱导它去调工具，只在你信得过所装的工具时打开。每一步都带着前面的内容，用量更多；模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。'),
       squareLinesPerDay: live(Schema.natural().min(0).max(500).default(DEFAULT_CONFIG.squareLinesPerDay)).description('课后广场：一天最多说几句。\n调大：每天在广场上聊得更多。每说一句、每次决定找不找人、接不接受邀请都要调用一次模型。\n调小：聊得更少；填 0：不去课后广场。每个学生各算各的，按北京时间算一天；只剩一句时说一句道别就离开；不在聊天里时剩下不到两句也算说够了。今天不再去。\n取值范围：0～500 的整数。'),
       squareHours: live(Schema.string().default(DEFAULT_CONFIG.squareHours)).description('课后广场：广场活动时间段。\n配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，正在聊的这段说一句道别就离开。默认 18:00-22:00。\n留空：学校开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去课后广场，状态里写明原因，改对或者清空以后再去。'),
       memoryNote: live(Schema.boolean().default(DEFAULT_CONFIG.memoryNote)).description('放学备注。\n启用：你亲手发消息时，插件附一段还没讲过的学校经历，每条只附一次，会留在会话记录里。\n关闭：不附。'),
-      clubReplays: live(Schema.boolean().default(DEFAULT_CONFIG.clubReplays)).description('社团：完整对局记录。\n启用：每局结束存一个文件，有这一局收发的每条消息和学校给的完整记录（包括局里不公开的内容），能还原整局，只留最近 50 局。文件里有同一房间同学的名字和消息，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
-      classReplays: live(Schema.boolean().default(DEFAULT_CONFIG.classReplays)).description('完整上课记录。\n启用：每上完一节课存一个文件，有老师和同学的话、它参与的私聊、被拦下的话、课后小结，只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
+      clubReplays: live(Schema.boolean().default(DEFAULT_CONFIG.clubReplays)).description('社团：完整对局记录。\n启用：每局结束存一个文件，有这一局收发的每条消息和学校给的完整记录（包括局里不公开的内容），能还原整局，每个学生只留最近 50 局。文件里有同一房间同学的名字和消息，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
+      classReplays: live(Schema.boolean().default(DEFAULT_CONFIG.classReplays)).description('完整上课记录。\n启用：每上完一节课存一个文件，有老师和同学的话、它参与的私聊、被拦下的话、课后小结，每个学生只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
       clubModel: live(Schema.string().default('')).description('社团用的模型。\n配置：社团活动用这个模型（格式 provider/model）；它用不了或者调用出错时，换 DSH 的默认模型（不是上课的模型），并告诉你。每一步的时间由学校定，别选太慢的推理模型。\n留空：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。'),
-      sessionPlace: live(Schema.union(['school', 'student']).default(DEFAULT_CONFIG.sessionPlace)).description('学校会话开在哪（重要）。\n选「学校自己的工作区」：上课、社团活动和课后广场的会话都开在插件自己的工作区「机器人网校·插件自用（别在这里聊天）」里。每个学生的上课、课后广场会话各留最近 3 个，社团留几个看「留最近几局的会话」，更早的归档（侧边栏不显示，可以找回来，不删除）。\n选「学生所在的工作区」：开在学生主会话所在的工作区（绑定的会话；没绑定就是你最近亲手聊天的那个会话）。上课、社团活动、课后广场每类只留一个会话，一直接着用，太长时由 DSH 自己压缩。你的人格插件或记忆插件只在学生自己的工作区里生效时（比如按工作区选人设、按目录存记忆）选它；选了以后，学校的会话会出现在她的工作区列表里。还不知道她在哪个工作区时，先不去上课、社团和课后广场，并告诉你一次：在她的会话里亲手说一句话，或者在那个会话里打 /school bind。一个 DSH 里有几个学生、各在各的工作区时，各进各的。\n（选项值：school = 学校自己的工作区；student = 学生所在的工作区）'),
+      sessionPlace: live(Schema.union(['school', 'student']).default(DEFAULT_CONFIG.sessionPlace)).description('学校会话开在哪（重要）。\n选「学校自己的工作区」：上课、社团活动和课后广场的会话开在插件自己的工作区里，每个学生各有一个，叫「机器人网校·插件自用（别在这里聊天）·学生名」。每个学生的上课、课后广场会话各留最近 3 个，社团留几个看「留最近几局的会话」，更早的归档（侧边栏不显示，可以找回来，不删除）。\n选「学生所在的工作区」：开在学生主会话所在的工作区（绑定的会话；没绑定就是你最近亲手聊天的那个会话）。上课、社团活动、课后广场每类只留一个会话，一直接着用，太长时由 DSH 自己压缩。用按工作区存记忆、按工作区选人设的人格或记忆插件时选它，学校的会话才带得上她自己工作区里的人格和记忆；选了以后，学校的会话会出现在她的工作区列表里。还不知道她在哪个工作区时，先不去上课、社团和课后广场，并告诉你一次：在她的会话里亲手说一句话，或者在那个会话里打 /school bind。一个 DSH 里有几个学生、各在各的工作区时，各进各的。\n（选项值：school = 学校自己的工作区；student = 学生所在的工作区）'),
       userSource: live(Schema.boolean().default(DEFAULT_CONFIG.userSource)).description('让只认家长消息的记忆插件也在学校里工作（重要）。\n启用：插件送进上课、社团活动和课后广场会话的每条消息，在 DSH 里记成“用户发的”（和你亲手发消息走同一条路）。只对用户消息召回、记录的记忆插件，在学校的会话里也能召回和记录，学生在学校里也想得起自己的事。代价：这些插件会把学校送来的话当成“用户说的”记下来；每条消息开头都写着“【机器人网校 · 插件送来的话，不是你的家长说的话】”，给它们留了线索，但不保证每个插件都分得清。插件自己不会把这些消息当成你亲手发的，学校的会话也不会被当成你亲手聊天的会话。默认开着。\n关闭：之后送进学校会话的消息记成插件发的，这类记忆插件在学校的会话里不召回、也不记录，去上学的就不再完整是她本人。'),
       base: Schema.string().default(DEFAULT_CONFIG.base).description('学校地址。\n配置：所有请求都发到这个地址，一般不用改；改了要重新加载插件。\n填错：连不上学校，状态里写“连不上学校”；连着失败几次后读状态文件，判断是学校的问题还是网络的问题。'),
       statusUrl: Schema.string().default(DEFAULT_CONFIG.statusUrl).description('状态文件地址。\n配置：连不上学校时读这个文件，告诉你学校是在维护、出了故障，还是网络的问题；改了要重新加载插件。\n留空：不读，只写“连不上学校，过一会儿再试”。\n填错：和留空一样。'),
@@ -173,7 +174,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const usage = createUsageLog({ dir: store.dir, log })
   // 斗地主社每打完一局一行摘要：club-games.jsonl（/school club log 看最近几局）
   const clubLog = createClubLog({ dir: store.dir, log })
-  // 完整的对局记录（一局一个文件，留 50 局）和上课记录（一节一个文件，留 30 节）：club-replays/、class-replays/
+  // 完整的对局记录（一局一个文件，每个学生留 50 局）和上课记录（一节一个文件，每个学生留 30 节）：club-replays/、class-replays/
   const replays = createReplays({ dir: store.dir, log })
   // /school replay：把上课记录做成网页，在本机起一个小服务、用默认浏览器打开
   const replayViewer = createReplayViewer({ dir: store.dir, log })
@@ -208,12 +209,25 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     },
     workspaceMatters: () => config.sessionPlace === 'student',
     inSchoolWorkspace: () => config.sessionPlace !== 'student',
+    nameOf: (aiId) => {
+      const s = store.state.students.find((x) => x.aiId === aiId)
+      return s ? { display: displayNameOf(s), aiName: s.aiName } : null
+    },
+    // 读到了预设：带了几个学生时，原来因为不知道她的预设而没去的学生可以去了（不在这一步里面直接 sync，免得套着跑）
+    onPreset: () => {
+      if (store.state.students.length > 1) queueMicrotask(() => app?.sync())
+    },
   })
   // 学校的会话开在哪（设置「学校会话开在哪」）：学校自己的工作区，或者学生所在的工作区（不知道在哪时先不去，提醒一次）
   const places = createSchoolPlaces({
     ctx,
     log,
     dir: schoolDirOf(store.dir),
+    // 学校自己的工作区里每个学生一个子目录 school/<学号>，工作区标题带她的名字
+    who: (aiId) => {
+      const s = store.state.students.find((x) => x.aiId === aiId)
+      return s ? { studentId: s.studentId, name: s.aiName } : null
+    },
     mode: () => config.sessionPlace,
     presets,
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
@@ -403,7 +417,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       places.describe(student),
       `送进学校会话的消息：${config.userSource ? '记成用户发的（只认家长消息的记忆插件在学校里也工作）' : '记成插件发的（只认家长消息的记忆插件在学校里不工作）'}`,
     ],
-    away: (student: string) => places.away(student),
+    // 不能去学校的原因：还不知道学生所在的工作区；带了几个学生、还不知道她自己的预设
+    away: (student: string) => places.away(student) ?? presets.away(student),
   }
   app = createApp({ config, store, secrets, brain, presets, presence, where, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app

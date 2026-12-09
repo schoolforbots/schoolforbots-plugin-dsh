@@ -1,6 +1,8 @@
 // 上课、社团用哪个模型：设置里填的模型先在 DSH 的模型列表里查一下，查不到就用 DSH 的默认模型；
-// 调用时出错（key 没配、余额不够、模型下线……）也换 DSH 的默认模型再试一次，之后一段时间不再用它。
-// 换成默认模型时告诉机器人的主人（同一个模型同一个学生 6 小时内只说一次）。
+// 调用时出错：
+// - 限流、服务端出错、超时、连接断了这类临时的问题（isTransient）：只是这一步换 DSH 的默认模型再试，不停用、不告诉家长；
+// - 别的错（key 没配、余额不够、模型下线……）：换 DSH 的默认模型再试一次，之后一段时间这个学生不再用它（只停这个学生的，
+//   一台 DSH 上的别的学生照用），并告诉家长（同一个模型同一个学生 6 小时内只说一次）。
 //
 // DSH 的模型列表只是"参考"（适配器也可能接受列表里没有的模型），所以：
 // - 没有这个 provider：一定用不了；
@@ -29,6 +31,23 @@ const CATALOG_WAIT_MS = 3_000
 const BENCH_MS = 30 * 60_000
 /** 同一件事多久以后才再告诉机器人的主人一次。 */
 const RETELL_MS = 6 * 60 * 60_000
+
+/**
+ * DSH 认为可以接着重试的错误码（照 DSH 的 CONTINUABLE_FAILURES：限流、服务端出错、超时、连接断了、空回答、流断了）。
+ * 出处：deepseek-harness 的 session 包 types/continuation（CONTINUABLE_FAILURES）和 llm 重试策略（DEFAULT_RETRYABLE_CODES）。
+ */
+const TRANSIENT_CODES = new Set(['RATE_LIMIT', 'SERVER', 'TIMEOUT', 'TRANSPORT', 'EMPTY_RESPONSE', 'STREAM_CLOSED'])
+
+/**
+ * 模型调用的错误是不是临时的（过一会儿就好，不是模型或 key 本身的问题）：限流（429、rate limit、too many requests）、
+ * 过载、服务端出错（5xx、unavailable）、超时、连接断了。读不出来（空的）不算。
+ */
+export function isTransient(code: string | null | undefined): boolean {
+  const c = String(code ?? '').trim()
+  if (!c) return false
+  if (TRANSIENT_CODES.has(c.toUpperCase())) return true
+  return /(^|\D)(429|5\d\d)(\D|$)|rate[\s_-]?limit|too[\s_-]?many[\s_-]?requests|overload|time[\s_-]?out|timed[\s_-]?out|unavailable|server[\s_-]?error|econnreset|etimedout|socket hang up/i.test(c)
+}
 
 /** "provider/model" 拆开；不合格式返回 null。 */
 export function parseModel(s: string): ModelSelection | null {
@@ -99,9 +118,12 @@ export function createModels(o: ModelsOptions) {
     return ids
   }
 
-  /** 这个模型为什么用不了；看不出问题返回 null。 */
-  async function whyNot(sel: ModelSelection): Promise<string | null> {
-    const b = benched.get(modelLabel(sel))
+  /** 停用按学生 + 模型记：一个学生的模型出了错，不连累别的学生。 */
+  const benchKey = (student: string, sel: ModelSelection) => `${student}\n${modelLabel(sel)}`
+
+  /** 这个学生用这个模型为什么用不了；看不出问题返回 null。 */
+  async function whyNot(student: string, sel: ModelSelection): Promise<string | null> {
+    const b = benched.get(benchKey(student, sel))
     if (b && b.until > now()) return b.why
     const llm = service<LlmCatalog>(o.ctx, 'llm')
     let providers: { id: string }[] | undefined
@@ -128,18 +150,26 @@ export function createModels(o: ModelsOptions) {
       for (const [spec, what] of settings) {
         const sel = parseModel(spec)
         if (!sel) continue
-        const why = await whyNot(sel)
+        const why = await whyNot(student, sel)
         if (!why) return { sel, custom: true, what }
         tell(student, modelLabel(sel), `${what}「${modelLabel(sel)}」用不了（${why}），先用 DSH 的默认模型。`)
         break
       }
       return { sel: defaultModel(), custom: false, what: '' }
     },
-    /** 设置里填的模型调用出错：一段时间内不再用它，告诉机器人的主人。 */
-    failed(student: string, sel: ModelSelection, what: string, code: string): void {
+    /**
+     * 设置里填的模型调用出错。临时的问题（限流、超时……）：只记日志，不停用、不告诉家长，返回 false（这一步换默认模型再试由调用方做）。
+     * 别的错：这个学生半小时内不再用它，告诉家长，返回 true。
+     */
+    failed(student: string, sel: ModelSelection, what: string, code: string): boolean {
+      if (isTransient(code)) {
+        o.log.info(`${what}「${modelLabel(sel)}」这一步出错（${code}），是临时的问题，这一步换 DSH 的默认模型，之后照用`)
+        return false
+      }
       const why = `调用出错${code ? `：${code}` : ''}`
-      benched.set(modelLabel(sel), { until: now() + BENCH_MS, why })
+      benched.set(benchKey(student, sel), { until: now() + BENCH_MS, why })
       tell(student, modelLabel(sel), `${what}「${modelLabel(sel)}」${why}，这一步换 DSH 的默认模型再试，之后半小时都用默认模型。看看这个模型的 key 和余额。`)
+      return true
     },
   }
 }

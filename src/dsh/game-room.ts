@@ -242,6 +242,8 @@ export function createGameRoom(o: GameRoomOptions) {
     }
     const openMode = !!o.open?.()
     // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的社团预设
+    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
+    if (openMode && o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不去社团')
     const preset = openMode ? o.presets?.pick(student) : o.preset
     const r = openMode
       ? o.presets
