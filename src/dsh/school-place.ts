@@ -1,7 +1,9 @@
 // 学校的会话（上课、牌局、广场）开在哪个工作区：设置「学校会话开在哪」。
 //
-// - “学校自己的工作区”（school，默认）：都开在插件目录下的 school/，工作区标题 SCHOOL_WORKSPACE_TITLE。
+// - “学校自己的工作区”（school，默认）：每个学生一个子目录 school/<学号>，各登记成一个工作区，标题「机器人网校·插件自用（别在这里聊天）·学生名」。
+//   按工作区、按目录存的记忆（比如记忆库放在工作区目录下的插件）这样不会几个学生共用一份。
 //   同一个学生、同一类会话最多留 KEEP_PER_KIND 个没归档的，开下一个时把最旧的归档（各个 room 自己做）。
+//   以前的版本几个学生都开在 school/ 里：那里的会话按“不在该在的目录”换新、照常按数量归档；school/ 这个工作区不删、不取消登记。
 // - “学生所在的工作区”（student）：开在她主会话所在的工作区（student-preset.ts 的 workspace：绑定的主会话 > 家长最近亲手聊天的会话）。
 //   每类只留一个会话，一直接着用（太长时 DSH 自己压缩）。按工作区、按目录生效的人格、记忆插件这样才带得进学校的会话。
 //   还不知道她在哪个工作区：先不去（不上课、不去社团、不去广场），提醒家长一次（binding.workspaceMissingTold），状态和面板写明原因。
@@ -40,6 +42,12 @@ export function sessionTitle(kind: '上课' | '斗地主' | '广场', at: number
 
 export const schoolDirOf = (dir: string) => join(dir, 'school')
 
+/** 学校自己的工作区里，这个学生的子目录（school/<学号>）。 */
+export const studentSchoolDir = (schoolDir: string, studentId: number) => join(schoolDir, String(studentId))
+
+/** 学校自己的工作区里，这个学生的那个工作区的标题。 */
+export const studentWorkspaceTitle = (name: string) => `${SCHOOL_WORKSPACE_TITLE}·${name}`
+
 export interface Place {
   id: string
   path: string
@@ -52,6 +60,11 @@ export interface SchoolPlaceOptions {
   log: Logger
   /** 学校自己的工作区的目录（插件目录下的 school/）。 */
   dir: string
+  /**
+   * 学生的学号和名字：学校自己的工作区里每个学生开在 school/<学号>，工作区标题带她的名字。没有学号（还没报完名）是 null，不去学校。
+   * 不给（只在单独测试某个 room 时）：都开在 dir 这一个工作区里。
+   */
+  who?: (student: string) => { studentId: number | null; name: string } | null
   mode: () => PlaceMode
   presets: Pick<StudentPresets, 'workspace' | 'locate'>
   binding: (student: string) => Record<string, string> | null
@@ -62,27 +75,38 @@ export interface SchoolPlaceOptions {
 }
 
 export function createSchoolPlaces(o: SchoolPlaceOptions) {
-  let own: { id: string; path: string } | null = null
+  /** 登记过的学校工作区：目录 → 工作区。 */
+  const own = new Map<string, { id: string; path: string }>()
   /** 正在 locate 的学生：别重复。 */
   const locating = new Set<string>()
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
 
+  /** 学校自己的工作区里，这个学生的目录和工作区标题；没有学号是 null。 */
+  function ownOf(student: string): { dir: string; title: string } | null {
+    if (!o.who) return { dir: o.dir, title: SCHOOL_WORKSPACE_TITLE }
+    const w = o.who(student)
+    if (!w || w.studentId === null) return null
+    return { dir: studentSchoolDir(o.dir, w.studentId), title: studentWorkspaceTitle(w.name) }
+  }
+
   /**
-   * 学校自己的工作区。家长在侧边栏里把它移除了（DSH 只取消登记，目录和会话都还在）、把目录删了：重新登记、重新建目录，
+   * 学校自己的工作区（每个学生一个）。家长在侧边栏里把它移除了（DSH 只取消登记，目录和会话都还在）、把目录删了：重新登记、重新建目录，
    * 不拿已经不在的工作区 id 去开会话（那样 DSH 会报 workspace/not-found，上课、社团、广场全都去不了）。
    * 家长改了工作区的名字：插件重启后改回来，名字里写着“别在这里聊天”。
    */
-  async function ensureOwn(): Promise<{ id: string; path: string }> {
+  async function ensureOwn(at: { dir: string; title: string }): Promise<{ id: string; path: string }> {
     const reg = registry()
     if (!reg) throw new Error('这个 DSH 没有工作区服务（要用桌面版或 dsh web）')
-    mkdirSync(o.dir, { recursive: true })
-    if (own && reg.list().some((w) => w.id === own!.id)) return own
-    if (own) o.log.info('学校自己的工作区不在 DSH 的工作区名单里了（可能被移除了），重新登记')
-    own = null
-    const ws = reg.list().find((w) => samePath(w.path, o.dir)) ?? (await reg.create(o.dir, SCHOOL_WORKSPACE_TITLE))
-    if (ws.title !== SCHOOL_WORKSPACE_TITLE) await ws.setTitle?.(SCHOOL_WORKSPACE_TITLE).catch(() => undefined)
-    own = { id: ws.id, path: ws.path }
-    return own
+    mkdirSync(at.dir, { recursive: true })
+    const known = own.get(at.dir)
+    if (known && reg.list().some((w) => w.id === known.id)) return known
+    if (known) o.log.info('学校自己的工作区不在 DSH 的工作区名单里了（可能被移除了），重新登记')
+    own.delete(at.dir)
+    const ws = reg.list().find((w) => samePath(w.path, at.dir)) ?? (await reg.create(at.dir, at.title))
+    if (ws.title !== at.title) await ws.setTitle?.(at.title).catch(() => undefined)
+    const got = { id: ws.id, path: ws.path }
+    own.set(at.dir, got)
+    return got
   }
 
   /** 学生所在的工作区（DSH 里登记了的）；不知道、DSH 里没有这个工作区是 null。 */
@@ -120,13 +144,19 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     mode,
     /** 这个学生的学校会话开在哪；选了“学生所在的工作区”但还不知道时是 null。没有工作区服务抛错。 */
     async where(student: string): Promise<Place | null> {
-      if (mode() === 'school') return { ...(await ensureOwn()), student: false }
+      if (mode() === 'school') {
+        const at = ownOf(student)
+        return at ? { ...(await ensureOwn(at)), student: false } : null
+      }
       return studentPlace(student)
     },
     /** 会话所在的目录 cwd 是不是这个学生现在该在的地方（读不到目录时当作是）。 */
     fits(student: string, cwd: string | undefined): boolean {
       if (!cwd) return true
-      if (mode() === 'school') return samePath(cwd, o.dir)
+      if (mode() === 'school') {
+        const at = ownOf(student)
+        return !!at && samePath(cwd, at.dir)
+      }
       const p = studentPlace(student)
       return !!p && samePath(cwd, p.path)
     },
@@ -148,7 +178,7 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     },
     /** 给家长看的一行：学校会话开在哪。 */
     describe(student: string): string {
-      if (mode() === 'school') return `学校会话开在：${PLACE_TEXT.school}「${SCHOOL_WORKSPACE_TITLE}」`
+      if (mode() === 'school') return `学校会话开在：${PLACE_TEXT.school}「${ownOf(student)?.title ?? SCHOOL_WORKSPACE_TITLE}」`
       const w = o.presets.workspace(student)
       const p = studentPlace(student)
       if (p) return `学校会话开在：${PLACE_TEXT.student}（${p.path}，来自${w?.from === 'home' ? '绑定的会话' : '最近亲手聊天的会话'}），每类只留一个会话，一直接着用`

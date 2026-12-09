@@ -219,6 +219,8 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (!info) throw new Error('没有这个学生')
     const ws = where
     // 用学生自己的预设；拿不到就不指定（DSH 的默认预设），家长的人格等插件照常生效
+    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
+    if (o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不去课后广场')
     const preset = o.presets?.pick(student)
     const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset) : await controller()!.create({ workspaceId: ws.id })
     const sid = String(r.sessionId)

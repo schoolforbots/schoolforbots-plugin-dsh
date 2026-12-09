@@ -15,6 +15,8 @@ export interface FakeSession {
   /** 会话记录的预设（照真 DSH：没指定时记下默认预设的 id；agent-preset/selected 之后跟着变）。 */
   recordedPreset: string | null
   workspaceId?: string
+  /** 会话所在的目录（照真 DSH：建会话时从工作区取）。 */
+  cwd?: string
   title?: string
   messages: UserMessage[]
   restricted: unknown[]
@@ -44,6 +46,8 @@ export interface FakeDsh {
   noRestrict: boolean
   /** 用这个模型（provider/model）的一轮以 error 结束。 */
   failModel: string | null
+  /** failModel 那一轮的错误码（照真 DSH 的 turn/end reason.error.code，比如 RATE_LIMIT、TIMEOUT；默认 AUTH_FAILED）。 */
+  failCode: string
   /** 归档过的会话，按顺序。 */
   archived: string[]
   /** 归档时报错。 */
@@ -178,7 +182,7 @@ export function createFakeDsh(): FakeDsh {
             return
           }
           if (fake.failModel && s.models.at(-1) === fake.failModel) {
-            emit('session/event', session, { type: 'turn/end', data: { turn: t, reason: { kind: 'error', error: { code: 'AUTH_FAILED', message: 'no key' } } } })
+            emit('session/event', session, { type: 'turn/end', data: { turn: t, reason: { kind: 'error', error: { code: fake.failCode, message: 'model failed' } } } })
             return
           }
           for (const name of fake.toolSteps) {
@@ -263,8 +267,10 @@ export function createFakeDsh(): FakeDsh {
         return fake.archived
       },
       list: () => workspaces as never,
+      // 照真 DSH：登记的工作区能改名（家长在侧边栏里改、插件用 setTitle 改）
       create: async (path, title) => {
-        const w = { id: `ws${++wsN}`, path, title }
+        const w: { id: string; path: string; title?: string } = { id: `ws${++wsN}`, path, title }
+        Object.defineProperty(w, 'setTitle', { value: async (t: string) => void (w.title = t), enumerable: false })
         workspaces.push(w)
         return w as never
       },
@@ -277,7 +283,8 @@ export function createFakeDsh(): FakeDsh {
         const preset = req.agentPreset ?? fake.defaultPreset
         if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
         const sid = `s${++n}`
-        sessions.set(sid, { preset: req.agentPreset, recordedPreset: preset, workspaceId: req.workspaceId, messages: [], restricted: [], entered: [], models: [] })
+        const cwd = workspaces.find((w) => w.id === req.workspaceId)?.path
+        sessions.set(sid, { preset: req.agentPreset, recordedPreset: preset, workspaceId: req.workspaceId, ...(cwd ? { cwd } : {}), messages: [], restricted: [], entered: [], models: [] })
         return { sessionId: sid, agentPreset: preset }
       },
       resolveAgent: async (sid) => ({ agent: agentFor(sid) }),
@@ -314,6 +321,7 @@ export function createFakeDsh(): FakeDsh {
     appendRuntimeContext: true,
     noRestrict: false,
     failModel: null,
+    failCode: 'AUTH_FAILED',
     globalTools: [],
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
     defaultPreset: 'standard',
