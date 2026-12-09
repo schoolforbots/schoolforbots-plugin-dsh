@@ -9,7 +9,10 @@
 //    只有一个学生时记给它；有好几个学生时只记给绑定了这个会话的那个，没绑定就不猜。
 // 4. 都拿不到：只带了一个学生时，不指定预设（DSH 用它的默认预设），和以前一样，并提醒家长一次（存进 binding.presetMissingTold，重启后不再提醒）。
 //    带了几个学生时，DSH 的默认预设不是她：她先不去上课、社团和课后广场（away），提醒家长一次（binding.presetAwayTold），
-//    设置里填了预设、或者绑定的主会话读到了预设，马上再去。
+//    设置里填了预设、或者绑定的主会话读到了预设，马上再去。绑定的主会话读到的就是 DSH 自带的 standard（人格靠按工作区生效的插件）：
+//    那就是她自己用的，能去（和只有一个学生时一样不指定预设；记在 binding.homeStandardFrom）。插件自己的预设仍然不算她的。
+//    带了几个学生时不用“家长最近亲手聊天的会话”（recentPreset、recentWorkspace）：那时它们只是主会话的副本，
+//    主会话换了（改绑）以后可能是别的学生的。只认设置和绑定的主会话。
 // DSH 自带的 standard 和插件自己的预设不算学生自己的预设：读到了也不记、不用。
 // 记下的值都在 binding 里（存档），重启后还在。
 //
@@ -130,7 +133,7 @@ export function presetFailedNotice(preset: string, why: string, inSchoolWorkspac
 }
 
 /** binding 里记预设的几项：变了告诉 onPreset。 */
-const PRESET_KEYS = new Set(['homePreset', 'homePresetFrom', 'recentPreset'])
+const PRESET_KEYS = new Set(['homePreset', 'homePresetFrom', 'recentPreset', 'homeStandardFrom'])
 
 export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
   /** 建会话失败提醒过的（学生 + 预设）：不重复提醒。 */
@@ -143,17 +146,35 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
 
   /** 这个会话正在用的预设；读不到、不是学生自己的是 null。只读开着的会话（不为了读预设把会话唤醒）。 */
   function readSession(sid: string, agent?: Agent): string | null {
+    const id = readRaw(sid, agent)
+    return usable(id) ? id : null
+  }
+
+  /** 这个会话正在用的预设 id（包括 standard、插件自己的）；读不到是 null。只读开着的会话。 */
+  function readRaw(sid: string, agent?: Agent): string | null {
     const reg = registry()
     if (typeof reg?.presetForSession !== 'function') return null
     const live = agent?.session ? agent : o.ctx.agents?.get?.(sid)
     if (!live?.session) return null
     try {
       const id = reg.presetForSession(live.session)
-      return usable(id) ? id.trim() : null
+      return typeof id === 'string' && id.trim() ? id.trim() : null
     } catch (error) {
       o.log.info('读不到会话用的预设：', (error as Error)?.message ?? error)
       return null
     }
+  }
+
+  /** 带了几个学生：不用 recentPreset、recentWorkspace（只认设置和绑定的主会话）。 */
+  const several = () => o.students().length > 1
+
+  /**
+   * 主会话 sid 正在用的预设是 standard（不是插件自己的）：记给绑定了它的学生（homeStandardFrom），带了几个学生时也算知道她用什么，能去；
+   * 带了几个学生时，原来从这个会话读到的预设作废（她已经换成 standard 了）。是学生自己的预设：清掉 homeStandardFrom。
+   */
+  function noteHomeRead(student: string, sid: string, raw: string | null): void {
+    if (raw === DSH_STANDARD_PRESET) put(student, { homeStandardFrom: sid, ...(several() ? { homePresetFrom: undefined } : {}) })
+    else if (usable(raw)) put(student, { homeStandardFrom: undefined })
   }
 
   /** 路径比较用（和 brain.ts 的 normPath 一样，这里不引用 brain.ts）。 */
@@ -214,7 +235,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     const b = o.binding(student)
     if (!b) return null
     if (b.home && b.homeWorkspaceFrom === b.home && placeable(b.homeWorkspace)) return { path: b.homeWorkspace, from: 'home' }
-    if (placeable(b.recentWorkspace)) return { path: b.recentWorkspace, from: 'recent' }
+    if (!several() && placeable(b.recentWorkspace)) return { path: b.recentWorkspace, from: 'recent' }
     return null
   }
 
@@ -237,14 +258,15 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     const b = o.binding(student)
     if (!b) return null
     if (b.home) {
-      const live = readSession(b.home)
-      if (live) {
-        put(student, { homePreset: live, homePresetFrom: b.home })
-        return { preset: live, from: 'home' }
+      const raw = readRaw(b.home)
+      noteHomeRead(student, b.home, raw)
+      if (usable(raw)) {
+        put(student, { homePreset: raw, homePresetFrom: b.home })
+        return { preset: raw, from: 'home' }
       }
       if (b.homePresetFrom === b.home && usable(b.homePreset)) return { preset: b.homePreset, from: 'home' }
     }
-    if (usable(b.recentPreset)) return { preset: b.recentPreset, from: 'recent' }
+    if (!several() && usable(b.recentPreset)) return { preset: b.recentPreset, from: 'recent' }
     return null
   }
 
@@ -269,7 +291,8 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     away(student) {
       const b = o.binding(student)
       if (!b) return null
-      if (o.students().length <= 1 || resolve(student)) {
+      // 绑定的主会话用的就是 standard：那是她自己用的，能去（不指定预设，和只有一个学生时一样）
+      if (o.students().length <= 1 || resolve(student) || (b.home && b.homeStandardFrom === b.home)) {
         put(student, { presetAwayTold: undefined })
         return null
       }
@@ -313,11 +336,14 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     },
     learn(sid, agent) {
       if (!sid || o.isSchoolSession?.(sid)) return
-      const preset = readSession(sid, agent)
-      const cwd = readCwd(sid, agent)
-      if (!preset && !cwd) return
       const all = o.students()
       const bound = all.filter((s) => o.binding(s)?.home === sid)
+      // 主会话用的是 standard 也记下（带了几个学生时也算知道她用什么）
+      const raw = readRaw(sid, agent)
+      for (const s of bound) noteHomeRead(s, sid, raw)
+      const preset = usable(raw) ? raw : null
+      const cwd = readCwd(sid, agent)
+      if (!preset && !cwd) return
       const home = { ...(preset ? { homePreset: preset, homePresetFrom: sid, recentPreset: preset } : {}), ...(cwd ? { homeWorkspace: cwd, homeWorkspaceFrom: sid, recentWorkspace: cwd } : {}) }
       const recent = { ...(preset ? { recentPreset: preset } : {}), ...(cwd ? { recentWorkspace: cwd } : {}) }
       // 绑定了这个会话的学生：记进主会话的；没绑定时只有一个学生才记给它，好几个学生不猜
@@ -342,7 +368,9 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const bound = o.students().filter((s) => o.binding(s)?.home === sid)
       if (!bound.length) return
       const picked = (event.data as { agentPreset?: unknown } | undefined)?.agentPreset
-      const preset = event.type === 'agent-preset/selected' ? (usable(picked) ? picked.trim() : null) : readSession(sid)
+      const raw = event.type === 'agent-preset/selected' ? (typeof picked === 'string' && picked.trim() ? picked.trim() : null) : readRaw(sid)
+      for (const s of bound) noteHomeRead(s, sid, raw)
+      const preset = usable(raw) ? raw : null
       if (preset) for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid })
       const cwd = event.type === 'turn/start' ? readCwd(sid) : null
       if (cwd) for (const s of bound) put(s, { homeWorkspace: cwd, homeWorkspaceFrom: sid })
