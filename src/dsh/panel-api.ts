@@ -10,6 +10,7 @@ import type { School } from '../core/school.js'
 import { service, type DshContext, type Logger } from './host.js'
 import { AVATAR_ART, AVATAR_IMAGES } from './avatar-art.js'
 import { mergeStrategy, ruleWords } from '../core/playground.js'
+import { isStudentSettingKey, type StudentSettingKey } from '../core/student-settings.js'
 
 export const PANEL_API = '/schoolforbots/api'
 
@@ -36,6 +37,21 @@ const VIEWS: Record<string, string> = {
 export type PanelAction =
   | 'rest' | 'back' | 'club-on' | 'club-off' | 'lesson-replay' | 'game-replay'
   | 'persona' | 'persona-accept' | 'persona-reject' | 'intro' | 'avatar' | 'live' | 'weekend' | 'move' | 'rename' | 'playground' | 'playground-practice'
+  | 'studentSetting' | 'studentSettingClear'
+
+/**
+ * 给学生单独设一项设置（studentSetting：args.key、args.value）或者改回用全局的（studentSettingClear：args.key）。
+ * 不是 /school 命令（单独设的设置只能在面板里改）：键只认能按学生单独设的那几项，值的检查在 core/student-settings.ts。
+ * 参数不对返回说明；对了返回要写的键和值（清掉时 value 是 undefined）。
+ */
+export function studentSettingArgs(action: string, a: Record<string, unknown>): { key: StudentSettingKey; value: string | number | undefined } | { error: string } {
+  if (!isStudentSettingKey(a.key)) return { error: '这一项不能按学生单独设。' }
+  if (action === 'studentSettingClear') return { key: a.key, value: undefined }
+  const v = a.value
+  if (typeof v !== 'string' && !(typeof v === 'number' && Number.isFinite(v))) return { error: '要填的值不对。' }
+  if (typeof v === 'string' && v.length > 8000) return { error: '填的内容太长了。' }
+  return { key: a.key, value: v }
+}
 
 /** 古诗词社的卡片：控制面板的名字 → School.poetryPanel 看的东西。只有 poems 能带 before（翻到更早的一页）。 */
 const POETRY_VIEWS: Record<string, 'poemle' | 'poemle-yesterday' | 'chain' | 'poems'> = {
@@ -297,7 +313,15 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
     const body = await readJson(req)
     const s = studentOf(body?.student)
     if (!s || !body) return send(res, 400, { ok: false, text: '不认识这个学生。' })
-    const command = actionCommand(String(body.action ?? ''), (body.args ?? {}) as Record<string, unknown>, overview().options)
+    const action = String(body.action ?? '')
+    if (action === 'studentSetting' || action === 'studentSettingClear') {
+      const args = body.args && typeof body.args === 'object' ? (body.args as Record<string, unknown>) : {}
+      const r = studentSettingArgs(action, args)
+      if ('error' in r) return send(res, 400, { ok: false, text: r.error })
+      const out = school.setStudentSetting(s.aiId, r.key, r.value)
+      return send(res, out.ok ? 200 : 400, out)
+    }
+    const command = actionCommand(action, (body.args ?? {}) as Record<string, unknown>, overview().options)
     if (typeof command !== 'string') return send(res, 400, { ok: false, text: command.error })
     return send(res, 200, await run(s, command))
   }

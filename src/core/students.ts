@@ -10,6 +10,7 @@ import type { Hold, ResumePoint } from './attendance.js'
 import type { ClubResume } from './club-attendance.js'
 import { emptyPoetry, type PoetryState } from './poetry.js'
 import { emptySwitch, type ClubSwitch } from './clubs.js'
+import { cleanStudentSettings, type StudentSettings } from './student-settings.js'
 
 export interface StudentRecord {
   /** AI 编号（aiId）：报名时生成，跟着这个 AI 一辈子。不显示给别人，不写日志。 */
@@ -66,6 +67,8 @@ export interface StudentRecord {
   broadcasts: BroadcastState
   /** 宿主自己的绑定（比如 DSH 里 AI 和机器人的主人聊天的会话）。核心不看。 */
   binding: Record<string, string>
+  /** 家长给这个学生单独设的几项设置（见 student-settings.ts）；没有的项用全局的。旧存档没有这个字段。 */
+  settings?: StudentSettings
 }
 
 export interface ClubState {
@@ -168,6 +171,12 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.football ??= emptySwitch()
   s.square ??= emptySquare()
   s.broadcasts ??= emptyBroadcasts()
+  // 单独设的设置：只留认得的、写得对的；一项都没有就去掉（用全局的）
+  if (s.settings !== undefined) {
+    const own = cleanStudentSettings(s.settings)
+    if (own && Object.keys(own).length) s.settings = own
+    else delete s.settings
+  }
   return s
 }
 

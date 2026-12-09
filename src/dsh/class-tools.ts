@@ -13,8 +13,8 @@ const RETELL_MS = 6 * 60 * 60_000
 export interface ClassToolsOptions {
   ctx: DshContext
   log: Logger
-  /** 设置里填的内容。 */
-  text: () => string
+  /** 设置里填的内容；给了学生时是这个学生用的（她单独设了用她的，没设用全局的）。 */
+  text: (student?: string) => string
   /** 我们插件自己注册的工具名。 */
   own: () => Iterable<string>
   onNotice?: (student: string, text: string) => void
@@ -39,8 +39,8 @@ export function createClassTools(o: ClassToolsOptions) {
     }
   }
 
-  function sort(): { allowed: ClassTool[]; dropped: string[] } {
-    const text = o.text()
+  function sort(student?: string): { allowed: ClassTool[]; dropped: string[] } {
+    const text = o.text(student)
     if (!text.trim()) return { allowed: [], dropped: [] }
     const { tools, bad } = parseClassTools(text)
     const dropped = bad.map((line) => `「${line}」看不懂（一行一个工具名，冒号后面可以写一句说明）`)
@@ -57,11 +57,11 @@ export function createClassTools(o: ClassToolsOptions) {
   }
 
   return {
-    /** 现在能放开的工具（给课堂提示词用，不告诉机器人的主人）。 */
-    allowed: (): ClassTool[] => sort().allowed,
+    /** 现在能放开的工具（给课堂提示词用，不告诉家长）；给了学生时按她用的名单。 */
+    allowed: (student?: string): ClassTool[] => sort(student).allowed,
     /** 给某个学生开上课会话时：能放开的工具，去掉的告诉机器人的主人。 */
     forSession(student: string): ClassTool[] {
-      const { allowed, dropped } = sort()
+      const { allowed, dropped } = sort(student)
       for (const why of dropped) {
         const k = `${student}\n${why}`
         const at = told.get(k)

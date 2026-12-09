@@ -2,7 +2,7 @@
 // 插件开会话时不带预设，DSH 就用默认预设，人设就丢了。
 //
 // 选哪个预设，按顺序：
-// 1. 设置「上课、社团和广场用的预设」里填了名字，用它。
+// 1. 设置「上课、社团和广场用的预设」里填了名字，用它（家长在面板上给这个学生单独设了，用她的；单独设成空就和没填一样自己找）。
 // 2. 学生绑定了主会话（binding.home）：用主会话正在用的预设。主会话开着时用 agentPresets.presetForSession 读；
 //    没开着时用上次读到的（binding.homePreset，连同是从哪个主会话读的 homePresetFrom，换了主会话就不算）。
 // 3. 用家长最近一次亲手发消息的那个会话正在用的预设（binding.recentPreset）。家长亲手发起一轮时（owner-turn.ts）顺手读：
@@ -81,8 +81,8 @@ export interface StudentPresets {
 export interface StudentPresetOptions {
   ctx: DshContext
   log: Logger
-  /** 设置里填的预设名；空就自己找。 */
-  setting: () => string
+  /** 这个学生用的设置「上课、社团和广场用的预设」（她单独设了用她的，没设用全局的）；空就自己找。 */
+  setting: (student: string) => string
   /** 学生的绑定（binding），改了要 save。没有这个学生是 null。 */
   binding: (student: string) => Record<string, string> | null
   /** 所有学生的 aiId。 */
@@ -253,7 +253,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
   const found = (student: string) => put(student, { presetMissingTold: undefined })
 
   function resolve(student: string): { preset: string; from: PresetSource } | null {
-    const set = (o.setting() ?? '').trim()
+    const set = (o.setting(student) ?? '').trim()
     if (set) return { preset: set, from: 'setting' }
     const b = o.binding(student)
     if (!b) return null

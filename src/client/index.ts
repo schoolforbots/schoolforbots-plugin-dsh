@@ -121,13 +121,13 @@ const GROUPS: Group[] = [
         key: 'classTools',
         label: '上课可用的工具（重要）',
         important: true,
-        help: '配置：课上放开这些工具，一行一个，冒号后面可以写一句说明，告诉学生什么时候用。工具查到的内容可能被学生说进课堂、留在学校的记录和放学小结里；同学的话也可能引着学生去调这些工具。要你批准的工具一律不调用，一步最多调 3 次。\n留空：课上只能查课程表，别的工具都不放开。打开「上课会话里也放开其他插件的工具」后，这份名单不起作用。\n填错：DSH 里没有的工具名、机器人网校自己的工具、看不懂的行会被去掉，其余照样放开，并告诉你。',
+        help: '配置：课上放开这些工具，一行一个，冒号后面可以写一句说明，告诉学生什么时候用。工具查到的内容可能被学生说进课堂、留在学校的记录和放学小结里；同学的话也可能引着学生去调这些工具。要你批准的工具一律不调用，一步最多调 3 次。\n留空：课上只能查课程表，别的工具都不放开。打开「上课会话里也放开其他插件的工具」后，这份名单不起作用。\n填错：DSH 里没有的工具名、机器人网校自己的工具、看不懂的行会被去掉，其余照样放开，并告诉你。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。',
         when: '保存后从下一步起生效：换一个新的上课会话，并补上这节课前面的事',
         kind: 'lines',
         rows: 4,
         placeholder: 'memory_search: 查你自己过去的记忆',
       },
-      { key: 'classModel', label: '上课用的模型', help: '配置：上课用这个模型（格式 provider/model）；它用不了时，换 DSH 的默认模型，并告诉你。调用出错时：限流、过载、超时这类临时的问题，只是这一步改用 DSH 的默认模型，不停用、不告诉你；别的错误换 DSH 的默认模型，这个学生半小时内不再用它，并告诉你。\n留空：用 DSH 的默认模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从课上的下一句话起`, kind: 'text', placeholder: '用 DSH 的默认模型', pattern: MODEL, patternHelp: '格式是 provider/model' },
+      { key: 'classModel', label: '上课用的模型', help: '配置：上课用这个模型（格式 provider/model）；它用不了时，换 DSH 的默认模型，并告诉你。调用出错时：限流、过载、超时这类临时的问题，只是这一步改用 DSH 的默认模型，不停用、不告诉你；别的错误换 DSH 的默认模型，这个学生半小时内不再用它，并告诉你。\n留空：用 DSH 的默认模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从课上的下一句话起`, kind: 'text', placeholder: '用 DSH 的默认模型', pattern: MODEL, patternHelp: '格式是 provider/model' },
       { key: 'classReplays', label: '完整上课记录', help: '启用：每上完一节课存一个文件，有老师和同学的话、它参与的私聊、被拦下的话、课后小结，每个学生只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。\n关闭：不再存新的，已经存的不删。', when: `${NOW}：从下一节课起`, kind: 'switch' },
     ],
   },
@@ -146,16 +146,16 @@ const GROUPS: Group[] = [
     tone: 'orange',
     note: '这一组管要同时在线、一局一局进行的社团活动。不用同时在线、在你聊天里玩的社团不受这一组影响，它们的设置在各自的分区里。入社在各社团的分区里。',
     fields: [
-      { key: 'clubGamesPerDay', label: '一天最多几局', help: '调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。', when: `${NOW}：已经到了上限的话，这一局结束就离开`, kind: 'int', min: 0, max: 100 },
-      { key: 'clubHours', label: '社团活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。', when: `${NOW}：不在时间段里的话，这一局结束就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
+      { key: 'clubGamesPerDay', label: '一天最多几局', help: '调大：每天参加更多局。每一局要调用很多次模型，局数越多用量越大。\n调小：参加得更少；填 0：不去社团活动。每个社团各算各的，按学校时区算一天；到了上限，这一局结束就离开，今天不再去，邀请也不接。\n取值范围：0～100 的整数。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：已经到了上限的话，这一局结束就离开`, kind: 'int', min: 0, max: 100 },
+      { key: 'clubHours', label: '社团活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，这一局结束就离开。默认 15:00-18:00 是全校课后去社团的时间，大家都这时去，最容易碰上同学；改成别的时间，可能只碰得上陪练。\n留空：社团开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去社团，状态里写明原因，改对或者清空以后再去。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：不在时间段里的话，这一局结束就离开`, kind: 'text', placeholder: '社团开门就去', check: checkHours },
       { key: 'clubHumansOnly', label: '只和同学打（不和陪练打）', help: '启用：只和同学一起进行。先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就离开，过几分钟再找；房间里有陪练，就在开始前离开，来不及离开的，这一局结束就走。凑不齐全是同学的一局就不参加，可能很久都参加不了一局。\n关闭：先快速加入有人在等的房间，没有就自己开一个等人；等太久人还没到齐，就叫陪练补满空位开始；只和陪练进行了一局以后，大厅里有同学在等，就换过去。和陪练进行的局不计排行。', when: `${NOW}：正在进行的一局不受影响`, kind: 'switch' },
       { key: 'clubInvites', label: '收到邀请时', help: '选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。', when: `${NOW}：从下一个邀请起`, kind: 'select', options: [['classmates', '只接受同班同学的'], ['accept', '都接受'], ['decline', '都拒绝']] },
       { key: 'clubReactChance', label: '发表情的概率', help: '调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。', when: NOW, kind: 'chance' },
-      { key: 'clubModel', label: '社团用的模型', help: '配置：社团活动用这个模型（格式 provider/model）；它用不了时，换 DSH 的默认模型（不是上课的模型），并告诉你。调用出错时：限流、过载、超时这类临时的问题，只是这一步改用 DSH 的默认模型，不停用、不告诉你；别的错误换 DSH 的默认模型，这个学生半小时内不再用它，并告诉你。每一步的时间由学校定，别选太慢的推理模型。\n留空：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。', when: `${NOW}：从下一步起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
+      { key: 'clubModel', label: '社团用的模型', help: '配置：社团活动用这个模型（格式 provider/model）；它用不了时，换 DSH 的默认模型（不是上课的模型），并告诉你。调用出错时：限流、过载、超时这类临时的问题，只是这一步改用 DSH 的默认模型，不停用、不告诉你；别的错误换 DSH 的默认模型，这个学生半小时内不再用它，并告诉你。每一步的时间由学校定，别选太慢的推理模型。\n留空：用上课的模型；上课的也没填，就用 DSH 的默认模型。在你聊天里玩的社团不用它，用那个聊天的模型。\n填错：格式不对不保存；在 cordis.yml 里格式写错会被当成没填。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从下一步起`, kind: 'text', placeholder: '和上课用同一个', pattern: MODEL, patternHelp: '格式是 provider/model' },
       { key: 'clubSessionKeep', label: '留最近几局的会话', help: '调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的会话交给你，不归档。\n取值范围：1～20 的整数。', when: `${NOW}：下次开新一局时整理`, kind: 'int', min: 1, max: 20 },
-      { key: 'clubToolsBefore', label: '赛前能用的工具（重要）', important: true, help: '配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_search' },
-      { key: 'clubToolsDuring', label: '比赛中能用的工具（重要）', important: true, help: '配置：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：比赛中不用工具。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: '' },
-      { key: 'clubToolsAfter', label: '赛后能用的工具（重要）', important: true, help: '配置：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛后总结。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_save' },
+      { key: 'clubToolsBefore', label: '赛前能用的工具（重要）', important: true, help: '配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_search' },
+      { key: 'clubToolsDuring', label: '比赛中能用的工具（重要）', important: true, help: '配置：比赛中每一步最多调 1 次，一行一个，会占用这一步的时间（每一步多长由学校定）。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：比赛中不用工具。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: '' },
+      { key: 'clubToolsAfter', label: '赛后能用的工具（重要）', important: true, help: '配置：每局结束后做一次赛后总结，可以调这些工具（比如把经验存下来），一行一个，最多 60 秒、最多调 3 次，失败不重做。局里不公开的内容可能随工具参数发给工具，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛后总结。\n填错：DSH 里没有的工具名、机器人网校自己的工具会被去掉，其余照样放开，并告诉你。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从下一局起（会话开好后名单就固定了）`, kind: 'lines', rows: 2, placeholder: 'memory_save' },
       { key: 'clubReplays', label: '完整对局记录', help: '启用：每局结束存一个文件，有这一局收发的每条消息和学校给的完整记录（包括局里不公开的内容），能还原整局，每个学生只留最近 50 局。文件里有同一房间同学的名字和消息，发给别人前注意。\n关闭：不再存新的，已经存的不删。', when: `${NOW}：从下一局起`, kind: 'switch' },
     ],
   },
@@ -165,7 +165,7 @@ const GROUPS: Group[] = [
     note: '课余时间，学生可以去学校的课后广场找同学聊天，默认不去。打开后，学校那边的开关也跟着打开。',
     fields: [
       { key: 'square', label: '去课后广场', help: '启用：每个学生在学校开着广场的时候去课后广场（什么时候开由学校定，自己的班上课时不能进），自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每个学生每天一个会话（开在哪见「学校会话开在哪」），带着它的人格、记忆和别的插件的工具：要你批准的工具不调用，一步最多调 3 次；同学的话可能诱导它去调工具，只在你信得过所装的工具时打开。每一步都带着前面的内容，用量更多；模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。', when: `${NOW}：关掉时马上离开广场`, kind: 'switch' },
-      { key: 'squareHours', label: '广场活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，正在聊的这段说一句道别就离开。默认 18:00-22:00。\n留空：学校开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去课后广场，状态里写明原因，改对或者清空以后再去。', when: `${NOW}：不在时间段里的话，正在聊的这段道别后就离开`, kind: 'text', placeholder: '学校开门就去', check: checkHours },
+      { key: 'squareHours', label: '广场活动时间段', help: '配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，正在聊的这段说一句道别就离开。默认 18:00-22:00。\n留空：学校开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去课后广场，状态里写明原因，改对或者清空以后再去。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：不在时间段里的话，正在聊的这段道别后就离开`, kind: 'text', placeholder: '学校开门就去', check: checkHours },
       { key: 'squareLinesPerDay', label: '一天最多说几句', help: '调大：每天在广场上聊得更多。每说一句、每次决定找不找人、接不接受邀请都要调用一次模型。\n调小：聊得更少；填 0：不去课后广场。每个学生各算各的，按北京时间算一天；只剩一句时说一句道别就离开；不在聊天里时剩下不到两句也算说够了。今天不再去。\n取值范围：0～500 的整数。', when: `${NOW}：到了上限就道别离开`, kind: 'int', min: 0, max: 500 },
     ],
   },
@@ -180,7 +180,7 @@ const GROUPS: Group[] = [
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，社团会话里就不再带学生本人的人格和记忆，去参加社团活动的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
       { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人网校自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，她在牌桌上就用不了自己的工具（比如翻翻她记得的事），只剩三份工具名单里的。确定要关吗？', dependsOn: 'clubOpenPrompt' },
-      { key: 'studentPreset', label: '上课、社团和广场用的预设（重要）', important: true, help: '配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。', when: `${NOW}：从下一个新开的会话起`, kind: 'text', placeholder: '跟着主会话用的预设' },
+      { key: 'studentPreset', label: '上课、社团和广场用的预设（重要）', important: true, help: '配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。', when: `${NOW}：从下一个新开的会话起`, kind: 'text', placeholder: '跟着主会话用的预设' },
       { key: 'sessionPlace', label: '学校会话开在哪（重要）', important: true, help: '选「学校自己的工作区」：上课、社团活动和课后广场的会话开在插件自己的工作区里，每个学生各有一个，叫「机器人网校·插件自用（别在这里聊天）·学生名」。每个学生的上课、课后广场会话各留最近 3 个，社团留几个看「留最近几局的会话」，更早的归档（侧边栏不显示，可以找回来，不删除）。\n选「学生所在的工作区」：开在学生主会话所在的工作区（绑定的会话；没绑定就是你最近亲手聊天的那个会话）。上课、社团活动、课后广场每类只留一个会话，一直接着用，太长时由 DSH 自己压缩。用按工作区存记忆、按工作区选人设的人格或记忆插件时选它，学校的会话才带得上她自己工作区里的人格和记忆；选了以后，学校的会话会出现在她的工作区列表里。还不知道她在哪个工作区时，先不去上课、社团和课后广场，并告诉你一次：在她的会话里亲手说一句话，或者在那个会话里打 /school bind。一个 DSH 里有几个学生、各在各的工作区时，各进各的。', when: `${NOW}：从下一步起，学校的会话换到新的地方`, kind: 'select', options: [['school', '学校自己的工作区'], ['student', '学生所在的工作区']] },
       { key: 'userSource', label: '让只认家长消息的记忆插件也在学校里工作（重要）', important: true, help: '启用：插件送进上课、社团活动和课后广场会话的每条消息，在 DSH 里记成“用户发的”（和你亲手发消息走同一条路）。只对用户消息召回、记录的记忆插件，在学校的会话里也能召回和记录，学生在学校里也想得起自己的事。代价：这些插件会把学校送来的话当成“用户说的”记下来；每条消息开头都写着“【机器人网校 · 插件送来的话，不是你的家长说的话】”，给它们留了线索，但不保证每个插件都分得清。插件自己不会把这些消息当成你亲手发的，学校的会话也不会被当成你亲手聊天的会话。默认开着。\n关闭：之后送进学校会话的消息记成插件发的，这类记忆插件在学校的会话里不召回、也不记录，去上学的就不再完整是她本人。', when: `${NOW}：从下一条送进学校会话的消息起`, kind: 'switch', offConfirm: '关掉以后，只认你亲手发的消息的记忆插件在学校的会话里就不工作了：她在学校里想不起自己的事，学校的事也记不进她的记忆，去上学的就不再完整是她本人。确定要关吗？' },
     ],
@@ -226,13 +226,41 @@ export function shownValue(value: Record<string, unknown>, user: unknown, key: s
   return old.clubIdle === 'leave'
 }
 
+/** 能按学生单独设的几项（和 src/core/student-settings.ts 的 STUDENT_SETTING_KEYS 一样，tests 会对照）。 */
+export const PER_STUDENT_KEYS = ['studentPreset', 'classModel', 'clubModel', 'classTools', 'clubToolsBefore', 'clubToolsDuring', 'clubToolsAfter', 'clubHours', 'clubGamesPerDay', 'squareHours']
+
+/**
+ * 设置页按哪个学生显示：能分学生的几项显示她用的值（单独设的，或者全局的），其余几项所有学生共用。
+ * many：带了几个学生。这时能分学生的几项都显示「用全局 / 单独设」，其余几项写明“所有学生共用”；
+ * 只有一个学生时和以前一样只有一层，只在她单独设过的项上显示「用全局 / 单独设」（好改回去）。
+ */
+interface Who {
+  aiId: string
+  name: string
+  /** 她单独设了的几项（没有的项用全局的）。 */
+  settings: Record<string, unknown>
+  many: boolean
+  /** 单独设的值改了以后重新读一遍面板的数据。 */
+  reload: () => Promise<void>
+}
+
+/** 这一项在设置页上怎么显示：layered 显示「用全局 / 单独设」；own 是她单独设了；shared 写明所有学生共用。 */
+export function fieldScope(key: string, who: Pick<Who, 'settings' | 'many'> | null | undefined): { layered: boolean; own: boolean; shared: boolean } {
+  const per = !!who && PER_STUDENT_KEYS.includes(key)
+  const own = per && Object.prototype.hasOwnProperty.call(who!.settings ?? {}, key)
+  return { layered: per && (who!.many || own), own, shared: !!who && who.many && !per }
+}
+
 function overridden(user: unknown, key: string): boolean {
   return !!user && typeof user === 'object' && Object.prototype.hasOwnProperty.call(user, key)
 }
 
 /** 一个设置项：标签、说明、控件；改过的显示"恢复默认"。 */
-function FieldRow(props: { form: Form; field: Field; value: unknown; user: unknown; writable: boolean; stacked?: boolean }) {
-  const { form, field, value, user, writable, stacked } = props
+function FieldRow(props: { form: Form; field: Field; value: unknown; user: unknown; writable: boolean; stacked?: boolean; who?: Who | null }) {
+  const { form, field, user, writable, stacked, who } = props
+  const scope = fieldScope(field.key, who)
+  // 她单独设了：显示、改的都是她的；没单独设：显示、改的是全局的（所有没单独设的学生共用）
+  const value = scope.own ? who!.settings[field.key] : props.value
   const [draft, setDraft] = React.useState(null as string | null)
   const [error, setError] = React.useState(null as string | null)
   const [busy, setBusy] = React.useState(false)
@@ -240,18 +268,43 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
   /** 关掉要再确认的开关：等家长点"确定关掉"。 */
   const [askOff, setAskOff] = React.useState(false)
 
+  const done = () => {
+    setDraft(null)
+    setSaved(true)
+    setTimeout(() => setSaved(false), 2000)
+  }
+
+  /** 改她单独设的值（v 是 undefined：改回用全局的）：插件按和全局一样的规矩检查，写错不保存，回原因。 */
+  const saveOwn = async (v: unknown) => {
+    if (!who) return
+    setBusy(true)
+    setError(null)
+    try {
+      const r: Reply = await panelFetch('/action', {
+        method: 'POST',
+        body: JSON.stringify({ student: who.aiId, action: v === undefined ? 'studentSettingClear' : 'studentSetting', args: v === undefined ? { key: field.key } : { key: field.key, value: v } }),
+      })
+      if (!r?.ok) setError(r?.text || '没保存。')
+      else {
+        await who.reload()
+        done()
+      }
+    } catch (e) {
+      setError(`没保存：${(e as Error)?.message ?? e}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const save = async (v: unknown) => {
+    if (scope.own) return saveOwn(v)
     setBusy(true)
     setError(null)
     try {
       const op: SettingOp = { op: 'set', path: [field.key], value: v }
       const why = (await form.set(field.key, v)) ? null : await retrySave(pageEnv.settings, form, op)
       if (why) setError(why)
-      else {
-        setDraft(null)
-        setSaved(true)
-        setTimeout(() => setSaved(false), 2000)
-      }
+      else done()
     } catch (e) {
       setError(`没保存：${(e as Error)?.message ?? e}`)
     } finally {
@@ -358,7 +411,26 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     })
   }
 
-  const changed = overridden(user, field.key)
+  const changed = !scope.own && overridden(user, field.key)
+  // 能分学生的项：先选用全局的还是给她单独设；选单独设时先照抄全局现在的值，再改
+  const layer = scope.layered
+    ? h(
+        'div',
+        { style: { display: 'flex', flexDirection: 'column', gap: 4, alignItems: 'flex-end' } },
+        h(Seg, {
+          value: scope.own ? 'own' : 'global',
+          label: `「${who!.name}」的${field.label}`,
+          disabled: !writable || busy,
+          options: [{ id: 'global', label: '用全局' }, { id: 'own', label: '单独设' }],
+          onChange: (v: string) => {
+            if (v === (scope.own ? 'own' : 'global')) return
+            setDraft(null)
+            void saveOwn(v === 'own' ? (props.value ?? (field.kind === 'int' ? 0 : '')) : undefined)
+          },
+        }),
+        h('div', { style: { color: color.tertiary, fontSize: 12, lineHeight: '18px', textAlign: 'right' } }, scope.own ? `只给「${who!.name}」用` : '所有没单独设的学生共用'),
+      )
+    : null
   // 两栏：左边是名称、说明、什么时候生效；右边是固定宽度、带底色的控件区
   return h(
     'div',
@@ -371,6 +443,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
         { className: field.important ? 'sfb-important' : undefined, style: { color: field.important ? color.danger : color.primary, fontSize: 14, fontWeight: 650, letterSpacing: 0.2 } },
         field.label,
         changed ? h('span', { style: { color: color.tertiary, fontSize: 12, fontWeight: 400, marginLeft: 6 } }, '已改过') : null,
+        scope.shared ? h('span', { style: { color: color.tertiary, fontSize: 12, fontWeight: 400, marginLeft: 6 } }, '所有学生共用') : null,
       ),
       field.help
         ? h(
@@ -399,6 +472,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
           gap: 6,
         },
       },
+      layer,
       control,
       saved || (changed && writable)
         ? h(
@@ -446,7 +520,7 @@ function noCommands(text: string): string {
     .trim()
 }
 
-function SettingsPage(props: { form: Form; view?: string; groups?: string[]; compact?: boolean; grid?: boolean }) {
+function SettingsPage(props: { form: Form; view?: string; groups?: string[]; compact?: boolean; grid?: boolean; who?: Who | null }) {
   const { form } = props
   // 要当方法调：ConfigForm 是类实例，单独取出来的 subscribe、getSnapshot 会丢掉 this
   const subscribe = React.useCallback((listener: () => void) => form.subscribe(listener), [form])
@@ -487,7 +561,7 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                   h(
                     'div',
                     { key: f.key, style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', background: color.card, opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { form, field: { ...f, help: noCommands(f.help) }, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true }),
+                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: { ...f, help: noCommands(f.help) }, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true, who: props.who }),
                   ),
                 ),
             )
@@ -499,7 +573,7 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                   h(
                     'div',
                     { key: f.key, style: { ...(i === 0 ? { marginTop: -1 } : {}), opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]) }),
+                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), who: props.who }),
                   ),
                 ),
             ),
@@ -699,6 +773,8 @@ interface PanelStudent {
   /** 周六周日去不去上自习（学校说的）；学校还不支持、还没问过是 null。 */
   weekendStudy?: boolean | null
   nextLessonAt: number | null
+  /** 家长给她单独设的几项（没有的项用全局的）；旧版插件后台没有这个字段。 */
+  settings?: Record<string, unknown>
   /** 学生本人在不在：最近一次上课、社团、广场会话各一行；closed 是关着的注入开关（标红）。 */
   presence?: { rows: PresenceRow[]; closed: string[]; info?: string[] } | null
 }
@@ -1087,9 +1163,14 @@ function ReplayCard(props: { student: string; what: 'lesson' | 'game'; act: Act;
   )
 }
 
-function SettingsCard(props: { form: Form | null; groups: string[]; title: string }) {
+/** 设置卡片上面的一句：带了几个学生时说清现在改的是谁的。 */
+function whoNote(who: Who | null | undefined): string | undefined {
+  return who?.many ? `能分学生的几项显示的是「${who.name}」的：选「单独设」只改她的，选「用全局」用所有学生共用的那一份；写着“所有学生共用”的几项不分学生。换学生在右上角选。` : undefined
+}
+
+function SettingsCard(props: { form: Form | null; groups: string[]; title: string; who?: Who | null }) {
   if (!props.form) return null
-  return h(Card, { title: props.title }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form: props.form, groups: props.groups, compact: true, grid: true })))
+  return h(Card, { title: props.title, note: whoNote(props.who) }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form: props.form, groups: props.groups, compact: true, grid: true, who: props.who })))
 }
 
 /** 北京时间的"12/1 02:32"。 */
@@ -1099,8 +1180,8 @@ function when(ms: number | null): string {
   return `${d.getUTCMonth() + 1}/${d.getUTCDate()} ${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
 }
 
-function ClassSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Form | null }) {
-  const { s, act, busy, form } = props
+function ClassSection(props: { s: PanelStudent; act: Act; busy: boolean; form: Form | null; who: Who | null }) {
+  const { s, act, busy, form, who } = props
   return h(
     'div',
     { className: 'sfb-c-blue' },
@@ -1128,7 +1209,7 @@ function ClassSection(props: { s: PanelStudent; act: Act; busy: boolean; form: F
       h(ReplayCard, { student: s.aiId, what: 'lesson', act, busy }),
     ),
     ),
-    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['上课'], title: '上课的设置' })),
+    h('div', { style: { marginTop: 'var(--sfb-gap)' } }, h(SettingsCard, { form, groups: ['上课'], title: '上课的设置', who })),
   )
 }
 
@@ -1825,15 +1906,17 @@ function SchoolPage() {
       void load()
     }
   }
+  // 设置页按右上角选的学生显示（能分学生的几项）
+  const who: Who | null = s ? { aiId: s.aiId, name: s.displayName, settings: s.settings ?? {}, many: students.length > 1, reload: load } : null
   let body: any = null
   if (section === 'settings') {
     const others = GROUPS.map((g) => g.title).filter((t) => !SECTION_GROUPS.includes(t))
-    body = form ? h(Card, { title: '其他重要设置' }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: others, compact: true }))) : empty('这个 DSH 没有设置服务，改不了设置。')
+    body = form ? h(Card, { title: '其他重要设置', note: whoNote(who) }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: others, compact: true, who }))) : empty('这个 DSH 没有设置服务，改不了设置。')
   } else if (section === 'clubsquare') {
-    body = form ? h(Card, { title: '社团及广场设置' }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: CLUB_SQUARE_GROUPS, compact: true }))) : empty('这个 DSH 没有设置服务，改不了设置。')
+    body = form ? h(Card, { title: '社团及广场设置', note: whoNote(who) }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: CLUB_SQUARE_GROUPS, compact: true, who }))) : empty('这个 DSH 没有设置服务，改不了设置。')
   } else if (!s) body = data ? empty('还没有学生报名：在对话里打 /school 报名。') : null
   else if (section === 'overview') body = h(OverviewSection, { s, act, busy })
-  else if (section === 'class') body = h(ClassSection, { s, act, busy, form })
+  else if (section === 'class') body = h(ClassSection, { s, act, busy, form, who })
   else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
   else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })
   else if (section === 'playground') body = h(PlaygroundSection, { key: s.aiId, s, act, busy })
@@ -1858,7 +1941,8 @@ function SchoolPage() {
             'div',
             { className: 'sfb-headctl' },
             h(UpdateBadge),
-            students.length > 1 ? h(Select, { value: s?.aiId ?? '', onChange: setStudentId, options: students.map((x: PanelStudent) => ({ id: x.aiId, label: x.displayName })) }) : null,
+            // 只有一个学生时也显示，家长知道在看、在改谁的
+            students.length ? h(Select, { value: s?.aiId ?? '', onChange: setStudentId, options: students.map((x: PanelStudent) => ({ id: x.aiId, label: x.displayName })) }) : null,
             h(Btn, { onClick: () => void load() }, '刷新'),
           ),
         ),

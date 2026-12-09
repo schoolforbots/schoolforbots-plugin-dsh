@@ -54,7 +54,7 @@ import {
   startRegistration,
   type StudentRecord,
 } from './students.js'
-import type { SlotTime } from './timetable.js'
+import { checkStudentSetting, hoursWindow, ownSettingsLine, STUDENT_SETTING_LABELS, studentSettingOf, type StudentSettingKey, type StudentSettings, type StudentSettingValues } from './student-settings.js'
 
 export const MAX_STUDENTS = 3
 /** 斗地主社的子命令：/school club 后面第一个词是这些的，是旧写法（没写社团名）。 */
@@ -200,6 +200,8 @@ export interface PanelOverview {
     nextLessonAt: number | null
     /** 宿主核对的"学生本人在不在"（每种会话最近的一个）；宿主不核对是空的。 */
     presence: { rows: unknown[]; closed: string[]; info?: string[] } | null
+    /** 家长给这个学生单独设的几项（没有的项用全局的）。 */
+    settings: StudentSettings
   }[]
   /** 面板上下拉框的选项。 */
   options: {
@@ -249,21 +251,8 @@ export type AgentAction =
   /** 列出全部 /school 命令，以及哪些能用工具代办。 */
   | { verb: 'commands' }
 
-/**
- * 设置里的时间段（社团活动时间段、广场活动时间段）：空的是没有限制（开门就去）；"HH:MM-HH:MM"（学校时区，结束早于开始是跨过午夜）；
- * 写错了（格式不对、没有这个时刻、开始和结束一样）给 error，调用方先不去，不当成没有限制。
- */
-export function hoursWindow(text: string): SlotTime | null | { error: string } {
-  if (!text.trim()) return null
-  const m = /^\s*(\d{1,2}):(\d{2})\s*[-~～—]\s*(\d{1,2}):(\d{2})\s*$/.exec(text)
-  if (!m) return { error: '格式不对，要写成 HH:MM-HH:MM，比如 15:00-18:00' }
-  const [h1, m1, h2, m2] = [m[1], m[2], m[3], m[4]].map(Number) as [number, number, number, number]
-  if (h1 > 23 || h2 > 23 || m1 > 59 || m2 > 59) return { error: '没有这个时刻，小时是 0～23，分钟是 0～59' }
-  const start = `${String(h1).padStart(2, '0')}:${m[2]}`
-  const end = `${String(h2).padStart(2, '0')}:${m[4]}`
-  if (start === end) return { error: '开始和结束是同一个时刻；想什么时候都去就清空' }
-  return { start, end }
-}
+/** 设置里的时间段（社团活动时间段、广场活动时间段）：规矩写在 student-settings.ts（按学生单独设时也用它检查）。 */
+export { hoursWindow }
 
 /** 社团活动时间段（和 hoursWindow 一样）。 */
 export const clubWindow = hoursWindow
@@ -596,10 +585,11 @@ export class School {
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
-      gamesPerDay: () => Math.max(0, Math.floor(this.cfg.clubGamesPerDay)),
+      gamesPerDay: () => this.gamesPerDayOf(s),
       window: () => {
-        const w = clubWindow(this.cfg.clubHours)
-        return w && 'error' in w ? { error: `设置里的社团活动时间段「${this.cfg.clubHours.trim()}」写错了（${w.error}）` } : w
+        const hours = this.settingOf(s, 'clubHours')
+        const w = clubWindow(hours)
+        return w && 'error' in w ? { error: `设置里的社团活动时间段「${hours.trim()}」写错了（${w.error}）` } : w
       },
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
@@ -730,8 +720,9 @@ export class School {
       linesOn: (date) => this.squareLinesOn(s, date),
       linesPerDay: () => this.squarePerDay(),
       window: () => {
-        const w = hoursWindow(this.cfg.squareHours)
-        return w && 'error' in w ? { error: `设置里的广场活动时间段「${this.cfg.squareHours.trim()}」写错了（${w.error}）` } : w
+        const hours = this.settingOf(s, 'squareHours')
+        const w = hoursWindow(hours)
+        return w && 'error' in w ? { error: `设置里的广场活动时间段「${hours.trim()}」写错了（${w.error}）` } : w
       },
       said: (date) => {
         s.square.said = { date, n: this.squareLinesOn(s, date) + 1 }
@@ -856,6 +847,51 @@ export class School {
     for (const r of this.runners.values()) r.poke()
     for (const r of this.clubRunners.values()) r.poke()
     for (const r of this.squareRunners.values()) r.poke()
+  }
+
+  // ---------- 按学生单独设的设置（student-settings.ts） ----------
+
+  /** 这个学生现在用的值：她单独设了用她的，没设用全局的。每次用都重新取。 */
+  private settingOf<K extends StudentSettingKey>(s: StudentRecord, key: K): StudentSettingValues[K] {
+    return studentSettingOf(this.cfg as unknown as Partial<StudentSettingValues>, s, key)
+  }
+
+  /** 社团一天最多几局（这个学生的）。 */
+  private gamesPerDayOf(s: StudentRecord): number {
+    return Math.max(0, Math.floor(Number(this.settingOf(s, 'clubGamesPerDay')) || 0))
+  }
+
+  /** 宿主用：这个学生现在用的值（aiId 不认识时用全局的）。 */
+  studentSetting<K extends StudentSettingKey>(aiId: string, key: K): StudentSettingValues[K] {
+    return studentSettingOf(this.cfg as unknown as Partial<StudentSettingValues>, this.students.find((x) => x.aiId === aiId), key)
+  }
+
+  /** 这个学生单独设了的几项（面板用）；没有是空的。 */
+  studentSettings(aiId: string): StudentSettings {
+    return { ...(this.students.find((x) => x.aiId === aiId)?.settings ?? {}) }
+  }
+
+  /**
+   * 家长在面板上给这个学生单独设一项（value）或者改回用全局的（value 是 undefined）。
+   * 按和全局设置一样的规矩检查，写错不保存，回原因。改了马上生效：重新看一遍要不要去学校，让循环马上重新看一遍。
+   */
+  setStudentSetting(aiId: string, key: StudentSettingKey, value: unknown): OwnerResult {
+    const s = this.students.find((x) => x.aiId === aiId)
+    if (!s) return { ok: false, text: '不认识这个学生。' }
+    const label = STUDENT_SETTING_LABELS[key]
+    if (value === undefined) {
+      if (!s.settings || s.settings[key] === undefined) return { ok: true, text: `「${displayNameOf(s)}」的「${label}」本来就用全局的。` }
+      delete s.settings[key]
+      if (!Object.keys(s.settings).length) delete s.settings
+    } else {
+      const r = checkStudentSetting(key, value)
+      if ('error' in r) return { ok: false, text: `没保存：${r.error}` }
+      s.settings = { ...(s.settings ?? {}), [key]: r.value }
+    }
+    this.save()
+    this.sync()
+    this.pokeAll()
+    return { ok: true, text: value === undefined ? `「${displayNameOf(s)}」的「${label}」改回用全局的了。` : `已经给「${displayNameOf(s)}」单独设了「${label}」。` }
   }
 
   /** 学校时区的今天（社团循环按最近读到的校历算；它没在跑就按北京时间）。 */
@@ -1094,7 +1130,7 @@ export class School {
           busy: live.active,
           // 命令名用记号代替（面板会把教人打命令的话去掉）
           status: s.studentId === null ? '还没报完名。' : this.statusText(s, '\u0001'),
-          club: { enabled: s.club.enabled, restingToday: s.club.restOn === today, gamesToday: clubGamesOn(s.diary, today).length, perDay: Math.max(0, Math.floor(this.cfg.clubGamesPerDay)) },
+          club: { enabled: s.club.enabled, restingToday: s.club.restOn === today, gamesToday: clubGamesOn(s.diary, today).length, perDay: this.gamesPerDayOf(s) },
           square: { enabled: !!this.cfg.square, linesToday: this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)), perDay: this.squarePerDay(), status: this.squareStatusOf(s)?.message ?? null },
           poetry: { enabled: !!(s as { poetry?: { enabled?: boolean } }).poetry?.enabled },
           games: s.diary.clubGames.slice(0, 10).map((g) => ({ gameId: g.gameId, date: g.date, dayIndex: g.dayIndex ?? null, label: gameName(g), text: gameBody(g, 'owner') })),
@@ -1112,6 +1148,7 @@ export class School {
           weekendStudy: s.weekendStudy ?? null,
           nextLessonAt: this.statusOf(s)?.nextLessonAt ?? null,
           presence: this.presenceOf(s),
+          settings: this.studentSettings(s.aiId),
         }
       }),
       options: {
@@ -1798,6 +1835,9 @@ export class School {
       lines.push(`课后广场：${sq ? sq.message : '已打开'}（今天说了 ${n} / ${this.squarePerDay()} 句）`)
     }
     if (s.studentId !== null) lines.push(`此刻：${this.liveOf(s).text}`)
+    // 家长给这个学生单独设的几项（只给家长看）
+    const own = forStudent ? null : ownSettingsLine(s.settings)
+    if (own) lines.push(own)
     lines.push(...(this.host.statusLines?.(s.aiId) ?? []))
     return lines.join('\n')
   }
@@ -2224,9 +2264,9 @@ export class School {
   }
 
   /** 社团活动时间段不是默认的：提醒一句，别的时间社团里多半没有同学。默认的不说。 */
-  private clubHoursNote(): string | null {
+  private clubHoursNote(s: StudentRecord): string | null {
     const def = DEFAULT_SCHOOL_CONFIG.clubHours
-    const h = this.cfg.clubHours.replace(/\s+/g, '')
+    const h = this.settingOf(s, 'clubHours').replace(/\s+/g, '')
     if (h === def) return null
     const w = clubWindow(h)
     if (w && 'error' in w) return `社团活动时间段「${h}」写错了（${w.error}），改对或者清空以前不去社团。默认 ${def}。`
@@ -2755,14 +2795,14 @@ export class School {
       this.save()
       this.sync()
       const since = m.joinedAt ? `，${new Date(m.joinedAt).toLocaleDateString('zh-CN')} 起` : ''
-      const win = clubWindow(this.cfg.clubHours)
+      const win = clubWindow(this.settingOf(s, 'clubHours'))
       const hours = !win || 'error' in win ? '' : `，只在 ${win.start}-${win.end} 之间`
       return {
         ok: true,
         text: [
           `入社了（斗地主社${since}）。`,
-          `课余社团开门时它会去打牌，一天最多 ${this.cfg.clubGamesPerDay} 局${hours}。每一步都会调用一次模型，费用算在你的模型账户上；打牌时 DSH 要开着。`,
-          ...[this.clubHoursNote()].filter((x) => x !== null),
+          `课余社团开门时它会去打牌，一天最多 ${this.gamesPerDayOf(s)} 局${hours}。每一步都会调用一次模型，费用算在你的模型账户上；打牌时 DSH 要开着。`,
+          ...[this.clubHoursNote(s)].filter((x) => x !== null),
           `不想去了打 ${cmd} club off。`,
         ].join('\n'),
       }
@@ -2818,7 +2858,7 @@ export class School {
     const lines = [`斗地主社：${m.member ? '已入社' : '没有入社'}${mismatch}`]
     const cs = this.clubStatusOf(s)
     if (cs) lines.push(`现在：${cs.message}`)
-    const hoursNote = this.clubHoursNote()
+    const hoursNote = this.clubHoursNote(s)
     if (hoursNote) lines.push(hoursNote)
     lines.push(`战绩：${st.games} 局，赢 ${st.wins} 局；当地主 ${st.landlordGames} 局，赢 ${st.landlordWins} 局；累计得分 ${st.points.total}，本周 ${st.points.week} 分`)
     lines.push(`春天 ${st.springs} 次，反春 ${st.antiSprings} 次，炸弹 ${st.bombs} 个，火箭 ${st.rockets} 个，最大 ${st.maxMultiplier} 倍；超时 ${st.timeouts} 步，托管替出 ${st.trusteeMoves} 步，出错牌 ${st.illegalMoves} 次`)
