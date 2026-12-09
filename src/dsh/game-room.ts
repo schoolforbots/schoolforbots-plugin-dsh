@@ -78,9 +78,9 @@ export interface GameRoomOptions {
   preset: string
   picker: Models
   /** 社团用的模型设置（按顺序，空的往下找）。 */
-  models: () => [spec: string, what: string][]
-  /** 三份名单（已经去掉 DSH 里没有的）。给了 student 是开新会话时：去掉的名字告诉机器人的主人。 */
-  tools: (student?: string) => GameToolLists
+  models: (student: string) => [spec: string, what: string][]
+  /** 这个学生的三份名单（已经去掉 DSH 里没有的；她单独设了用她的）。notify 不是 false 时是开新会话：去掉的名字告诉家长。 */
+  tools: (student: string, notify?: boolean) => GameToolLists
   keep: () => number
   /** 会话名：「斗地主·MM-DD·名字」，openedAt 是开会话的时刻。 */
   title: (student: string, openedAt: number) => string
@@ -196,19 +196,19 @@ export function createGameRoom(o: GameRoomOptions) {
   }
 
   /** 三份名单的并集：会话开好以后名单就固定了，名单变了下一局开新会话时才生效。 */
-  function allowAll(student?: string): string[] {
+  function allowAll(student: string): string[] {
     const t = o.tools(student)
     return [...new Set([...t.before, ...t.during, ...t.after])].sort()
   }
 
-  function restrict(agent: Agent, all = false, student?: string): boolean {
+  function restrict(agent: Agent, all: boolean, student: string): boolean {
     if (restricted.has(agent)) return true
     const ok = restrictOnce(agent, all, student)
     if (ok) restricted.add(agent)
     return ok
   }
 
-  function restrictOnce(agent: Agent, all = false, student?: string): boolean {
+  function restrictOnce(agent: Agent, all: boolean, student: string): boolean {
     const tools = agent.ctx?.tools
     if (typeof tools?.restrict !== 'function') return false
     if (all) {
@@ -390,7 +390,7 @@ export function createGameRoom(o: GameRoomOptions) {
       head.push(rules, '')
       seat.rulesSent = true
     }
-    const choice = await o.picker.choose(student, o.models())
+    const choice = await o.picker.choose(student, o.models(student))
     if (choice.sel) {
       try {
         agent.model?.select?.(choice.sel)
@@ -466,7 +466,7 @@ export function createGameRoom(o: GameRoomOptions) {
         seat.thoughts = []
         seat.sid = null
         seat.rulesSent = false
-        const tools = o.tools().before
+        const tools = o.tools(student, false).before
         if (!tools.length && !allOpen()) return // 赛前名单空：不多问模型，第一步时再开会话
         try {
           await converse(student, 'before', [
@@ -495,7 +495,7 @@ export function createGameRoom(o: GameRoomOptions) {
         if (seat.gameId === null) seat.gameId = req.gameId
         try {
           // 主人放开了打牌时的工具才提一句；三份名单都空着时不写
-          const t = o.tools()
+          const t = o.tools(student, false)
           const tools = allOpen() ? `\n${ALL_TOOLS}这一步最多调 1 次，会占用这一步的时间。` : t.during.length ? `\n${toolsLine(t.during)}` : t.before.length || t.after.length ? '\n现在不能用工具。' : ''
           const text = await converse(student, 'during', `${req.prompt}${tools}`, req.deadline, req.rules)
           const thought = thoughtOf(text)
@@ -508,7 +508,7 @@ export function createGameRoom(o: GameRoomOptions) {
       },
       async after(req) {
         const seat = seatOf(student)
-        const tools = o.tools().after
+        const tools = o.tools(student, false).after
         try {
           if ((tools.length || allOpen()) && seat.sid) {
             await converse(student, 'after', [
@@ -559,7 +559,7 @@ export function createGameRoom(o: GameRoomOptions) {
           const phase = ownerOf(sid)?.[1].phase
           if (!phase || !pending.has(sid)) return { kind: 'deny', reason: '这个牌局会话现在不能用工具。' }
           // 连工具也放开的会话不按阶段名单查（要批准的、一步的次数照旧）
-          if (!rec?.openTools && !o.tools()[phase].includes(String(exec?.name ?? ''))) return { kind: 'deny', reason: `你的家长没有放开这个工具在${phase === 'before' ? '赛前' : phase === 'during' ? '打牌时' : '赛后'}用。` }
+          if (!rec?.openTools && !o.tools(rec?.student ?? ownerOf(sid)?.[0] ?? '', false)[phase].includes(String(exec?.name ?? ''))) return { kind: 'deny', reason: `你的家长没有放开这个工具在${phase === 'before' ? '赛前' : phase === 'during' ? '打牌时' : '赛后'}用。` }
           const n = (toolCalls.get(sid) ?? 0) + 1
           toolCalls.set(sid, n)
           return gateToolCall({
