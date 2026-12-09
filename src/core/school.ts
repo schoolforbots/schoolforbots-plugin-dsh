@@ -1010,6 +1010,8 @@ export class School {
         this.parentNotice(s.aiId, sharedHomeText(first, s))
       } else if (!first && s.binding.homeSharedTold) {
         delete s.binding.homeSharedTold
+        // 绑好了：那条提醒也从“插件提醒”里去掉
+        s.diary.notices = s.diary.notices.filter((n) => !(n.parentOnly && isSharedHomeText(n.text, s)))
         changed = true
       }
     }
@@ -1343,7 +1345,9 @@ export class School {
     }
     // 会话指定给了某个学生：AI 的工具只认她（家长亲手打的 /school 不受影响）
     const bound = this.studentAtHome(session)
-    const other = bound ? this.otherThanBound(bound, name) : null
+    // 报名这几步（只在家长亲手发起的轮次里、要家长批准）：在指定给别的学生的会话里也能替家长给另一个学生办
+    const registering = action.verb === 'enroll' || action.verb === 'agree' || action.verb === 'code'
+    const other = bound && !registering ? this.otherThanBound(bound, name) : null
     if (other) return wrap(false, other)
     if (action.verb === 'commands') return wrap(true, this.agentHelp())
     // 查状态：指定了学生的会话里只给她的
@@ -1605,8 +1609,9 @@ export class School {
 
   /** 正在报名的学生的邮箱（打码），给同意校规的审批文案用；找不到返回 null。 */
   draftEmail(session: string, student?: string): string | null {
-    const s = this.pickForTool(session, student)
-    return typeof s !== 'string' && s.studentId === null && s.email ? maskEmail(s.email) : null
+    // 同意校规是报名的一步：指定给别的学生的会话里也能替另一个学生办（和 agentCommand 一样）
+    const s = this.pickForOwner(session, student?.trim() || undefined)
+    return s && s.studentId === null && s.email ? maskEmail(s.email) : null
   }
 
   /** school_write_persona：AI 写的人设先存成草稿，机器人的主人确认后才生效。 */
@@ -1963,7 +1968,11 @@ export class School {
           if (others.length && args[0] !== '确认') {
             return fail(`这个会话已经指定给「${displayNameOf(others[0]!)}」。一个会话只能指定给一个学生；要改给「${displayNameOf(s)}」，打 ${cmd} @${s.aiName} bind 确认（改了以后「${displayNameOf(others[0]!)}」要到她自己的会话里重新 bind）。`)
           }
-          for (const x of others) delete x.binding.home
+          for (const x of others) {
+            delete x.binding.home
+            // 宿主从这个会话记下的预设、工作区（比如 DSH 的 homePreset、recentPreset）也一起去掉：那是现在这个学生的，不是她的
+            for (const k of HOME_LEARNED_KEYS) delete x.binding[k]
+          }
           s.binding.home = home
           this.save()
           this.sync()
@@ -2834,6 +2843,14 @@ export class School {
     if (ctx.fromAgent) return `学校发了钥匙，但${error.message}，也写不进别的文件。学号已经记下了，请你的家长之后打 ${cmd} key-reset 换一把新的钥匙。`
     return `学校发了钥匙，但${error.message}，也写不进别的文件。这是钥匙，只显示这一次，请自己存好：\n${error.key}\n这条回复会留在会话记录里，存好后请删掉这个会话。${after}`
   }
+}
+
+/** 宿主从学生绑定的会话里记下的几项（DSH 的预设、工作区）：会话改指定给别的学生时一起去掉。 */
+const HOME_LEARNED_KEYS = ['homePreset', 'homePresetFrom', 'homeWorkspace', 'homeWorkspaceFrom', 'recentPreset', 'recentWorkspace', 'homeStandardFrom'] as const
+
+/** 是不是给 s 的“和别的学生指定同一个会话”的提醒（不管当时留着的是谁）。 */
+function isSharedHomeText(text: string, s: StudentRecord): boolean {
+  return text.includes('指定的是同一个会话') && text.endsWith(`到「${displayNameOf(s)}」自己的会话里打 /school @${s.aiName} bind 就好。`)
 }
 
 /** 几个学生绑着同一个会话（老存档）时给家长的话：first 留着，s 先不去。 */
