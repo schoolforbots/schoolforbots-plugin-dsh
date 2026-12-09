@@ -938,7 +938,7 @@ export class School {
     if (this.disposed || studentId === null || !this.students.includes(s)) return
     const first = s.diaryLogged === undefined
     // 档案里还没记过：记录里已经有的（比如档案丢过）不再写
-    const known = new Set(first ? await sink.ids(studentId) : s.diaryLogged)
+    const known = new Set(first ? await sink.ids() : s.diaryLogged)
     if (this.disposed) return
     const items = diaryItems(s.diary, s)
     const fresh = items.filter((i) => !known.has(i.id))

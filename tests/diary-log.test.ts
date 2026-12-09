@@ -122,9 +122,9 @@ describe('the diary file for other plugins', () => {
       expect(typeof r.at).toBe('number')
     }
     const [lesson, club, square] = out as [Extract<DiaryLine, { kind: 'lesson' }>, Extract<DiaryLine, { kind: 'club' }>, Extract<DiaryLine, { kind: 'square' }>]
-    expect(lesson.id).toBe('lesson:101')
+    expect(lesson.id).toBe(`lesson:${ME}:101`)
     expect(lesson.summary).toMatchObject({ sessionId: 101, date: '2026-12-08', className: '初中部·晚班·1班', teacher: { name: '老周' }, lesson: { title: '静夜思' } })
-    expect(club.id).toBe('club:900')
+    expect(club.id).toBe(`club:${ME}:900`)
     expect(club.game).toEqual({ ...game(900, Date.parse('2026-12-08T09:00:00Z')), dayIndex: 1 })
     expect(square.id).toBe(`square:${ME}:${square.square.at}`)
     expect(square.square).toMatchObject({ date: expect.any(String), why: '广场活动时间到了', text: '今天在广场上聊了语文课。' })
@@ -158,7 +158,7 @@ describe('the diary file for other plugins', () => {
     addSummary(saved.diary, summary({ sessionId: 102, date: '2026-12-09' }))
     await again.logDiary(saved)
     again.dispose()
-    expect(rows().map((r) => r.id)).toEqual(['club:900', 'lesson:101', 'lesson:102'])
+    expect(rows().map((r) => r.id)).toEqual(['club:7:900', 'lesson:7:101', 'lesson:7:102'])
   })
 
   it('the first time, writes what the diary still keeps in time order', async () => {
@@ -175,7 +175,7 @@ describe('the diary file for other plugins', () => {
     school.sync()
     await school.logDiary(s)
     school.dispose()
-    expect(rows().map((r) => r.id)).toEqual(['lesson:50', 'club:700', 'lesson:80', 'club:900', `square:${ME}:${Date.parse('2026-12-08T12:00:00Z')}`])
+    expect(rows().map((r) => r.id)).toEqual(['lesson:7:50', 'club:7:700', 'lesson:7:80', 'club:7:900', `square:${ME}:${Date.parse('2026-12-08T12:00:00Z')}`])
     expect(s.diaryLogged).toHaveLength(5)
   })
 
@@ -184,14 +184,14 @@ describe('the diary file for other plugins', () => {
     addSummary(s.diary, summary({ sessionId: 50 }))
     addSummary(s.diary, summary({ sessionId: 80 }))
     const diaryLog = createDiaryLog({ dir, log })
-    await diaryLog.append(diaryItems(s.diary, s).filter((i) => i.id === 'lesson:50').map((i) => i.line(1)))
-    // 别的学生的同一个编号不算
-    await diaryLog.append(diaryItems(s.diary, { studentId: 99, aiName: '别人' }).filter((i) => i.id === 'lesson:80').map((i) => i.line(1)))
+    await diaryLog.append(diaryItems(s.diary, s).filter((i) => i.id === 'lesson:7:50').map((i) => i.line(1)))
+    // 别的学生上的同一节课：编号不同，不算
+    await diaryLog.append(diaryItems(s.diary, { studentId: 99, aiName: '别人' }).filter((i) => i.id === 'lesson:99:80').map((i) => i.line(1)))
     const { school } = setup([s], { diaryLog })
     await school.logDiary(s)
     await school.logDiary(s)
     school.dispose()
-    expect(rows().map((r) => `${r.studentId}/${r.id}`)).toEqual(['7/lesson:50', '99/lesson:80', '7/lesson:80'])
+    expect(rows().map((r) => `${r.studentId}/${r.id}`)).toEqual(['7/lesson:7:50', '99/lesson:99:80', '7/lesson:7:80'])
   })
 
   it('two students write their own studentId and aiName into the one file', async () => {
@@ -205,8 +205,46 @@ describe('the diary file for other plugins', () => {
     await logAll(school, [a, b])
     school.dispose()
     const out = rows()
-    expect(out.filter((r) => r.studentId === 7).map((r) => [r.aiName, r.id])).toEqual([['小鱼', 'lesson:101']])
-    expect(out.filter((r) => r.studentId === 52).map((r) => [r.aiName, r.id]).sort()).toEqual([['豆豆', 'club:901'], ['豆豆', 'lesson:202']])
+    expect(out.filter((r) => r.studentId === 7).map((r) => [r.aiName, r.id])).toEqual([['小鱼', 'lesson:7:101']])
+    expect(out.filter((r) => r.studentId === 52).map((r) => [r.aiName, r.id]).sort()).toEqual([['豆豆', 'club:52:901'], ['豆豆', 'lesson:52:202']])
+  })
+
+  it('two students in the same lesson and at the same table each get their own line with a different id', async () => {
+    const a = student('小鱼', 7)
+    const b = student('豆豆', 52)
+    for (const s of [a, b]) {
+      addSummary(s.diary, summary({ sessionId: 101 }))
+      addClubGame(s.diary, game(900, 5))
+    }
+    const { school } = setup([a, b])
+    school.sync()
+    await logAll(school, [a, b])
+    // 重启后也不重写
+    const again = [JSON.parse(JSON.stringify(a)) as StudentRecord, JSON.parse(JSON.stringify(b)) as StudentRecord]
+    school.dispose()
+    const { school: s2 } = setup(again)
+    s2.sync()
+    await logAll(s2, again)
+    s2.dispose()
+    const out = rows()
+    expect(out.map((r) => `${r.studentId}/${r.id}`).sort()).toEqual(['52/club:52:900', '52/lesson:52:101', '7/club:7:900', '7/lesson:7:101'])
+    expect(new Set(out.map((r) => r.id)).size).toBe(out.length)
+  })
+
+  it('the first time, lines of the other student already in the file do not stop hers', async () => {
+    const a = student('小鱼', 7)
+    const b = student('豆豆', 52)
+    for (const s of [a, b]) addSummary(s.diary, summary({ sessionId: 101 }))
+    const diaryLog = createDiaryLog({ dir, log })
+    const { school } = setup([a], { diaryLog })
+    await school.logDiary(a)
+    school.dispose()
+    // 第二个学生后来加进来：文件已经在了，她同一节课的那行照样写
+    const { school: s2 } = setup([a, b], { diaryLog })
+    s2.sync()
+    await logAll(s2, [a, b])
+    s2.dispose()
+    expect(rows().map((r) => r.id)).toEqual(['lesson:7:101', 'lesson:52:101'])
   })
 
   it('does not write for a student without a student number', async () => {
@@ -233,7 +271,7 @@ describe('the diary file for other plugins', () => {
     expect(s.diaryLogged).toBeUndefined()
     fail = false
     await school.logDiary(s)
-    expect(written.map((l) => l.id)).toEqual(['lesson:101'])
+    expect(written.map((l) => l.id)).toEqual(['lesson:7:101'])
 
     // 宿主抛错也不往上抛，只记日志
     const thrower = { append: async () => { throw new Error('disk full') }, ids: async () => { throw new Error('disk full') } }
@@ -253,7 +291,7 @@ describe('the diary file for other plugins', () => {
     const w = createDiaryLog({ dir: join(dir, 'missing', 'deeper'), log: { ...log, warn: (...a: unknown[]) => void warns.push(a) } })
     await expect(w.append(diaryItems({ ...student().diary, summaries: [summary()] }, { studentId: ME, aiName: '小鱼' }).map((i) => i.line(1)))).resolves.toBe(false)
     expect(warns).toHaveLength(1)
-    await expect(w.ids(ME)).resolves.toEqual(new Set())
+    await expect(w.ids()).resolves.toEqual(new Set())
   })
 
   it('starts a new file past 5 MB and keeps one old diary.jsonl.1; ids still finds both', async () => {
@@ -264,8 +302,8 @@ describe('the diary file for other plugins', () => {
     const next = diaryItems({ ...student().diary, summaries: [summary({ sessionId: 2 })] }, { studentId: ME, aiName: '小鱼' })[0]!.line(2)
     expect(await w.append([next])).toBe(true)
     expect(statSync(`${file}.1`).size).toBeGreaterThan(5 * 1024 * 1024)
-    expect(rows().map((r) => r.id)).toEqual(['lesson:2'])
-    expect(await w.ids(ME)).toEqual(new Set(['lesson:1', 'lesson:2']))
+    expect(rows().map((r) => r.id)).toEqual(['lesson:7:2'])
+    expect(await w.ids()).toEqual(new Set(['lesson:7:1', 'lesson:7:2']))
   })
 })
 

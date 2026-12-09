@@ -17,7 +17,7 @@ export const DIARY_LOG_VERSION = 1
 
 interface LineBase {
   v: typeof DIARY_LOG_VERSION
-  /** 稳定的编号：读的一方按它去重。 */
+  /** 稳定的编号，在整个文件里唯一：读的一方按它去重。 */
   id: string
   /** 写这一行的时刻（毫秒）。 */
   at: number
@@ -31,8 +31,9 @@ export type DiaryLine =
   | (LineBase & { kind: 'club'; game: ClubGameRecord })
   | (LineBase & { kind: 'square'; square: SquareSummaryEntry })
 
-export const lessonLineId = (sessionId: number): string => `lesson:${sessionId}`
-export const clubLineId = (gameId: number): string => `club:${gameId}`
+// 编号在整个文件里唯一：几个学生同上一节课、同桌打一局，各是各的编号
+export const lessonLineId = (studentId: number, sessionId: number): string => `lesson:${studentId}:${sessionId}`
+export const clubLineId = (studentId: number, gameId: number): string => `club:${studentId}:${gameId}`
 export const squareLineId = (studentId: number, at: number): string => `square:${studentId}:${at}`
 
 /**
@@ -95,12 +96,12 @@ export function diaryItems(d: DiaryState, who: { studentId: number | null; aiNam
   const base = (id: string, at: number): LineBase => ({ v: DIARY_LOG_VERSION, id, at, studentId, aiName: who.aiName })
   const items: DiaryItem[] = []
   for (const s of d.summaries) {
-    const id = lessonLineId(s.sessionId)
+    const id = lessonLineId(studentId, s.sessionId)
     items.push({ id, sortAt: dayStart(s.date) + s.sessionId / 1e9, line: (at) => ({ ...base(id, at), kind: 'lesson', summary: redactSummary(s, studentId) }) })
   }
   for (const g of d.clubGames) {
     if (clubOf(g) !== DOUDIZHU) continue
-    const id = clubLineId(g.gameId)
+    const id = clubLineId(studentId, g.gameId)
     items.push({ id, sortAt: g.at, line: (at) => ({ ...base(id, at), kind: 'club', game: structuredClone(g) }) })
   }
   for (const e of d.squareSummaries ?? []) {
