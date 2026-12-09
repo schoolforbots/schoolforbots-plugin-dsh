@@ -52,7 +52,7 @@ export const PRESET_MISSING_NOTICE = '没找到学生自己的预设，上课、
 
 /** 带了几个学生、还不知道这个学生自己的预设时，给家长的话（也是状态里写的原因）。 */
 export const presetAwayNotice = (display: string, aiName: string) =>
-  `带了几个学生时，要知道「${display}」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @${aiName} bind。`
+  `带了几个学生时，要知道「${display}」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @${aiName} bind，或者在面板上给她单独设预设。`
 
 export interface StudentPresets {
   /** 这个学生现在该用哪个预设、从哪来；拿不到是 null。只读，不提醒。 */

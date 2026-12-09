@@ -469,7 +469,7 @@ describe('her own preset when there are several students', () => {
     const one = await chatIn(h.dsh, join(h.dir, '..', `${base}-one`), 'p-xiaoyu')
     h.bindings.get('ai1')!.home = one.sid
     const why = presetAwayNotice('阿杰家的阿花', '阿花')
-    expect(why).toBe('带了几个学生时，要知道「阿杰家的阿花」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @阿花 bind。')
+    expect(why).toBe('带了几个学生时，要知道「阿杰家的阿花」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @阿花 bind，或者在面板上给她单独设预设。')
     expect(h.presets.away('ai2')).toBe(why)
     expect(h.presets.away('ai2')).toBe(why)
     expect(h.presets.away('ai1')).toBeNull()

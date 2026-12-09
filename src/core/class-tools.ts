@@ -44,6 +44,15 @@ export function parseClassTools(text: string): ParsedClassTools {
   return { tools, bad }
 }
 
+/**
+ * 几个学生共用插件自带的上课预设、这个学生的上课工具名单和全局的不一样时，写在她每一步消息开头的一段（和上学人设同一处）：
+ * 系统提示词里列的是全局的名单，以这里为准。tools 是给她放开的（含查课程表）。
+ */
+export function ownClassToolsNote(tools: ClassTool[]): string {
+  if (!tools.length) return '你上课时不能用工具，系统提示词里列的工具不是给你的。'
+  return ['你上课时能用的工具以这里为准，系统提示词里列的那份不是你的：', ...tools.map((t) => `- ${t.name}${t.note ? `：${t.note}` : ''}`)].join('\n')
+}
+
 /** 课堂提示词里讲工具的一段；没有工具返回空数组。 */
 export function classToolsSection(tools: ClassTool[]): string[] {
   if (!tools.length) return []

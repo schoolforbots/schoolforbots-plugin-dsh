@@ -4,7 +4,7 @@
 // - DSH 里现在没有的工具：tools.restrict 遇到不认识的名字会报错，整个会话就不能用来上课了。
 // 去掉的告诉机器人的主人（同一件事同一个学生 6 小时内说一次）。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/tools.md（ToolRestriction、definitions）。
-import { parseClassTools, type ClassTool } from '../core/class-tools.js'
+import { ownClassToolsNote, parseClassTools, type ClassTool } from '../core/class-tools.js'
 import { service, type DshContext, type Logger } from './host.js'
 
 /** 同一件事多久以后才再告诉机器人的主人一次。 */
@@ -77,3 +77,15 @@ export function createClassTools(o: ClassToolsOptions) {
 }
 
 export type ClassTools = ReturnType<typeof createClassTools>
+
+/**
+ * 注入开关关着时，上课会话用插件自带的预设，系统提示词变量里列的是全局的上课工具名单（变量不知道是哪个学生）。
+ * 几个学生、这个学生放开的工具和全局的不一样时，把她自己的名单写在她每一步开头，提示词里看到的和真放开的一致。
+ * 别的情况（用她自己的预设，学校说明按学生写；只有一个学生；名单一样）给空串。
+ * @param mine 给她放开的工具（含查课程表）；all 是全局名单放开的（含查课程表）
+ */
+export function classToolsNoteFor(o: { open: boolean; several: boolean; mine: ClassTool[]; all: ClassTool[] }): string {
+  if (o.open || !o.several) return ''
+  const key = (list: ClassTool[]) => list.map((t) => `${t.name}\n${t.note}`).sort().join('\n\n')
+  return key(o.mine) === key(o.all) ? '' : ownClassToolsNote(o.mine)
+}

@@ -4,7 +4,7 @@
 // - 各自的会话用各自的预设、模型、工具；社团、广场的去不去按各自的时间段和局数；
 // - 几个学生都没指定会话、A 单独设了预设：A 去、B 不去；
 // - 面板 API 只认这两个动作和这几项，参数严格检查；/school 状态和面板概况写出单独设了什么。
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -15,7 +15,7 @@ import { checkStudentSetting, cleanStudentSettings, ownSettingsLine, STUDENT_SET
 import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
 import { DEFAULT_CONFIG } from '../src/dsh/app.js'
 import { createBrain } from '../src/dsh/brain.js'
-import { createClassTools } from '../src/dsh/class-tools.js'
+import { classToolsNoteFor, createClassTools } from '../src/dsh/class-tools.js'
 import { createGameRoom } from '../src/dsh/game-room.js'
 import { createModels } from '../src/dsh/models.js'
 import { handlePanel, studentSettingArgs } from '../src/dsh/panel-api.js'
@@ -92,13 +92,13 @@ describe('the value a student uses', () => {
     expect(ownSettingsLine(undefined)).toBeNull()
     expect(ownSettingsLine({})).toBeNull()
     expect(ownSettingsLine({ classModel: 'a/b', classTools: 'memory_search: 查\nrecall', clubGamesPerDay: 2, squareHours: '' })).toBe(
-      '单独设：上课用的模型 a/b；上课可用的工具 memory_search、recall；社团一天最多几局 2 局；广场活动时间段 空（其余用全局的设置）',
+      '单独设了的几项：上课用的模型（单独设：a/b）；上课可用的工具（单独设：memory_search、recall）；社团一天最多几局（单独设：2 局）；广场活动时间段（单独设：空）。其余用全局的设置。',
     )
   })
 })
 
 /** 只用上学循环的 School（连不上学校也不要紧，只看循环用的设置、为什么不去）。 */
-function loopSchool(students: StudentRecord[], cfg: Partial<typeof DEFAULT_SCHOOL_CONFIG> = {}) {
+function loopSchool(students: StudentRecord[], cfg: Partial<typeof DEFAULT_SCHOOL_CONFIG> = {}, host: { classToolsNote?: (student: string) => string } = {}) {
   let saves = 0
   const school = new School(
     {
@@ -110,6 +110,7 @@ function loopSchool(students: StudentRecord[], cfg: Partial<typeof DEFAULT_SCHOO
       secrets: { get: async () => 'k', set: async () => {}, unset: async () => {} },
       store: { students, save: () => void saves++ },
       log,
+      ...host,
     },
     { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', square: true, squareHours: '', clubHours: '', ...cfg },
     { type: 'dsh', version: 'test' },
@@ -207,7 +208,7 @@ describe('the club and the square for each student', () => {
     const { school, inner } = loopSchool([a])
     expect(inner.statusText(a, '/school')).not.toContain('单独设')
     school.setStudentSetting(a.aiId, 'classModel', 'deepseek/reasoner')
-    expect(inner.statusText(a, '/school')).toContain('单独设：上课用的模型 deepseek/reasoner（其余用全局的设置）')
+    expect(inner.statusText(a, '/school')).toContain('单独设了的几项：上课用的模型（单独设：deepseek/reasoner）。其余用全局的设置。')
     expect(inner.statusText(a, '/school', true)).not.toContain('单独设')
     // 入社的说明里的局数也按她的
     expect(school.studentSetting(a.aiId, 'clubGamesPerDay')).toBe(DEFAULT_SCHOOL_CONFIG.clubGamesPerDay)
@@ -453,11 +454,11 @@ describe('the plugin with settings of each student', () => {
     const [sa = '', sb = ''] = text.split('\n\n')
     expect(sa).toContain('「阿杰家的小鱼」')
     expect(sa).toContain('上课、社团和广场用的预设：p-xiaoyu（来自：设置）')
-    expect(sa).toContain('单独设：上课、社团和广场用的预设 p-xiaoyu；社团一天最多几局 3 局（其余用全局的设置）')
+    expect(sa).toContain('单独设了的几项：上课、社团和广场用的预设（单独设：p-xiaoyu）；社团一天最多几局（单独设：3 局）。其余用全局的设置。')
     expect(sa).not.toContain('要知道')
     expect(sb).toContain('「阿杰家的阿花」')
     expect(sb).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
-    expect(sb).not.toContain('单独设')
+    expect(sb).not.toContain('单独设了的几项')
   })
 })
 
@@ -495,10 +496,40 @@ describe('the panel page for settings of each student', () => {
     expect(fieldScope('classModel', null)).toEqual({ layered: false, own: false, shared: false })
   })
 
-  it('shows the student picker with one student too', async () => {
+  it('shows a picker only with two or more students; one student\'s name is plain text by the title', async () => {
     const { readFileSync } = await import('node:fs')
     const src = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
-    expect(src).toContain('students.length ? h(Select,')
-    expect(src).not.toContain('students.length > 1 ? h(Select')
+    expect(src).toContain('students.length > 1 ? h(Select,')
+    expect(src).toMatch(/s \? h\('span', \{ className: 'sfb-sub' \}, `\$\{s\.displayName\}/)
+  })
+
+  it('says 单独设：空 for an empty value of her own', () => {
+    const src = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+    expect(src).toContain('`单独设：空（只给「${who!.name}」用）`')
+  })
+})
+
+describe('her own class tools when several students share the plugin\'s class preset', () => {
+  const t = (name: string, note = '') => ({ name, note })
+  const timetable = t('school_timetable', '查课程表')
+
+  it('writes her own list only when the switch is off, there are several students and her list differs', () => {
+    const mine = [t('memory_search', '查记忆'), timetable]
+    const all = [t('memory_save'), timetable]
+    expect(classToolsNoteFor({ open: true, several: true, mine, all })).toBe('')
+    expect(classToolsNoteFor({ open: false, several: false, mine, all })).toBe('')
+    expect(classToolsNoteFor({ open: false, several: true, mine: all, all: [...all].reverse() })).toBe('')
+    expect(classToolsNoteFor({ open: false, several: true, mine, all })).toBe('你上课时能用的工具以这里为准，系统提示词里列的那份不是你的：\n- memory_search：查记忆\n- school_timetable：查课程表')
+    // 她只剩查课程表：也写出来，提示词里多列的那些不是她的
+    expect(classToolsNoteFor({ open: false, several: true, mine: [timetable], all })).toBe('你上课时能用的工具以这里为准，系统提示词里列的那份不是你的：\n- school_timetable：查课程表')
+  })
+
+  it('puts her list at the start of each class step, after who she is', () => {
+    const a = enrolled('小鱼', 7)
+    const b = enrolled('阿花', 8)
+    const { inner } = loopSchool([a, b], {}, { classToolsNote: (s) => (s === a.aiId ? '你上课时能用的工具以这里为准' : '') })
+    const note = (s: StudentRecord) => (inner as unknown as { classStepNote(s: StudentRecord): string }).classStepNote(s)
+    expect(note(a)).toBe('在学校里时，你是「阿杰家的小鱼」。\n你上课时能用的工具以这里为准')
+    expect(note(b)).toBe('在学校里时，你是「阿杰家的阿花」。')
   })
 })

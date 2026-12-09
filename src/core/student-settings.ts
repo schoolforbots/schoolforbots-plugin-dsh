@@ -149,6 +149,6 @@ export function settingValueText(key: StudentSettingKey, value: unknown): string
 /** 单独设了的几项，写成一行给家长看（/school 状态、面板概况）；没有单独设的是 null。 */
 export function ownSettingsLine(settings: StudentSettings | undefined): string | null {
   if (!settings) return null
-  const parts = STUDENT_SETTING_KEYS.filter((k) => settings[k] !== undefined).map((k) => `${STUDENT_SETTING_LABELS[k]} ${settingValueText(k, settings[k])}`)
-  return parts.length ? `单独设：${parts.join('；')}（其余用全局的设置）` : null
+  const parts = STUDENT_SETTING_KEYS.filter((k) => settings[k] !== undefined).map((k) => `${STUDENT_SETTING_LABELS[k]}（单独设：${settingValueText(k, settings[k])}）`)
+  return parts.length ? `单独设了的几项：${parts.join('；')}。其余用全局的设置。` : null
 }

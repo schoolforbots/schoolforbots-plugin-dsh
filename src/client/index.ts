@@ -428,7 +428,11 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
             void saveOwn(v === 'own' ? (props.value ?? (field.kind === 'int' ? 0 : '')) : undefined)
           },
         }),
-        h('div', { style: { color: color.tertiary, fontSize: 12, lineHeight: '18px', textAlign: 'right' } }, scope.own ? `只给「${who!.name}」用` : '所有没单独设的学生共用'),
+        h(
+          'div',
+          { style: { color: color.tertiary, fontSize: 12, lineHeight: '18px', textAlign: 'right' } },
+          !scope.own ? '所有没单独设的学生共用' : String(value ?? '').trim() === '' ? `单独设：空（只给「${who!.name}」用）` : `只给「${who!.name}」用`,
+        ),
       )
     : null
   // 两栏：左边是名称、说明、什么时候生效；右边是固定宽度、带底色的控件区
@@ -1941,8 +1945,8 @@ function SchoolPage() {
             'div',
             { className: 'sfb-headctl' },
             h(UpdateBadge),
-            // 只有一个学生时也显示，家长知道在看、在改谁的
-            students.length ? h(Select, { value: s?.aiId ?? '', onChange: setStudentId, options: students.map((x: PanelStudent) => ({ id: x.aiId, label: x.displayName })) }) : null,
+            // 两个以上才是下拉框；只有一个学生时她的名字写在标题旁边
+            students.length > 1 ? h(Select, { value: s?.aiId ?? '', onChange: setStudentId, options: students.map((x: PanelStudent) => ({ id: x.aiId, label: x.displayName })) }) : null,
             h(Btn, { onClick: () => void load() }, '刷新'),
           ),
         ),

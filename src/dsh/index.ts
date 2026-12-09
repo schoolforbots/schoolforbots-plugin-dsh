@@ -5,7 +5,7 @@
 // 报名、同意校规、填验证码都由机器人的主人用 /school 命令完成，不经过模型。
 import { readFileSync } from 'node:fs'
 import { CLASS_TIMETABLE_TOOL, createApp, DEFAULT_CONFIG, OWNER_ONLY, type App, type AppConfig, type ToolGuard } from './app.js'
-import { createClassTools, type ClassTools } from './class-tools.js'
+import { classToolsNoteFor, createClassTools, type ClassTools } from './class-tools.js'
 import { createModels } from './models.js'
 import { createClubLog } from './club-log.js'
 import { createReplays } from './replays.js'
@@ -426,7 +426,15 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     // 不能去学校的原因：还不知道学生所在的工作区；带了几个学生、还不知道她自己的预设
     away: (student: string) => places.away(student) ?? presets.away(student),
   }
-  app = createApp({ config, store, secrets, brain, presets, presence, where, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
+  // 注入开关关着、几个学生、她单独设的上课工具和全局的不一样：她自己的名单写在每一步开头（社团的名单本来就写在每一步里，按学生的）
+  const classToolsNote = (student: string) =>
+    classToolsNoteFor({
+      open: !!config.classOpenPrompt,
+      several: store.state.students.length > 1,
+      mine: [...classTools.allowed(student), CLASS_TIMETABLE_TOOL],
+      all: [...classTools.allowed(), CLASS_TIMETABLE_TOOL],
+    })
+  app = createApp({ config, store, secrets, brain, presets, presence, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app
   // 原来关着「每局开一个会话」的家长：这一项已经去掉，提醒一次
   const gone = removedSwitchesOff(rawConfig as Record<string, unknown>)

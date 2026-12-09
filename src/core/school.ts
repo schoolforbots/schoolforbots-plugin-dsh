@@ -352,6 +352,11 @@ export class School {
     return s ? squareSessionFrame({ persona: s.persona, displayName: displayNameOf(s), className: s.className, division: divisionOf(s) }) : ''
   }
 
+  /** 上课每一步开头的一段：几个学生共用预设时她是谁，以及（宿主说她的上课工具名单和提示词里的不一样时）她自己的名单。 */
+  private classStepNote(s: StudentRecord): string {
+    return [this.personaNote(s), this.host.classToolsNote?.(s.aiId) ?? ''].filter(Boolean).join('\n')
+  }
+
   personaNote(s: StudentRecord): string {
     // 几个学生共用插件自带的预设时（注入开关关着）：每一步开头写明在学校里是谁
     if (this.students.length <= 1) return ''
@@ -416,7 +421,7 @@ export class School {
             if (j.over) this.keepLesson(s)
           },
           think: (req) => this.host.think(s.aiId, title, req),
-          personaNote: () => this.personaNote(s),
+          personaNote: () => this.classStepNote(s),
           // 用 getter：配置页上改了概率，这节课里马上生效
           settings: (() => {
             const cfg = this.cfg

@@ -39,6 +39,11 @@ export interface SchoolHost {
   squareMind?(student: string): SquareMind | null
   /** 课后广场的聊天记录：每段聊天结束时 append 一段（只存本机）。不提供就不记。 */
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }
+  /**
+   * 这个学生的上课工具名单和课堂系统提示词里的不一样时（几个学生共用插件自带的上课预设，她单独设了工具名单），
+   * 写在她每一步消息开头的一段（和上学人设同一处）；一样就给空串。不提供就没有。
+   */
+  classToolsNote?(student: string): string
   /** 宿主自己的几行状态（比如 DSH 里会话用哪个预设）：写进 /school 状态和面板。不提供就没有。 */
   statusLines?(student: string): string[]
   /** 只给家长看的几行状态（比如"学生本人在不在"的核对结果）：写进 /school 状态和面板，学生用工具查状态时不给她。不提供就没有。 */
