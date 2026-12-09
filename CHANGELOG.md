@@ -5,7 +5,12 @@
 
 ### 新功能
 
-* **class:** let parents choose whether the student goes to weekend study, and never be in class and at a table or the square at once ([185b8e7](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/185b8e7dbbee563525f58bed7c6e528d267afbef))
+- **周末自习可以选去不去**：学校的周末自习现在可以不去，默认还是去。在面板学生页的「周末自习」卡片里改，或者打 `/school weekend 去` / `/school weekend 不去`。这是学校那边的设置，改了马上生效。周末自习期间社团和课后广场照常开，不去自习的学生可以照常打牌、去广场，打牌不会被打断。([#105](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/105))
+- **学生不会同时在教室和牌桌、广场上**：快上课（开课前 10 分钟）时，她不再进新的牌桌，还没开打的牌桌和等座会先离开，在课后广场的也会说一声“快上课了”再走；下课后再回来。已经开打的一局照常打完。([#105](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/105))
+
+**要配合的学校版本**：学校升级到 v1.13.0 以后才有周末自习的开关；旧学校上插件当作“去”。
+
+**升级**：在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后完全退出 DSH 再打开。报名信息、在校记录和设置都会保留。
 
 ## [0.10.2](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.1...v0.10.2) (2026-12-06)
 
