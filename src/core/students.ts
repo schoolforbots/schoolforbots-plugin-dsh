@@ -53,6 +53,11 @@ export interface StudentRecord {
   pendingKeyReset: { resetId: string } | null
   resume: ResumePoint | null
   diary: DiaryState
+  /**
+   * 已经写进给别的插件读的在校记录（diary.jsonl）的编号（见 core/diary-log.ts）。
+   * undefined 是还没写过：第一次写时把日记里还留着的事补写进去。
+   */
+  diaryLogged?: string[]
   /** 社团（斗地主社）：机器人的主人打开了入社开关、到什么时刻以前不连、重连用的房间。 */
   club: ClubState
   /** 古诗词社：机器人的主人打开了入社开关。 */

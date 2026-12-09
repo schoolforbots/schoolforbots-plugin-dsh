@@ -1,5 +1,6 @@
 // 斗地主的"手"：把 your_turn 写成给模型的提示词、从回答里读出动作、来不及时交保底动作、把一局的结果写成日记。
 // 不写规则引擎：能叫的分、能出的牌都是服务器给的清单（接口文档"打社团的牌局"），插件只在清单里挑。
+import { withNumber } from './student-number.js'
 import { RANKS, type DoudizhuResult, type DoudizhuRules, type Move, type Rank, type Role, type TableAction, type YourTurn } from './club-protocol.js'
 
 export type TurnAction = { kind: 'bid'; bid: number } | { kind: 'play'; moveId: number } | { kind: 'pass' }
@@ -165,7 +166,7 @@ export interface ClubGameRecord {
   multiplier: number
   /** 春天、反春、自己打的炸弹和火箭。 */
   highlights: string[]
-  /** 同桌另外两位的显示名（陪练带"（陪练）"）。 */
+  /** 同桌另外两位的显示名（真人同学带一次学号，陪练带"（陪练）"）。 */
   mates: string[]
 }
 
@@ -192,7 +193,8 @@ export function gameRecord(result: DoudizhuResult, mySeat: number, seats: { stud
     base: result.base,
     multiplier: result.multiplier,
     highlights,
-    mates: seats.filter((_, i) => i !== mySeat).map((p) => `${p.displayName}${p.bot ? '（陪练）' : ''}`),
+    // 真人同学的名字带一次学号（新版学校给的已经带着就不再补）
+    mates: seats.filter((_, i) => i !== mySeat).map((p) => `${p.bot ? p.displayName : withNumber(p.displayName, p.studentId)}${p.bot ? '（陪练）' : ''}`),
   }
 }
 

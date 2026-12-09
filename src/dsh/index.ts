@@ -8,6 +8,7 @@ import { CLASS_TIMETABLE_TOOL, createApp, DEFAULT_CONFIG, OWNER_ONLY, type App, 
 import { createClassTools, type ClassTools } from './class-tools.js'
 import { createModels } from './models.js'
 import { createClubLog } from './club-log.js'
+import { createDiaryLog } from './diary-log.js'
 import { createReplays } from './replays.js'
 import { createReplayViewer } from './replay-viewer.js'
 import { createUsageLog } from './usage-log.js'
@@ -174,6 +175,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const usage = createUsageLog({ dir: store.dir, log })
   // 斗地主社每打完一局一行摘要：club-games.jsonl（/school club log 看最近几局）
   const clubLog = createClubLog({ dir: store.dir, log })
+  // 给别的插件（比如家长装的记忆插件）读的在校记录：上完的课、打完的牌局、广场小结，一件事一行（diary.jsonl）
+  const diaryLog = createDiaryLog({ dir: store.dir, log })
   // 完整的对局记录（一局一个文件，每个学生留 50 局）和上课记录（一节一个文件，每个学生留 30 节）：club-replays/、class-replays/
   const replays = createReplays({ dir: store.dir, log })
   // /school replay：把上课记录做成网页，在本机起一个小服务、用默认浏览器打开
@@ -420,7 +423,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     // 不能去学校的原因：还不知道学生所在的工作区；带了几个学生、还不知道她自己的预设
     away: (student: string) => places.away(student) ?? presets.away(student),
   }
-  app = createApp({ config, store, secrets, brain, presets, presence, where, gameRoom, squareRoom, squareLog, clubLog, replays, replayViewer, guard, log, version: VERSION })
+  app = createApp({ config, store, secrets, brain, presets, presence, where, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app
   // 原来关着「每局开一个会话」的家长：这一项已经去掉，提醒一次
   const gone = removedSwitchesOff(rawConfig as Record<string, unknown>)

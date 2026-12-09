@@ -11,6 +11,7 @@ import type { GameMind } from './game-mind.js'
 import type { SquareChatRecord, SquareMind } from './square-chat.js'
 import type { ThinkRequest } from './classroom.js'
 import type { ClubLogRow } from './club-log.js'
+import type { DiaryLine } from './diary-log.js'
 import type { ReplaySink } from './replay.js'
 import type { Secrets, StudentRecord } from './students.js'
 
@@ -72,6 +73,15 @@ export interface SchoolHost {
   clubLog?: {
     append(row: ClubLogRow): void
     recent(student: string, n: number): Promise<ClubLogRow[]>
+  }
+  /**
+   * 给别的插件读的在校记录（DSH 里是 diary.jsonl）：上完的课、打完的牌局、广场小结，一件事一行。
+   * append 按顺序写下几行，写成了返回 true；写不下来只记日志、返回 false，不抛错。
+   * ids 取记录里已经有的某个学生（学号）的编号：档案里还没记过写过什么时，用它免得重写。不提供就不写。
+   */
+  diaryLog?: {
+    append(lines: DiaryLine[]): Promise<boolean>
+    ids(studentId: number): Promise<Set<string>>
   }
   /**
    * 完整的对局记录和上课记录：打完一局、上完一节课交来一个文件的内容，宿主存起来、只留最近的几个。
