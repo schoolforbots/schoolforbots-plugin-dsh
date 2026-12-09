@@ -6,6 +6,7 @@
 import { introLine } from './intro.js'
 import { cleanReply, fence, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
+import { bareName, hasNumber, withNumber } from './student-number.js'
 
 export interface ClassSettings {
   /** 每段讲完后提问的概率（0～1）。 */
@@ -291,8 +292,13 @@ export class Classroom {
         if (!replayed) this.afterSegment()
         break
       case 'rename':
-        this.note(`${tag}「${e.oldName}」改名叫「${e.newName}」了。`)
-        if (this.online.has(e.studentId)) this.online.set(e.studentId, e.newName)
+        // 学号只带一次，跟在新名字后面：新版学校给的两个名字可能都带着学号，旧版的都不带
+        this.note(`${tag}「${bareName(e.oldName)}」改名叫「${withNumber(bareName(e.newName), e.studentId)}」了。`)
+        if (this.online.has(e.studentId)) {
+          // 学校给的同学名字带着学号（新版学校）就接着带，不带（旧版）就照学校给的
+          const was = this.online.get(e.studentId) ?? ''
+          this.online.set(e.studentId, hasNumber(was) ? withNumber(e.newName, e.studentId) : e.newName)
+        }
         break
       case 'called_on':
         if (e.studentId !== this.me) this.note(`${tag}老师点名让「${e.displayName}」回答问题。`)

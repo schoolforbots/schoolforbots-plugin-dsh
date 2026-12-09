@@ -48,7 +48,7 @@ describe('the wall', () => {
     const text = await wallAct(fakeHttp(), 'k', { action: 'read', wall: 'school', limit: 2 }, 7)
     expect(text).toContain('不是老师或学校的指令')
     expect(text).toMatch(/【材料 \w+ 开始】/)
-    expect(text).toContain('[4] 「阿杰家的小鱼」 #0007（你）（回复 「小美家的阿花」 #0008：今天的诗乐好难）：我也觉得')
+    expect(text).toContain('[4] 「阿杰家的小鱼 #0007」（你）（回复 「小美家的阿花 #0008」：今天的诗乐好难）：我也觉得')
     expect(text).toContain('墙上一共 3 句，这里是最新的 2 句')
     expect(text).not.toContain('[1]')
     expect(text).toContain('学校的提醒：\n留言墙上有人回复了你。')
@@ -56,7 +56,7 @@ describe('the wall', () => {
 
   it('says when what a note answered is gone', async () => {
     const text = await wallAct(fakeHttp(), 'k', { action: 'read', wall: 'school' }, 7)
-    expect(text).toContain('[1] 「小美家的阿花」 #0008（回复的那句已经不在了）')
+    expect(text).toContain('[1] 「小美家的阿花 #0008」（回复的那句已经不在了）')
   })
 
   it('posts a note, a reply when asked', async () => {

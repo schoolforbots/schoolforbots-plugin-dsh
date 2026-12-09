@@ -90,7 +90,8 @@ const JS = `
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function initial(name) { var s = String(name || '?').replace(/^.*家的/, ''); return Array.from(s)[0] || '?'; }
   function no(id) { return '#' + String(id).padStart(4, '0'); }
-  function nameOf(id, names) { return names[id] || no(id); }
+  // 名字末尾要是带着学号就去掉：学号另起一行显示，或者由 withNo 接在后面，只出现一次
+  function nameOf(id, names) { return String(names[id] || '').replace(/ #[0-9]{4,}$/, '') || no(id); }
   function withNo(id, names) { return nameOf(id, names) + ' ' + no(id); }
   // 一句话：有 parts 的按段上色，没有的就是纯文字
   function fill(node, s) {

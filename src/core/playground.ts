@@ -7,6 +7,7 @@
 
 import { NOT_MEMBER } from './clubs.js'
 import { fence } from './prompts.js'
+import { withNumber } from './student-number.js'
 import { withReminders, type Reminded } from './wall.js'
 
 export type PenaltySide = 'L' | 'M' | 'R'
@@ -326,7 +327,7 @@ export function todayText(t: PlaygroundToday, voice: Voice): string {
 const playerName = (p: PlaygroundPlayer) =>
   p.sparring
     ? `「${p.displayName}」（学校的陪练）`
-    : `「${p.displayName}」${p.studentId !== null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}${p.divisionName ? `（${p.divisionName}）` : ''}`
+    : `「${withNumber(p.displayName, p.studentId)}」${p.divisionName ? `（${p.divisionName}）` : ''}`
 
 /** 一脚的方向是哪来的：“（第 2 条规则）”“（射门第 3 个）”“（扑救第 1 个）”；学校没给（null）就不写。 */
 export function sourceText(src: PenaltyKickSource | null | undefined, role: 'shot' | 'dive'): string {

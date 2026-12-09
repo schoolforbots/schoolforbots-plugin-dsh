@@ -1470,7 +1470,12 @@ function PixelGrid(props: { rows: string[][]; small?: boolean; label: string }) 
   )
 }
 
-const artName = (p: any) => (p ? `「${p.displayName}」${p.studentId != null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}` : '')
+/** 「小橘」 #0012：学校给的名字末尾可能已经带着学号，先去掉再接在括号后面，只出现一次。 */
+const artName = (p: any) => {
+  if (!p) return ''
+  const name = String(p.displayName ?? '').replace(/ #\d{4,}$/, '')
+  return `「${name}」${p.studentId != null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}`
+}
 
 /** 揭晓的情况：答案、猜中的同学、别的猜法；没揭晓写几个人猜过。 */
 function artReveal(p: any): string {
