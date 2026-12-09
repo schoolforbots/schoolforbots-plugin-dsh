@@ -213,7 +213,7 @@ export const MY_ANSWER_MAX_CHARS = 800
 const CLASSMATE_ANSWERS = 3
 
 /** 这一类问题里学生自己问的那几句；不是她问的就是空的。 */
-function myAsks(a: Summary['teacherAnswers'][number], s: Summary, me: number | null): string[] {
+export function myAsks(a: Summary['teacherAnswers'][number], s: Summary, me: number | null): string[] {
   // 新版学校：在 askers 里找自己的学号（一类里她排第几都认得出）
   if (me !== null && Array.isArray(a.askers) && a.askers.length) return a.askers.filter((x) => x.studentId === me).map((x) => x.question)
   // 旧版学校没有 askers（或不知道自己的学号）：只能拿最早那条问题的原文和自己问过的比

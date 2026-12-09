@@ -15,6 +15,7 @@ import type { ReplaySink } from '../core/replay.js'
 import type { ReplayViewer } from './replay-viewer.js'
 import type { Secrets } from '../core/students.js'
 import type { ClubLog } from './club-log.js'
+import type { DiaryLog } from './diary-log.js'
 import type { Brain } from './brain.js'
 import type { GameRoom } from './game-room.js'
 import type { SquareLog, SquareRoom } from './square-room.js'
@@ -110,6 +111,8 @@ export interface AppDeps {
   where?: { describe(student: string): string[]; away(student: string): string | null }
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
+  /** 给别的插件读的在校记录（diary.jsonl）。 */
+  diaryLog?: DiaryLog
   /** 完整的对局记录和上课记录（club-replays/、class-replays/）。 */
   replays?: ReplaySink
   /** 上课回放的本地网页（/school replay）。 */
@@ -152,6 +155,7 @@ export function createApp(d: AppDeps) {
       log: d.log,
       rescueKey: async (s, key) => rescueKey(d.store.dir, s.studentId, key),
       ...(d.clubLog ? { clubLog: d.clubLog } : {}),
+      ...(d.diaryLog ? { diaryLog: d.diaryLog } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
       ...(d.presets || d.where
         ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }

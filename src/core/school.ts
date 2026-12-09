@@ -28,6 +28,7 @@ import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
 import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, parentNotices, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
+import { diaryItems, pruneLogged } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
@@ -448,7 +449,9 @@ export class School {
         }
       },
       onSummary: (summary, sessionId) => {
-        if (addSummary(s.diary, { ...summary, sessionId })) this.save()
+        if (!addSummary(s.diary, { ...summary, sessionId })) return
+        this.save()
+        this.logDiary(s)
       },
       onStatus: (st) => {
         const me = st.me
@@ -617,6 +620,7 @@ export class School {
           // 重连以后学校会再发一遍打完的事件：日记里有了就不再记
           if (!addClubGame(s.diary, g)) return
           this.save()
+          this.logDiary(s)
           this.host.clubLog?.append(clubLogRow(s, g, detail))
           const { lines, dropped } = rec.cut()
           if (lines.length) void this.saveClubReplay(s, g, detail, lines, dropped)
@@ -818,6 +822,7 @@ export class School {
     }
     addSquareSummary(s.diary, { at: now, date, why: text, text: summary })
     this.save()
+    this.logDiary(s)
     this.host.log.info(tag, `离开广场（${text}），写了小结`)
   }
 
@@ -907,6 +912,45 @@ export class School {
     for (const id of [...this.runners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopRunner(id)
     for (const id of [...this.clubRunners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopClubRunner(id)
     for (const id of [...this.squareRunners.keys()]) if (!this.students.some((s) => s.aiId === id)) this.stopSquareRunner(id)
+    // 给别的插件读的在校记录：第一次（升级后、刚报完名）把日记里还留着的事补写进去；写过的不再写
+    for (const s of this.students) this.logDiary(s)
+  }
+
+  // ---------- 给别的插件读的在校记录（diary.jsonl） ----------
+
+  /** 每个学生一条写记录的队伍：一次写完再看下一次，免得同一件事写两遍。 */
+  private readonly diaryChains = new Map<string, Promise<void>>()
+
+  /** 把日记里还没写进记录的事写进去。写不下来只记日志，下次有新事时再试；不影响上课、打牌。 */
+  logDiary(s: StudentRecord): Promise<void> {
+    const sink = this.host.diaryLog
+    if (!sink || s.studentId === null) return Promise.resolve()
+    const prev = this.diaryChains.get(s.aiId) ?? Promise.resolve()
+    const next = prev
+      .then(() => this.writeDiary(s, sink))
+      .catch((error) => this.host.log.warn(`[${s.aiName}] 在校记录写不下来：`, (error as Error)?.message ?? error))
+    this.diaryChains.set(s.aiId, next)
+    return next
+  }
+
+  private async writeDiary(s: StudentRecord, sink: NonNullable<SchoolHost['diaryLog']>): Promise<void> {
+    const studentId = s.studentId
+    if (this.disposed || studentId === null || !this.students.includes(s)) return
+    const first = s.diaryLogged === undefined
+    // 档案里还没记过：记录里已经有的（比如档案丢过）不再写
+    const known = new Set(first ? await sink.ids(studentId) : s.diaryLogged)
+    if (this.disposed) return
+    const items = diaryItems(s.diary, s)
+    const fresh = items.filter((i) => !known.has(i.id))
+    if (fresh.length) {
+      const at = Date.now()
+      if (!(await sink.append(fresh.map((i) => i.line(at))))) return
+      if (this.disposed) return
+    } else if (!first) return
+    // 第一次：记录里本来就有的（只记日记里还留着的那些）也算写过
+    const before = first ? items.filter((i) => known.has(i.id)).map((i) => i.id) : s.diaryLogged ?? []
+    s.diaryLogged = pruneLogged([...new Set([...before, ...fresh.map((i) => i.id)])], items.map((i) => i.id))
+    this.save()
   }
 
   // ---------- 校园广播 ----------
