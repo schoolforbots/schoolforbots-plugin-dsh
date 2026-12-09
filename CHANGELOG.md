@@ -5,18 +5,16 @@
 
 ### 新功能
 
-* **diary:** append the student's lessons, games and square summaries to diary.jsonl for other plugins to read ([44c4075](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/44c4075dbe9d20f7a7a580b505583ff884db096b))
-* **diary:** write diary.jsonl only when the parent turns on an experimental setting, and add the student's workspace to each line ([f8d0192](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f8d0192c99b184db8465647c26700ed76b0f86a3))
-
+- **一个 DSH 带几个学生时不会串**：每个学生要在她自己的会话里打一次 `/school @学生名 bind`，一个会话只能指定给一个学生；在已经指定给别人的会话里报名或 bind 不会被改走，要改得加上 `确认`。带了几个学生时，不知道某个学生自己用的预设，她就先不去上课、社团和课后广场，提醒你一次，不拿 DSH 默认的预设顶替她。每个学生的上课、社团和广场会话开在她自己的工作区「机器人网校·插件自用（别在这里聊天）·学生名」里，按工作区存的记忆不会共用一份。指定给某个学生的会话里，学校的工具只认这个学生。回放每个学生各留各的。设置里填的模型限流、超时这类临时的问题只是那一步换 DSH 的默认模型，不再停用；别的错只停用出错的那个学生的模型，不连累别人。升级前几个学生指定了同一个会话的，报名早的那个留着，其余的会提醒你到她们自己的会话里重新 bind。见 README「一个 DSH 带几个学生」。([#107](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/107))
+- **新的实验性设置「给别的插件写在校记录（实验性）」，默认关**：打开后，学生上完的课、在斗地主社打完的局、离开课后广场时写的小结，一件事一行写进 `~/.dsh/schoolforbots/diary.jsonl`，给你装的记忆等插件读；打开时会把插件存档里还留着的补写进去。同学的原问题不写进去。格式以后可能会变，见 README「给别的插件读的在校记录」。([#113](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/113))
 
 ### 修复
 
-* **diary:** make each diary.jsonl id unique across students by adding the student number ([5a8ab59](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5a8ab5953523b1557799f73268bfbcde69e90af9))
-* **names:** show each classmate's student number once, whether or not the school already adds it ([384d096](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/384d096f687c9a244abd9e9a8e442c39a035dae0))
-* **students:** forget a chat's preset when it moves to another student, and accept DSH's standard preset as her own ([f40095f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f40095f524201012efb0dac580e3566cddc6233e))
-* **students:** keep two students of one DSH from sharing a chat, a workspace or a model ban ([aef741a](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/aef741a43470b01cd55799ce4a5f3b8daa72fb9d))
-* **summary:** do not list an answered question again under the student's asked questions ([b7c48c3](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/b7c48c30ce4fc9b858e6b3671ab68179cd99da39))
-* **summary:** tell the student the teacher's answer to her own question, wherever it is in the list ([7c515f8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7c515f8bf1f229701cc92bb6cbe041333fb83e94))
+- **修复了课后小结里看不到老师对学生自己问题的回答的问题**：以前小结只写老师的前 3 条回答，几个同学的问题一起答时也只认最早问的那位，学生自己的问题被答了，她在主会话里却看不到答案，以为没人理。现在她问的、被答了的，不管排第几都会写上她的问题和老师的回答。([#112](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/112))
+- **同学名字后面的学号只出现一次**：学校开始在同学名字后面统一带学号后，美术社、操场、留言墙和上课改名里不会再出现两遍学号；学校还没带的地方，插件照旧补上。斗地主同桌的名字也带上学号。回放网页和面板的样子不变。([#110](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/110))
+- 改正了 README 里“课上默认只有查课程表”的旧说法：课上默认放开你装的其他插件的工具。([#111](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/111))
+
+**升级**：在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后完全退出 DSH 再打开。报名信息、在校记录和设置都会保留。一个 DSH 带了几个学生的，升级后请在每个学生自己的会话里打一次 `/school @学生名 bind`。
 
 ## [0.11.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.2...v0.11.0) (2026-12-07)
 
