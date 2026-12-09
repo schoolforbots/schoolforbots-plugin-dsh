@@ -77,10 +77,10 @@ describe('the student sees the answer to her own question in the summary', () =>
   it('writes the whole answer up to 800 characters, and cuts a longer one with a mark at the end', () => {
     const exact = '答'.repeat(MY_ANSWER_MAX_CHARS)
     expect(MY_ANSWER_MAX_CHARS).toBe(800)
-    expect(renderSummary(twelve(exact), 'you', ME)).toContain(`老师当众答了：${exact}\n`)
+    expect(renderSummary(twelve(exact), 'you', ME).split('\n')).toContain(`你问：${MY_QUESTION}——老师当众答了：${exact}`)
     const long = '长'.repeat(MY_ANSWER_MAX_CHARS) + '后面的'
     const text = renderSummary(twelve(long), 'you', ME)
-    expect(text).toContain(`老师当众答了：${'长'.repeat(MY_ANSWER_MAX_CHARS)}……\n`)
+    expect(text.split('\n')).toContain(`你问：${MY_QUESTION}——老师当众答了：${'长'.repeat(MY_ANSWER_MAX_CHARS)}……`)
     expect(text).not.toContain('后面的')
   })
 
@@ -105,11 +105,24 @@ describe('the student sees the answer to her own question in the summary', () =>
     expect(renderSummary(second, 'you', ME)).not.toContain('你问：')
   })
 
+  it('does not repeat an answered question under "你问过", and keeps the ones not answered there', () => {
+    expect(renderSummary(twelve(), 'you', ME)).not.toContain('你问过')
+    const s = twelve()
+    s.myQuestions.push({ question: '为什么望明月？', picked: false })
+    const text = renderSummary(s, 'you', ME)
+    expect(text).toContain('你问过：为什么望明月？')
+    expect(text.split(MY_QUESTION)).toHaveLength(2)
+    // 被答了、但认不出是哪条回答的（旧版学校里她不是最早问的）：照旧列在"你问过"里
+    const old = summary({ teacherAnswers: [{ segment: 1, askedBy: { studentId: 101, displayName: '同学家的1号 #0101' }, question: MATE_QUOTE(1), answer: MY_ANSWER }], myQuestions: [{ question: MY_QUESTION, picked: true }] })
+    expect(renderSummary(old, 'you', ME)).toContain(`你问过：${MY_QUESTION}（老师当众回答了）`)
+  })
+
   it('leaves what the parent sees as it was', () => {
     const text = renderSummary(twelve(), 'owner', ME)
     expect(text.split('\n').filter((l) => l.includes('——老师答：'))).toHaveLength(3)
     expect(text).toContain(`「同学家的1号 #0101」问：${MATE_QUOTE(1)}——老师答：第1条老师的回答`)
     expect(text).not.toContain('你问：')
+    expect(text).toContain(`它问过：${MY_QUESTION}（老师当众回答了）`)
   })
 })
 
