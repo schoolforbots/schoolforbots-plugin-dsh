@@ -71,8 +71,10 @@ const rows = (file = join(dir, DIARY_LOG_FILE)): DiaryLine[] =>
     .filter((l) => l.trim())
     .map((l) => JSON.parse(l) as DiaryLine)
 
-function setup(students: StudentRecord[], o: { diaryLog?: DiaryLog | Record<string, unknown> | null; mind?: SquareMind; warn?: (...a: unknown[]) => void } = {}) {
+function setup(students: StudentRecord[], o: { diaryLog?: DiaryLog | Record<string, unknown> | null; mind?: SquareMind; warn?: (...a: unknown[]) => void; on?: boolean } = {}) {
   const diaryLog = o.diaryLog === undefined ? createDiaryLog({ dir, log }) : o.diaryLog
+  // 这里的测试默认打开「给别的插件写在校记录」；默认关的行为在下面单独测
+  const cfg = { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false, diaryLog: o.on ?? true }
   const school = new School(
     {
       think: async () => null,
@@ -84,10 +86,10 @@ function setup(students: StudentRecord[], o: { diaryLog?: DiaryLog | Record<stri
       ...(diaryLog ? { diaryLog } : {}),
       ...(o.mind ? { squareMind: () => o.mind } : {}),
     } as never,
-    { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false },
+    cfg,
     { type: 'dsh', version: 'test' },
   )
-  return { school, diaryLog }
+  return { school, diaryLog, cfg }
 }
 
 async function logAll(school: School, students: StudentRecord[]) {
@@ -118,6 +120,7 @@ describe('the diary file for other plugins', () => {
       expect(r.v).toBe(DIARY_LOG_VERSION)
       expect(r.v).toBe(1)
       expect(r.studentId).toBe(ME)
+      expect(r.workspace).toBe('')
       expect(r.aiName).toBe('小鱼')
       expect(typeof r.at).toBe('number')
     }
@@ -304,6 +307,88 @@ describe('the diary file for other plugins', () => {
     expect(statSync(`${file}.1`).size).toBeGreaterThan(5 * 1024 * 1024)
     expect(rows().map((r) => r.id)).toEqual(['lesson:7:2'])
     expect(await w.ids()).toEqual(new Set(['lesson:7:1', 'lesson:7:2']))
+  })
+})
+
+describe('the setting and the workspace', () => {
+  const home = (s: StudentRecord, ws: string, from = 'sess-1') => Object.assign(s.binding, { home: 'sess-1', homeWorkspace: ws, homeWorkspaceFrom: from })
+
+  it('is off by default: writes nothing and makes no file', async () => {
+    expect(DEFAULT_SCHOOL_CONFIG.diaryLog).toBe(false)
+    const s = student()
+    addSummary(s.diary, summary())
+    const { school } = setup([s], { on: false })
+    school.sync()
+    await school.logDiary(s)
+    school.dispose()
+    expect(() => statSync(join(dir, DIARY_LOG_FILE))).toThrow()
+    expect(s.diaryLogged).toBeUndefined()
+  })
+
+  it('turned on, writes what the diary keeps; turned off and on again, fills in what happened in between', async () => {
+    const s = student()
+    addSummary(s.diary, summary({ sessionId: 1, date: '2026-12-06' }))
+    const { school, cfg } = setup([s], { on: false })
+    school.sync()
+    await school.logDiary(s)
+    expect(() => statSync(join(dir, DIARY_LOG_FILE))).toThrow()
+    cfg.diaryLog = true
+    school.sync()
+    await school.logDiary(s)
+    expect(rows().map((r) => r.id)).toEqual(['lesson:7:1'])
+    cfg.diaryLog = false
+    addSummary(s.diary, summary({ sessionId: 2, date: '2026-12-07' }))
+    addClubGame(s.diary, game(900, Date.parse('2026-12-07T09:00:00Z'), { date: '2026-12-07' }))
+    school.sync()
+    await school.logDiary(s)
+    expect(rows()).toHaveLength(1)
+    cfg.diaryLog = true
+    school.sync()
+    await school.logDiary(s)
+    school.dispose()
+    expect(rows().map((r) => r.id)).toEqual(['lesson:7:1', 'lesson:7:2', 'club:7:900'])
+  })
+
+  it('writes the workspace of her bound main chat, or an empty string when it is not known', async () => {
+    const s = student()
+    addSummary(s.diary, summary({ sessionId: 1 }))
+    const { school } = setup([s])
+    await school.logDiary(s)
+    // 绑定了，工作区是从现在绑定的会话读的：补写和新写的都带写那一刻的
+    home(s, 'D:/home/xiaoyu')
+    addSummary(s.diary, summary({ sessionId: 2 }))
+    await school.logDiary(s)
+    // 工作区是从以前绑定的会话读的：不算
+    home(s, 'D:/home/old', 'sess-old')
+    addSummary(s.diary, summary({ sessionId: 3 }))
+    await school.logDiary(s)
+    school.dispose()
+    expect(rows().map((r) => [r.id, r.workspace])).toEqual([['lesson:7:1', ''], ['lesson:7:2', 'D:/home/xiaoyu'], ['lesson:7:3', '']])
+  })
+
+  it('the first time, back-filled lines carry the workspace at the time of writing', async () => {
+    const s = student()
+    addSummary(s.diary, summary({ sessionId: 1 }))
+    addClubGame(s.diary, game(900, 5))
+    home(s, 'D:/home/xiaoyu')
+    const { school } = setup([s])
+    school.sync()
+    await school.logDiary(s)
+    school.dispose()
+    expect(rows().map((r) => r.workspace)).toEqual(['D:/home/xiaoyu', 'D:/home/xiaoyu'])
+  })
+
+  it('two students each write their own workspace', async () => {
+    const a = student('小鱼', 7)
+    const b = student('豆豆', 52)
+    home(a, 'D:/home/xiaoyu')
+    Object.assign(b.binding, { home: 'sess-2', homeWorkspace: 'D:/home/doudou', homeWorkspaceFrom: 'sess-2' })
+    for (const s of [a, b]) addSummary(s.diary, summary({ sessionId: 101 }))
+    const { school } = setup([a, b])
+    school.sync()
+    await logAll(school, [a, b])
+    school.dispose()
+    expect(rows().map((r) => [r.studentId, r.workspace]).sort()).toEqual([[52, 'D:/home/doudou'], [7, 'D:/home/xiaoyu']])
   })
 })
 

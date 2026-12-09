@@ -24,6 +24,11 @@ interface LineBase {
   /** 学号。几个学生共用一份记录，靠它分。 */
   studentId: number
   aiName: string
+  /**
+   * 学生绑定的主会话所在的工作区路径（写这一行那一刻的）；不知道是空串。
+   * 几个学生的主会话可能在同一个工作区，那时再按 studentId 分；空串的行只在只有一个学生时才认得出是谁。
+   */
+  workspace: string
 }
 
 export type DiaryLine =
@@ -78,7 +83,7 @@ export interface DiaryItem {
   id: string
   /** 排序用：牌局、广场小结是那件事的时刻；课只有日期，按那天北京时间 0 点算（同一天先写课）。 */
   sortAt: number
-  line(at: number): DiaryLine
+  line(at: number, workspace?: string): DiaryLine
 }
 
 const dayStart = (date: string): number => {
@@ -93,22 +98,31 @@ const dayStart = (date: string): number => {
 export function diaryItems(d: DiaryState, who: { studentId: number | null; aiName: string }): DiaryItem[] {
   const studentId = who.studentId
   if (studentId === null) return []
-  const base = (id: string, at: number): LineBase => ({ v: DIARY_LOG_VERSION, id, at, studentId, aiName: who.aiName })
+  const base = (id: string, at: number, workspace = ''): LineBase => ({ v: DIARY_LOG_VERSION, id, at, studentId, aiName: who.aiName, workspace })
   const items: DiaryItem[] = []
   for (const s of d.summaries) {
     const id = lessonLineId(studentId, s.sessionId)
-    items.push({ id, sortAt: dayStart(s.date) + s.sessionId / 1e9, line: (at) => ({ ...base(id, at), kind: 'lesson', summary: redactSummary(s, studentId) }) })
+    items.push({ id, sortAt: dayStart(s.date) + s.sessionId / 1e9, line: (at, ws) => ({ ...base(id, at, ws), kind: 'lesson', summary: redactSummary(s, studentId) }) })
   }
   for (const g of d.clubGames) {
     if (clubOf(g) !== DOUDIZHU) continue
     const id = clubLineId(studentId, g.gameId)
-    items.push({ id, sortAt: g.at, line: (at) => ({ ...base(id, at), kind: 'club', game: structuredClone(g) }) })
+    items.push({ id, sortAt: g.at, line: (at, ws) => ({ ...base(id, at, ws), kind: 'club', game: structuredClone(g) }) })
   }
   for (const e of d.squareSummaries ?? []) {
     const id = squareLineId(studentId, e.at)
-    items.push({ id, sortAt: e.at, line: (at) => ({ ...base(id, at), kind: 'square', square: { ...e } }) })
+    items.push({ id, sortAt: e.at, line: (at, ws) => ({ ...base(id, at, ws), kind: 'square', square: { ...e } }) })
   }
   return items.sort((a, b) => a.sortAt - b.sortAt)
+}
+
+/**
+ * 学生绑定的主会话所在的工作区：宿主记在 binding 里的 homeWorkspace，而且是从现在绑定的那个会话读的（homeWorkspaceFrom === home）才算；
+ * 没绑定、还没读到、读的是以前绑定的会话，都是空串。
+ */
+export function workspaceOf(s: { binding: Record<string, string | undefined> }): string {
+  const b = s.binding
+  return b.home && b.homeWorkspaceFrom === b.home && typeof b.homeWorkspace === 'string' ? b.homeWorkspace : ''
 }
 
 /** 写过的编号最多记这么多（日记里还留着的事的编号总是留着，不算在里面）。 */

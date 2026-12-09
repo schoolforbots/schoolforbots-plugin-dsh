@@ -51,7 +51,7 @@ describe('setting descriptions', () => {
   const all = fields()
 
   it('reads every field of the panel', () => {
-    expect(all.length).toBe(33)
+    expect(all.length).toBe(34)
   })
 
   it('uses the same text in the panel and in the DSH config', () => {
@@ -63,7 +63,8 @@ describe('setting descriptions', () => {
   })
 
   it('does not name a club or use a game word in settings that are not one club\'s own', () => {
-    for (const f of all.filter((x) => x.group !== '古诗词社')) {
+    // 给别的插件写在校记录：说明的是这份记录里写了哪几样（只有斗地主社的局），照家长定的说法写
+    for (const f of all.filter((x) => x.group !== '古诗词社' && x.key !== 'diaryLog')) {
       for (const w of GAME_WORDS) {
         expect(`${f.label} ${f.help}`, `${f.key}: ${w}`).not.toContain(w)
         const line = new RegExp(`^\\s+${f.key}: live\\(.*\\.description\\('(.*)'\\),$`, 'm').exec(dsh)![1]!
@@ -105,7 +106,7 @@ describe('setting descriptions', () => {
     // 源码里写的是 \n 两个字符；关闭：、留空：、填错：、调小：、取值范围：、后面的选「…」：和（选项值：每条另起一行
     const part = /(?<!^|\\n)(关闭：|留空：|填错：|调小：|取值范围：|选「[^」]*」：|（选项值：)/
     const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
-    expect(descriptions.length).toBe(36)
+    expect(descriptions.length).toBe(37)
     for (const f of all) {
       expect(f.help, f.key).not.toMatch(part)
       expect(f.help, f.key).not.toMatch(/\\n(\\n|$)|^\\n/)

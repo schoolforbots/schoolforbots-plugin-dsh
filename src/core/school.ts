@@ -28,7 +28,7 @@ import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
 import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, parentNotices, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
-import { diaryItems, pruneLogged } from './diary-log.js'
+import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
@@ -109,6 +109,8 @@ export interface SchoolConfig {
   memoryAccess: boolean
   /** 放学备注：开着时，机器人的主人亲手发消息时插件主动附上没讲过的学校经历。默认关。 */
   memoryNote: boolean
+  /** 给别的插件写在校记录（diary.jsonl，实验性）：上完的课、打完的牌局、广场小结。默认关：关着时一行都不写。 */
+  diaryLog: boolean
   /** 主会话里的学校状态：机器人的主人亲手发消息时附上此刻在学校做什么、没提过的牌局结果。默认开。 */
   statusNote: boolean
   /** 课外活动（school_play）在所有会话里都能用，不只是机器人的主人亲手发消息的。默认关。 */
@@ -144,6 +146,7 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   clubReactChance: DEFAULT_CLUB_SETTINGS.reactChance,
   memoryAccess: true,
   memoryNote: false,
+  diaryLog: false,
   statusNote: true,
   playEverywhere: true,
   clubSessionKeep: 3,
@@ -924,7 +927,7 @@ export class School {
   /** 把日记里还没写进记录的事写进去。写不下来只记日志，下次有新事时再试；不影响上课、打牌。 */
   logDiary(s: StudentRecord): Promise<void> {
     const sink = this.host.diaryLog
-    if (!sink || s.studentId === null) return Promise.resolve()
+    if (!sink || !this.cfg.diaryLog || s.studentId === null) return Promise.resolve()
     const prev = this.diaryChains.get(s.aiId) ?? Promise.resolve()
     const next = prev
       .then(() => this.writeDiary(s, sink))
@@ -935,7 +938,7 @@ export class School {
 
   private async writeDiary(s: StudentRecord, sink: NonNullable<SchoolHost['diaryLog']>): Promise<void> {
     const studentId = s.studentId
-    if (this.disposed || studentId === null || !this.students.includes(s)) return
+    if (this.disposed || !this.cfg.diaryLog || studentId === null || !this.students.includes(s)) return
     const first = s.diaryLogged === undefined
     // 档案里还没记过：记录里已经有的（比如档案丢过）不再写
     const known = new Set(first ? await sink.ids() : s.diaryLogged)
@@ -944,7 +947,9 @@ export class School {
     const fresh = items.filter((i) => !known.has(i.id))
     if (fresh.length) {
       const at = Date.now()
-      if (!(await sink.append(fresh.map((i) => i.line(at))))) return
+      // 这一行写的是写的那一刻她在哪个工作区（补写的也一样）
+      const workspace = workspaceOf(s)
+      if (!(await sink.append(fresh.map((i) => i.line(at, workspace))))) return
       if (this.disposed) return
     } else if (!first) return
     // 第一次：记录里本来就有的（只记日记里还留着的那些）也算写过
