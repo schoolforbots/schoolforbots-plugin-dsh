@@ -240,7 +240,7 @@ function makeSummary(s: Student): Summary & { sessionId: number } {
     teacher: { name: TEACHER },
     lesson: { subject: LESSON.subject, title: LESSON.title, segments: LESSON.gists.map((gist, i) => ({ index: i + 1, gist })) },
     weekTitles: [],
-    teacherAnswers: picked.slice(0, 3).map((q) => ({ segment: q.segment, askedBy: { studentId: q.studentId, displayName: q.name }, question: q.text, answer: '模板回答：这个问题问得好，课本上说法不一，大家都可以有自己的理解。' })),
+    teacherAnswers: picked.slice(0, 3).map((q) => ({ segment: q.segment, askedBy: { studentId: q.studentId, displayName: q.name }, question: q.text, askers: [{ studentId: q.studentId, displayName: q.name, question: q.text }], answer: '模板回答：这个问题问得好，课本上说法不一，大家都可以有自己的理解。' })),
     myQuestions: myQuestions.get(s.studentId) ?? [],
     calledOn: calledOn.get(s.studentId) ?? null,
     chattedWith: [...(chatted.get(s.studentId) ?? [])].map((id) => MATES.find((m) => m.studentId === id)!).filter(Boolean),

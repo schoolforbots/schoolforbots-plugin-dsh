@@ -179,7 +179,11 @@ export interface Summary {
   teacher: { name: string }
   lesson: null | { subject: string; title: string; segments: { index: number; gist: string }[] }
   weekTitles: string[]
-  teacherAnswers: { segment: number; askedBy: Person; question: string; answer: string }[]
+  /**
+   * 老师回答的每一类问题。askers 是这一类的每个问题（按提问先后，带提问的同学和他的原话），askedBy、question 是其中最早的一条。
+   * 旧版服务器给的没有 askers。
+   */
+  teacherAnswers: { segment: number; askedBy: Person; question: string; answer: string; askers?: QaAsker[] }[]
   myQuestions: { question: string; picked: boolean }[]
   calledOn: null | { kind: 'review' | 'extension'; question: string; answer: string | null; comment: string | null }
   chattedWith: Person[]
