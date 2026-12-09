@@ -4,7 +4,9 @@
 // - 座位：整节课里出现过的学生都给一个座位（按第一次出现的先后），不在线的变淡。
 // - 只用记录里本来就有的东西：私聊只有自己参与的，别人之间的悄悄话本来就收不到。
 // - 形象：welcome、presence、roster 里的同学带着（连上来时的样子，课中改了下节课才变），取第一次看到的。
+// - 名字：新版学校给的同学名字末尾带着学号，回放把学号另起一行显示，所以座位和插件拼的话里的名字先去掉学号。
 import { lookOf, type Look } from './avatar.js'
+import { bareName } from './student-number.js'
 
 export interface ReplaySeat {
   studentId: number
@@ -81,7 +83,7 @@ function summaryText(s: Msg): string {
   const call = s.calledOn as { question?: string; answer?: string | null; comment?: string | null } | null | undefined
   if (call) lines.push(`被点名：${str(call.question)}${call.answer ? `\n回答：${call.answer}` : '（没回答）'}${call.comment ? `\n老师说：${call.comment}` : ''}`)
   const mates = (s.chattedWith as { displayName?: string }[] | undefined) ?? []
-  if (mates.length) lines.push(`聊过天的同学：${mates.map((p) => str(p.displayName)).join('、')}`)
+  if (mates.length) lines.push(`聊过天的同学：${mates.map((p) => bareName(str(p.displayName))).join('、')}`)
   for (const c of (s.criticisms as { text?: string }[] | undefined) ?? []) lines.push(`批评：${str(c.text)}`)
   if (s.cutShort) lines.push('这节课提前结束了。')
   return lines.join('\n')
@@ -102,7 +104,7 @@ export function buildClassReplay(rows: unknown[]): ClassReplay {
     if (id === null) return
     const look = lookOf(person)
     const s = seats.get(id)
-    if (!s) seats.set(id, { studentId: id, name: str(name) || `#${id}`, self: id === me, ...(look ? { look } : {}) })
+    if (!s) seats.set(id, { studentId: id, name: bareName(str(name)) || `#${id}`, self: id === me, ...(look ? { look } : {}) })
     else if (look && !s.look) s.look = look
   }
 
@@ -246,7 +248,7 @@ export function buildClassReplay(rows: unknown[]): ClassReplay {
             const id = num(e.studentId)
             // 点自己的名：学校另外私下发了题目（called_on），那一步再说
             if (id !== null && id === me) break
-            teacherSays(`请「${str(e.displayName)}」回答问题。`, '点名', { kind: 'class' }, id)
+            teacherSays(`请「${bareName(str(e.displayName))}」回答问题。`, '点名', { kind: 'class' }, id)
             break
           }
           case 'answer': {
@@ -266,8 +268,8 @@ export function buildClassReplay(rows: unknown[]): ClassReplay {
           }
           case 'rename': {
             const id = num(e.studentId)
-            if (id !== null) pending.push({ kind: 'rename', studentId: id, name: str(e.newName) })
-            school(`「${str(e.oldName)}」改名叫「${str(e.newName)}」了。`, '改名')
+            if (id !== null) pending.push({ kind: 'rename', studentId: id, name: bareName(str(e.newName)) })
+            school(`「${bareName(str(e.oldName))}」改名叫「${bareName(str(e.newName))}」了。`, '改名')
             break
           }
           case 'roster': {

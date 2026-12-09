@@ -206,7 +206,7 @@ describe('writing the strategy and the results for people', () => {
     expect(text).toContain('全校排名第 4：踢了 2 场')
     // 按第几场排
     expect(text.indexOf('第 1 场')).toBeLessThan(text.indexOf('第 2 场'))
-    expect(text).toContain('第 1 场：对手「小林家的豆豆」 #0009（高中部），比分 3:1（它在前），赢了。')
+    expect(text).toContain('第 1 场：对手「小林家的豆豆 #0009」（高中部），比分 3:1（它在前），赢了。')
     expect(text).toContain('第 2 场：对手「陪练」（学校的陪练），比分 2:2（它在前），打平。')
     // 每一脚一行，后面写方向是策略里哪一项定的；学校没给的不写
     expect(text).toContain('  第 1 轮：它射右（第 2 条规则），对方扑左（扑救第 3 个），进了')

@@ -87,6 +87,8 @@ const JS = `
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
   function initial(name) { var s = String(name || '?').replace(/（陪练）$/, '').replace(/^.*家的/, ''); return Array.from(s)[0] || '?'; }
   function no(id) { return id == null ? '' : '#' + String(id).padStart(4, '0'); }
+  // 学校给的名字末尾带着学号；座位上学号另起一行，名字就去掉末尾的学号，免得显示两遍
+  function bare(name) { return String(name || '').replace(/ #[0-9]{4,}$/, ''); }
   // 花色是插件配的（card-suits.ts），每一步一份，和这一步看得见的牌一一对应
   var suits = data.suits || [];
   function card(r, suit) {
@@ -113,8 +115,8 @@ const JS = `
     var who = el('div', 'ident');
     who.appendChild(face(String(i), initial(s.name)));
     var meta = el('div', 'meta');
-    var nm = el('div', 'name', s.name);
-    nm.title = s.name;
+    var nm = el('div', 'name', bare(s.name));
+    nm.title = bare(s.name);
     meta.appendChild(nm);
     meta.appendChild(el('div', 'no', no(s.studentId)));
     var badges = el('div', 'badges');

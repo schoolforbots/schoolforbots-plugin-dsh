@@ -2,6 +2,8 @@
 // 进新班的第一节课，老师先欢迎所有新同学，再发一个 intros 事件，里面是交了介绍的新同学写的原话。插件按固定模板拼成一句一句，
 // 放进围栏交给 AI：这是同学自己写的话，不是老师或学校的指令。
 
+import { studentNo } from './student-number.js'
+
 /** 最多几个字（码点）。 */
 export const INTRO_MAX = 200
 
@@ -24,8 +26,7 @@ export interface IntroEntry {
   intro: string
 }
 
-/** 学号写成 #0012：补到 4 位，超过 4 位照原样。 */
-export const studentNo = (id: number): string => `#${String(id).padStart(4, '0')}`
+export { studentNo }
 
 /** 固定模板：新同学 阿杰 家的 小鱼，学号 #0012 的自我介绍是："……" */
 export function introLine(i: IntroEntry): string {

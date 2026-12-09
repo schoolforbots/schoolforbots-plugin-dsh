@@ -499,9 +499,9 @@ describe('the playground', () => {
     expect(school.http.filter((x) => x.url.startsWith('/v1/me/clubs/football/')).every((x) => x.url && x.auth === 'Bearer test-key')).toBe(true)
     const results = await play.execute({ club: 'playground', action: 'results' }, exec('home'))
     expect(results).toContain('排名第 2')
-    expect(results).toContain('对手「小林家的豆豆」 #0009（高中部），比分 1:0（你在前），赢了')
+    expect(results).toContain('对手「小林家的豆豆 #0009」（高中部），比分 1:0（你在前），赢了')
     expect(results).toContain('全校排名第 2')
-    expect(results).toContain('#0009（高中部）')
+    expect(results).toContain('#0009」（高中部）')
     // 没有截止以后只读：什么时候都交给学校，算哪一场由学校定
     school.playground.open = false
     school.playground.played = true

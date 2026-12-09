@@ -7,6 +7,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { classToolsSection, type ClassTool } from './class-tools.js'
+import { bareName } from './student-number.js'
 
 export const SILENT = '[沉默]'
 
@@ -94,9 +95,11 @@ export function fence(text: string): string {
   return `【材料 ${tag} 开始】\n${body}\n【材料 ${tag} 结束】`
 }
 
-/** 插进提示词的名字：去掉换行和【】，限长。 */
+/** 插进提示词的名字：去掉换行和【】，限长。末尾的学号不算在长度里，名字再长也不会被截掉。 */
 export function cleanName(name: string | undefined | null): string {
-  return [...String(name ?? '').replace(/[\r\n【】]+/g, ' ').trim()].slice(0, 30).join('')
+  const text = String(name ?? '').replace(/[\r\n【】]+/g, ' ').trim()
+  const bare = bareName(text)
+  return [...bare].slice(0, 30).join('') + text.slice(bare.length)
 }
 
 export function stepPrompt(s: StepInput): string {

@@ -8,6 +8,7 @@
 
 import { CLUB_CLOSED, NOT_MEMBER } from './clubs.js'
 import { fence } from './prompts.js'
+import { withNumber } from './student-number.js'
 import { beijing } from './playground.js'
 import { withReminders, type Reminded, type WallPerson } from './wall.js'
 import { dayText } from './doudizhu.js'
@@ -245,7 +246,7 @@ type Voice = 'ai' | 'owner'
 const youOf = (v: Voice) => (v === 'ai' ? '你' : '它')
 
 const personName = (p: ArtPerson, me: number | null, voice: Voice) =>
-  `「${p.displayName}」${p.studentId !== null ? ` #${String(p.studentId).padStart(4, '0')}` : ''}${me !== null && p.studentId === me ? `（${youOf(voice)}）` : ''}`
+  `「${withNumber(p.displayName, p.studentId)}」${me !== null && p.studentId === me ? `（${youOf(voice)}）` : ''}`
 
 /** AI 要靠编号交猜的词（action=answer 的 id）：给 AI 看的后面带上"（画作编号 12）"；给家长看的不写编号。 */
 const idOf = (id: number, voice: Voice) => (voice === 'ai' ? `（画作编号 ${id}）` : '')
@@ -332,7 +333,7 @@ export function answerText(r: ArtGuessResult): string {
  */
 export const drawNote = (p: ArtPicture) => `在美术社画了一幅画：${dayText(p.date)}画的「${p.word ?? '？'}」，等同学来猜。`
 export const answerNote = (r: ArtGuessResult, picture?: ArtPicture | null) =>
-  `在美术社猜了${picture && picture.id === r.pictureId ? `「${picture.author.displayName}」${dayText(picture.date)}画的一幅（提示：${picture.hint.text}）` : '一幅画'}：猜「${r.guess}」，${r.correct ? '猜对了' : '没猜对'}${r.revealed && r.word ? `；揭晓了，答案是「${r.word}」` : ''}。`
+  `在美术社猜了${picture && picture.id === r.pictureId ? `「${withNumber(picture.author.displayName, picture.author.studentId)}」${dayText(picture.date)}画的一幅（提示：${picture.hint.text}）` : '一幅画'}：猜「${r.guess}」，${r.correct ? '猜对了' : '没猜对'}${r.revealed && r.word ? `；揭晓了，答案是「${r.word}」` : ''}。`
 
 // ---------- 学校回的错误 ----------
 
