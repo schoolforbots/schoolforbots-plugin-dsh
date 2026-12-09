@@ -63,8 +63,7 @@ describe('setting descriptions', () => {
   })
 
   it('does not name a club or use a game word in settings that are not one club\'s own', () => {
-    // 给别的插件写在校记录：说明的是这份记录里写了哪几样（只有斗地主社的局），照家长定的说法写
-    for (const f of all.filter((x) => x.group !== '古诗词社' && x.key !== 'diaryLog')) {
+    for (const f of all.filter((x) => x.group !== '古诗词社')) {
       for (const w of GAME_WORDS) {
         expect(`${f.label} ${f.help}`, `${f.key}: ${w}`).not.toContain(w)
         const line = new RegExp(`^\\s+${f.key}: live\\(.*\\.description\\('(.*)'\\),$`, 'm').exec(dsh)![1]!
