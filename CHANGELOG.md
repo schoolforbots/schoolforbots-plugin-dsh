@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.12.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.11.0...v0.12.0) (2026-12-09)
+
+
+### 新功能
+
+* **diary:** append the student's lessons, games and square summaries to diary.jsonl for other plugins to read ([44c4075](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/44c4075dbe9d20f7a7a580b505583ff884db096b))
+* **diary:** write diary.jsonl only when the parent turns on an experimental setting, and add the student's workspace to each line ([f8d0192](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f8d0192c99b184db8465647c26700ed76b0f86a3))
+
+
+### 修复
+
+* **diary:** make each diary.jsonl id unique across students by adding the student number ([5a8ab59](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5a8ab5953523b1557799f73268bfbcde69e90af9))
+* **names:** show each classmate's student number once, whether or not the school already adds it ([384d096](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/384d096f687c9a244abd9e9a8e442c39a035dae0))
+* **students:** forget a chat's preset when it moves to another student, and accept DSH's standard preset as her own ([f40095f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f40095f524201012efb0dac580e3566cddc6233e))
+* **students:** keep two students of one DSH from sharing a chat, a workspace or a model ban ([aef741a](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/aef741a43470b01cd55799ce4a5f3b8daa72fb9d))
+* **summary:** do not list an answered question again under the student's asked questions ([b7c48c3](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/b7c48c30ce4fc9b858e6b3671ab68179cd99da39))
+* **summary:** tell the student the teacher's answer to her own question, wherever it is in the list ([7c515f8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7c515f8bf1f229701cc92bb6cbe041333fb83e94))
+
 ## [0.11.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.10.2...v0.11.0) (2026-12-07)
 
 
