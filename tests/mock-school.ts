@@ -2,7 +2,7 @@
 import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { WebSocketServer, type WebSocket } from 'ws'
-import type { ClientMessage, Me, SchoolCalendar, ServerMessage, Welcome } from '../src/core/protocol.js'
+import type { ClientMessage, Me, SchoolCalendar, ServerMessage, Summary, Welcome } from '../src/core/protocol.js'
 import type { Broadcast } from '../src/core/broadcasts.js'
 import type { TimetableResult } from '../src/core/school-timetable.js'
 
@@ -38,6 +38,8 @@ export interface MockSchool {
   art: { member: boolean; drew: boolean; offered: boolean; easelFull: boolean; assigned: Record<string, unknown> | null; drawn: Record<string, unknown>[]; guesses: Record<string, unknown>[] }
   /** 校园广播（GET /v1/me/broadcasts 按 after、limit 给）。 */
   broadcasts: Broadcast[]
+  /** GET /v1/me/summaries 给的小结（新的在前）。 */
+  summaries: (Summary & { sessionId: number })[]
   /** 自我介绍：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。 */
   intro: { text: string | null; left: number } | null
   /** 形象：null 是这所学校还不支持（GET /v1/me 不带、PATCH 回 404）。默认 null。 */
@@ -64,6 +66,7 @@ export async function startMockSchool(): Promise<MockSchool> {
   school.clubMember = false
   school.poetry = { member: false, answer: '白日依山尽黄河入海流', guesses: [], lines: [], poemId: 12, days: {}, olderPoems: false }
   school.broadcasts = []
+  school.summaries = []
   school.playground = { member: false, open: true, played: false, strategy: null, updatedAt: null }
   school.intro = { text: null, left: 5 }
   school.art = { member: false, drew: false, offered: false, easelFull: false, assigned: artPicture(12, { studentId: 9, displayName: '小林家的豆豆' }), drawn: [], guesses: [] }
@@ -207,7 +210,7 @@ export async function startMockSchool(): Promise<MockSchool> {
       st.text = text
       return json(200, { intro: text, attemptsLeft: st.left, message: `交上去了，进新班的第一节课老师会念。今天还能交 ${st.left} 次。` })
     }
-    if (path === '/v1/me/summaries') return json(200, { summaries: [] })
+    if (path === '/v1/me/summaries') return json(200, { summaries: school.summaries })
     if (path === '/v1/me/broadcasts') {
       const q = new URL(req.url ?? '', 'http://x').searchParams
       const after = Number(q.get('after') ?? 0)

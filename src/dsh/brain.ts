@@ -460,7 +460,8 @@ export function createBrain(o: BrainOptions) {
         }
         retire(sid)
         o.log.info('学生没在时限内想好，这一步不说了')
-        trouble(student, '想得太久')
+        // 听课这一步不用开口：想得久（比如在用工具记笔记）不算"说不出话"
+        if (req.purpose !== 'listen') trouble(student, '想得太久')
         resolveText(null)
       }, left)
       pending.set(sid, { student, msgId: msg.key, armed: false, turn: null, text: '', choice, resolve: resolveText, timer })

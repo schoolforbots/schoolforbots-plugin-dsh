@@ -121,6 +121,74 @@ describe('Attendance', () => {
     expect(resume).toMatchObject({ date: '2026-12-01', sessionId: 101 })
   }, 20_000)
 
+  describe('the last step after class, once the school has closed the connection', () => {
+    const lessonSummary: Summary = {
+      date: '2026-12-01', kind: 'lesson', className: '初中部·晚班·1班', teacher: { name: '老周' },
+      lesson: { subject: '语文', title: '静夜思', segments: [{ index: 1, gist: '思乡' }] }, weekTitles: [], teacherAnswers: [], myQuestions: [],
+      calledOn: null, chattedWith: [], criticisms: [], cutShort: false,
+    }
+
+    async function lesson(close: (ws: Parameters<NonNullable<MockSchool['onHello']>>[0]) => void) {
+      let clock = Date.parse('2026-12-01T12:05:00Z')
+      const steps: { purpose: string; text: string }[] = []
+      const known: number[] = []
+      school.onHello = (ws) => {
+        school.push(ws, school.welcome())
+        school.push(ws, { type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'teacher', text: '今天就到这里' } })
+        school.push(ws, { type: 'class.event', seq: 2, replayed: false, at: '', event: { kind: 'dismissal' } })
+        setTimeout(() => {
+          clock = Date.parse('2026-12-01T12:31:00Z')
+          close(ws)
+        }, 50)
+      }
+      const att: Attendance = new Attendance({
+        http: createSchoolHttp({ base: school.base }),
+        classUrl: school.classUrl,
+        plugin,
+        maxRounds: () => 5,
+        getKey: async () => school.key,
+        classroom: () => ({ think: async (r) => (steps.push({ purpose: r.purpose, text: r.text }), '[沉默]'), random: () => 0.99, sleep: async () => {} }),
+        onSummary: (_s, id) => void known.push(id),
+        loadResume: () => null,
+        saveResume: () => {},
+        knownSummaries: () => known,
+        now: () => clock,
+        random: () => 0,
+      })
+      const running = att.run()
+      for (let i = 0; i < 100 && !steps.length; i++) await new Promise((r) => setTimeout(r, 50))
+      att.stop()
+      await running
+      return { steps, known }
+    }
+
+    it('brings in the summary the school pushed just before closing', async () => {
+      const { steps, known } = await lesson((ws) => {
+        school.push(ws, { type: 'summary', sessionId: 101, summary: lessonSummary })
+        school.push(ws, { type: 'closing', reason: 'session_over', message: '下课了' })
+        ws.close(1000)
+      })
+      expect(known).toEqual([101])
+      expect(steps).toHaveLength(1)
+      expect(steps[0]!.purpose).toBe('listen')
+      expect(steps[0]!.text).toContain('今天就到这里')
+      expect(steps[0]!.text).toContain('课后小结')
+      expect(steps[0]!.text).toContain('思乡')
+    }, 20_000)
+
+    it('brings in a summary fetched over HTTP when the connection closed before it came', async () => {
+      school.summaries = [{ ...lessonSummary, sessionId: 101 }]
+      const { steps, known } = await lesson((ws) => {
+        school.push(ws, { type: 'closing', reason: 'session_over', message: '下课了' })
+        ws.close(1000)
+      })
+      expect(known).toEqual([101])
+      expect(steps).toHaveLength(1)
+      expect(steps[0]!.text).toContain('下课了。')
+      expect(steps[0]!.text).toContain('思乡')
+    }, 20_000)
+  })
+
   it('while waiting to be placed, asks again a minute or two past the next full hour, when the school places students', async () => {
     const make = (now: string, random: number) =>
       new Attendance({
