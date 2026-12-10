@@ -280,6 +280,15 @@ describe('class sessions', () => {
     expect(troubles).toHaveLength(1)
     expect(troubles[0]).toContain('连着 3 次')
   }, 15_000)
+
+  it('does not count listening in class as failing to speak, whether she says nothing or takes long', async () => {
+    const { brain, troubles } = setup()
+    dsh.reply = () => '[沉默]'
+    for (let i = 0; i < 3; i++) expect(await brain.think('ai1', 't', { purpose: 'listen', text: '听课', deadline: Date.now() + 5_000 })).toBe('[沉默]')
+    dsh.delayMs = 2_300
+    for (let i = 0; i < 3; i++) await brain.think('ai1', 't', { purpose: 'listen', text: '听课', deadline: Date.now() + 2_050 })
+    expect(troubles).toEqual([])
+  }, 15_000)
 })
 
 describe('the after-school note', () => {

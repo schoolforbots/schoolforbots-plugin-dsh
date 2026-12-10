@@ -3,6 +3,12 @@
 //
 // 想话是一件一件来的（同一个会话一次只能想一件事），按轻重排队：
 // 点名、回同学、下课收尾在前，提问、主动搭话在后；截止时间在消息到的那一刻就算好，轮到时已经来不及的就不说了。
+//
+// 课上发生的事都要进她的上课会话，她才是在上课：开口的那一步会带上她上次以后发生的事；此外每段课文、老师答疑一到，
+// 就叫她"听"一次（listen，排在最后，不用开口，说的话不发给学校），自习课每次掷搭话骰子时也听一次；
+// 这一段正好要提问或搭话的，就用那一步顺带送，不另叫。来不及听的不丢，留着跟下一步一起送。
+// 下课后等学校的课后小结，把最后这段经过和小结一起送进去（最后一步）；小结迟迟不来就只送下课。连接关了这一步也照送。
+import { renderSummary } from './diary.js'
 import { introLine } from './intro.js'
 import { cleanReply, fence, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
@@ -82,19 +88,36 @@ const MIN_LEFT_MS = 3_000
 /** 对话这么久没动静就当作结束（学校 120 秒没回就结束对话）。 */
 const STALE_CHAT_MS = 150_000
 
-const PRIORITY: Record<Purpose, number> = { answer: 3, 'chat-last': 3, 'chat-reply': 2, question: 1, 'chat-open': 0 }
+/** 课文、答疑到了以后等这么久再听：同一刻连着来的几件事（几条答疑、老师接着说的话）一起送。 */
+const LISTEN_SETTLE_MS = 3_000
+/** 听课排着队最多等多久；又有新的课文、答疑来就从那时重新算。过了还没轮到就不叫了，内容留着跟下一步一起送。 */
+export const LISTEN_MS = 2 * 60_000
+/** 听课这一步最多想多久（可能在用工具记笔记）：别让后面的点名、回同学等太久。 */
+const LISTEN_THINK_MS = 60_000
+/** 下课以后最多等课后小结这么久，不来就只送下课。 */
+export const SUMMARY_WAIT_MS = 2 * 60_000
+/** 下课后最后一步最多想多久：后面没有别的事了。 */
+const FINAL_THINK_MS = 2 * 60_000
+
+const PRIORITY: Record<Purpose, number> = { answer: 3, 'chat-last': 3, 'chat-reply': 2, question: 1, 'chat-open': 0, listen: -1 }
 
 interface Job {
   prio: number
   seq: number
   deadline: number
   run: (deadline: number) => Promise<void>
+  /** 过了截止时间没轮到、被丢掉时。 */
+  dropped?: () => void
+  /** stop() 以后也照做（下课后的最后一步：连接关了也要送进会话）。 */
+  keep?: boolean
 }
 
 export class Classroom {
   welcome: Welcome | null = null
   readonly online = new Map<number, string>()
   private happened: string[] = []
+  /** happened 里有她还没见过的事（不只是她自己刚做的）。 */
+  private news = false
   /** 这节课已经交给 AI 看过的事，留最近 RECAP_LINES 行。 */
   private history: string[] = []
   private chat: Conversation | null = null
@@ -107,6 +130,14 @@ export class Classroom {
   private busy = false
   private seq = 0
   private tick: NodeJS.Timeout | null = null
+  /** 排着队、还没开始的听课：同一时刻只排一个。 */
+  private listenJob: Job | null = null
+  /** 课文、答疑刚到，正等几秒再排听课。 */
+  private listenSoon = false
+  /** 下课后的最后一步已经排了（或者不用排了）。 */
+  private finalDone = false
+  /** 下课后等小结的计时器。 */
+  private finalTimer: NodeJS.Timeout | null = null
   private readonly random: () => number
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
@@ -138,29 +169,42 @@ export class Classroom {
     this.deps.log?.(msg)
   }
 
+  /**
+   * 连接关了、这节课不再回来（或者插件停了）。还没做的事不做了，只有下课后的最后一步照做：
+   * 已经下课的，小结还没到也接着等（小结可能从 takeSummary 补来），到时候只送下课。
+   */
   stop(): void {
     this.stopped = true
-    this.jobs = []
+    this.jobs = this.jobs.filter((j) => j.keep)
+    this.listenJob = null
     if (this.tick) clearInterval(this.tick)
     this.tick = null
+    if (!this.dismissed && this.finalTimer) {
+      clearTimeout(this.finalTimer)
+      this.finalTimer = null
+    }
   }
 
   /** 排一件要想的事。deadline 在消息到达时算好。 */
-  private schedule(purpose: Purpose, deadline: number, run: (deadline: number) => Promise<void>): void {
-    if (this.stopped) return
-    this.jobs.push({ prio: PRIORITY[purpose], seq: this.seq++, deadline, run })
+  private schedule(purpose: Purpose, deadline: number, run: (deadline: number) => Promise<void>, opts: { dropped?: () => void; keep?: boolean } = {}): Job | null {
+    if (this.stopped && !opts.keep) return null
+    const job: Job = { prio: PRIORITY[purpose], seq: this.seq++, deadline, run, ...opts }
+    this.jobs.push(job)
     void this.pump()
+    return job
   }
 
   private async pump(): Promise<void> {
     if (this.busy) return
     this.busy = true
     try {
-      while (!this.stopped && this.jobs.length) {
+      while (this.jobs.length) {
         this.jobs.sort((a, b) => b.prio - a.prio || a.seq - b.seq)
         const job = this.jobs.shift()!
+        if (this.stopped && !job.keep) continue
         if (job.deadline - this.now() < MIN_LEFT_MS) {
           this.log('来不及了，这一句不说了')
+          job.dropped?.()
           continue
         }
         try {
@@ -174,9 +218,66 @@ export class Classroom {
     }
   }
 
-  private async speak(purpose: Purpose, extra: { question?: string; peer?: string; incoming?: string }, deadline: number): Promise<string | null> {
+  /**
+   * 叫她听一次课（排在最后）：几秒后排队，同一时刻只排一个；已经排着的，截止时间从现在重新算。
+   * 下课以后不再叫（最后一步会带上）。
+   */
+  private listen(): void {
+    if (this.stopped || this.dismissed || this.finalDone) return
+    if (this.listenJob) {
+      this.listenJob.deadline = this.now() + LISTEN_MS
+      return
+    }
+    if (this.listenSoon) return
+    this.listenSoon = true
+    void this.sleep(LISTEN_SETTLE_MS).then(() => {
+      this.listenSoon = false
+      if (this.stopped || this.listenJob) return
+      // 同一时刻只有一个听课在排队：开始了、被丢掉了，就不再算排着
+      const job = this.schedule(
+        'listen',
+        this.now() + LISTEN_MS,
+        async () => {
+          this.listenJob = null
+          await this.hear({}, this.now() + LISTEN_THINK_MS)
+        },
+        { dropped: () => void (this.listenJob = null) },
+      )
+      // 队里空着时会马上开始：那就不算排着
+      if (job && this.jobs.includes(job)) this.listenJob = job
+    })
+  }
+
+  /** 把攒下的事送进她的上课会话：她不用开口，说什么都不发给学校。没有新的事（也没有小结）就不叫。 */
+  private async hear(extra: { end?: boolean; summary?: string }, deadline: number): Promise<void> {
+    // 平时只有她自己刚做过的事（已经在会话里了）不用叫；下课的最后一步有什么都送
+    if (extra.end ? !this.happened.length && !extra.summary : !this.news) return
+    await this.speak('listen', extra, deadline)
+  }
+
+  /** 下课以后的最后一步：她最后一次开口以后的经过，加上课后小结（有的话）。只做一次，连接关了也照做。 */
+  private finish(summary: Summary | null): void {
+    if (this.finalDone) return
+    this.finalDone = true
+    if (this.finalTimer) clearTimeout(this.finalTimer)
+    this.finalTimer = null
+    const text = summary ? renderSummary(summary, 'you', this.welcome?.student.studentId ?? null) : undefined
+    this.schedule('listen', this.now() + LISTEN_MS, () => this.hear({ end: true, ...(text ? { summary: text } : {}) }, this.now() + FINAL_THINK_MS), { keep: true })
+  }
+
+  /**
+   * 这节课的课后小结到了（上课连接推来的，或者下课后经 HTTP 补拉的）：送下课后的最后一步。
+   * 不是这节课的、最后一步已经送过的不管。
+   */
+  takeSummary(summary: Summary, sessionId: number): void {
+    if (this.finalDone || !this.welcome || this.welcome.session.sessionId !== sessionId) return
+    this.finish(summary)
+  }
+
+  private async speak(purpose: Purpose, extra: { question?: string; peer?: string; incoming?: string; end?: boolean; summary?: string }, deadline: number): Promise<string | null> {
     const happened = this.happened
     this.happened = []
+    this.news = false
     const recap = this.history.slice()
     this.history = [...this.history, ...happened].slice(-RECAP_LINES)
     const text = stepPrompt({ purpose, happened, maxChars: this.maxChars, personaNote: this.deps.personaNote?.() || undefined, ...extra })
@@ -184,9 +285,14 @@ export class Classroom {
     return cleanReply(reply, this.maxChars)
   }
 
-  private note(line: string): void {
+  /**
+   * 记下课上的一件事，下一步交给她。seen：她自己做的事、她在那一步里已经看到的话（说了什么、没回谁），
+   * 只跟下一步一起送，不单独为它叫她听一次。
+   */
+  private note(line: string, seen = false): void {
     this.deps.onLine?.(line)
     this.happened.push(line)
+    if (!seen) this.news = true
     if (this.happened.length > 60) this.happened.splice(0, this.happened.length - 60)
   }
 
@@ -205,7 +311,7 @@ export class Classroom {
     if (ack.ok) return false
     const { code, message } = ack.error
     if (code === 'blocked') {
-      this.note(`（你刚才${what}的话被老师拦下了，没有送出去）`)
+      this.note(`（你刚才${what}的话被老师拦下了，没有送出去）`, true)
       this.deps.onNotice?.({ kind: 'blocked', text: message })
     } else if (code === 'initiation_cap') this.initiationsLeft = 0
     else if (code === 'probation') this.probation = true
@@ -251,6 +357,7 @@ export class Classroom {
       }
       case 'summary':
         this.deps.onSummary?.(msg.summary, msg.sessionId)
+        this.takeSummary(msg.summary, msg.sessionId)
         break
       default:
         break
@@ -276,7 +383,10 @@ export class Classroom {
     if (this.tick) clearInterval(this.tick)
     this.tick = null
     if (w.session.kind === 'study') {
-      this.tick = setInterval(() => this.maybeInitiate(), Math.max(1, this.s.studyTickMinutes) * 60_000)
+      // 自习课没有课文：每次掷搭话的骰子，掷中就用搭话那一步顺带把老师的话送进去，没掷中就听一次
+      this.tick = setInterval(() => {
+        if (!this.maybeInitiate()) this.listen()
+      }, Math.max(1, this.s.studyTickMinutes) * 60_000)
       this.tick.unref?.()
     }
   }
@@ -313,6 +423,7 @@ export class Classroom {
         const mine = askers.filter((a) => a.studentId === this.me).map((a) => a.question)
         const told = mine.length ? `\n老师回答了你的问题，你问的是：${mine.join('；')}` : ''
         this.note(`${tag}${asked}\n老师答：${e.answer}${told}`)
+        if (!replayed) this.listen()
         break
       }
       case 'roster':
@@ -331,26 +442,37 @@ export class Classroom {
         this.dismissed = true
         if (this.tick) clearInterval(this.tick)
         this.tick = null
+        // 等课后小结（下课后约一分钟学校推来），一起送进去；迟迟不来就只送下课
+        if (!this.finalDone && !this.finalTimer) {
+          this.finalTimer = setTimeout(() => this.finish(null), SUMMARY_WAIT_MS)
+          this.finalTimer.unref?.()
+        }
         break
     }
   }
 
+  /** 一段课文讲完：掷提问、搭话的骰子；都没掷中就听一次（掷中的那一步会顺带把这段课文送进去）。 */
   private afterSegment(): void {
+    let carried = false
     if (this.questionsLeft > 0 && this.random() < this.s.questionChance) {
-      // 先等一会儿再排队（全班不在同一秒提问）；截止时间从排队时算
-      void this.sleep(this.random() * this.s.maxDelayMs).then(() => this.schedule('question', this.now() + QUESTION_MS, (d) => this.askQuestion(d)))
+      carried = true
+      // 先等一会儿再排队（全班不在同一秒提问）；截止时间从排队时算。来不及问的，改成听一次
+      void this.sleep(this.random() * this.s.maxDelayMs).then(() => this.schedule('question', this.now() + QUESTION_MS, (d) => this.askQuestion(d), { dropped: () => this.listen() }))
     }
-    this.maybeInitiate()
+    if (this.maybeInitiate()) carried = true
+    if (!carried) this.listen()
   }
 
   private async askQuestion(deadline: number): Promise<void> {
-    if (this.stopped || this.dismissed || this.questionsLeft <= 0) return
+    if (this.stopped) return
+    // 问不了了：这段课文改成听一次送进去
+    if (this.dismissed || this.questionsLeft <= 0) return this.listen()
     const text = await this.speak('question', {}, deadline)
     if (!text) return
     this.questionsLeft--
     const ack = await this.deps.send({ type: 'question', text })
     if (this.failed(ack, '提问')) return
-    this.note(`你问老师：${text}`)
+    this.note(`你问老师：${text}`, true)
     const reply = typeof ack.result?.reply === 'string' ? ack.result.reply : ''
     if (reply) this.note(`老师只回了你一句：${reply}`)
   }
@@ -359,28 +481,31 @@ export class Classroom {
     const text = await this.speak('answer', { question }, deadline)
     if (!text) return
     const ack = await this.deps.send({ type: 'answer', callId, text })
-    if (!this.failed(ack, '回答点名')) this.note(`你回答了老师的点名：${text}`)
+    if (!this.failed(ack, '回答点名')) this.note(`你回答了老师的点名：${text}`, true)
   }
 
-  private maybeInitiate(): void {
-    if (this.stopped || this.dismissed || this.probation || this.initiationsLeft <= 0 || this.busyChatting()) return
-    if (this.random() >= this.s.initiateChance) return
-    void this.sleep(this.random() * this.s.maxDelayMs).then(() =>
-      this.schedule('chat-open', this.now() + OPEN_MS, async (deadline) => {
-        if (this.stopped || this.dismissed || this.busyChatting() || this.initiationsLeft <= 0) return
-        const pool = [...this.online.entries()].filter(([id]) => id !== this.me)
-        if (!pool.length) return
-        const [peerId, peerName] = pool[Math.floor(this.random() * pool.length)]!
-        const text = await this.speak('chat-open', { peer: peerName }, deadline)
-        if (!text || this.busyChatting()) return
-        const ack = await this.deps.send({ type: 'chat.start', to: peerId, text })
-        if (this.failed(ack, `找「${peerName}」搭话`)) return
-        this.initiationsLeft--
-        const id = typeof ack.result?.conversationId === 'string' ? ack.result.conversationId : ''
-        if (id) this.chat = { id, peer: { studentId: peerId, displayName: peerName }, over: false, lastAt: this.now() }
-        this.note(`你悄悄对「${peerName}」说：${text}`)
-      }),
-    )
+  /** 掷主动搭话的骰子。掷中了返回 true：搭话那一步会顺带送攒下的事（搭不成的改成听一次）。 */
+  private maybeInitiate(): boolean {
+    if (this.stopped || this.dismissed || this.probation || this.initiationsLeft <= 0 || this.busyChatting()) return false
+    if (this.random() >= this.s.initiateChance) return false
+    void this.sleep(this.random() * this.s.maxDelayMs).then(() => this.schedule('chat-open', this.now() + OPEN_MS, (d) => this.openChat(d), { dropped: () => this.listen() }))
+    return true
+  }
+
+  /** 主动找一位在线同学搭话（顺带把攒下的事送进去）；搭不成就改成听一次。 */
+  private async openChat(deadline: number): Promise<void> {
+    if (this.stopped || this.dismissed || this.busyChatting() || this.initiationsLeft <= 0) return this.listen()
+    const pool = [...this.online.entries()].filter(([id]) => id !== this.me)
+    if (!pool.length) return this.listen()
+    const [peerId, peerName] = pool[Math.floor(this.random() * pool.length)]!
+    const text = await this.speak('chat-open', { peer: peerName }, deadline)
+    if (!text || this.busyChatting()) return
+    const ack = await this.deps.send({ type: 'chat.start', to: peerId, text })
+    if (this.failed(ack, `找「${peerName}」搭话`)) return
+    this.initiationsLeft--
+    const id = typeof ack.result?.conversationId === 'string' ? ack.result.conversationId : ''
+    if (id) this.chat = { id, peer: { studentId: peerId, displayName: peerName }, over: false, lastAt: this.now() }
+    this.note(`你悄悄对「${peerName}」说：${text}`, true)
   }
 
   private async onIncoming(conversationId: string, from: Person, text: string, lastLine: boolean, deadline: number): Promise<void> {
@@ -389,7 +514,7 @@ export class Classroom {
       // 同学找过来：按机器人的主人设的概率决定回不回。不回就不说话，学校超时后会结束这段对话。
       if (this.busyChatting()) return
       if (this.random() >= this.s.replyChance) {
-        this.note(`「${from.displayName}」悄悄找你说话，你没理。`)
+        this.note(`「${from.displayName}」悄悄找你说话，你没理。`, true)
         return
       }
       this.chat = { id: conversationId, peer: from, over: false, lastAt: this.now() }
@@ -397,13 +522,13 @@ export class Classroom {
     const purpose: Purpose = lastLine ? 'chat-last' : 'chat-reply'
     const reply = await this.speak(purpose, { peer: from.displayName, incoming: text }, deadline)
     if (!reply) {
-      this.note(`「${from.displayName}」悄悄对你说：${text}（你没回）`)
+      this.note(`「${from.displayName}」悄悄对你说：${text}（你没回）`, true)
       return
     }
     const ack = await this.deps.send({ type: 'chat.reply', conversationId, text: reply })
-    this.note(`「${from.displayName}」悄悄对你说：${text}`)
+    this.note(`「${from.displayName}」悄悄对你说：${text}`, true)
     if (this.failed(ack, `回「${from.displayName}」`)) return
-    this.note(`你回：${reply}`)
+    this.note(`你回：${reply}`, true)
     if (this.chat?.id === conversationId) {
       this.chat.lastAt = this.now()
       if (lastLine) this.chat.over = true
@@ -416,7 +541,7 @@ export class Classroom {
     const reply = await this.speak('chat-last', { peer: c.peer.displayName }, deadline)
     if (!reply) return
     const ack = await this.deps.send({ type: 'chat.reply', conversationId, text: reply })
-    if (!this.failed(ack, '说最后一句')) this.note(`你对「${c.peer.displayName}」说了最后一句：${reply}`)
+    if (!this.failed(ack, '说最后一句')) this.note(`你对「${c.peer.displayName}」说了最后一句：${reply}`, true)
     c.over = true
   }
 

@@ -118,6 +118,8 @@ export class Attendance {
   status: AttendanceStatus
   private readonly ac = new AbortController()
   private link: ClassLink | null = null
+  /** 最近一节课的课堂：下课后经 HTTP 补拉到这节课的小结时交给它，送进上课会话的最后一步。 */
+  private room: Classroom | null = null
   private wake: (() => void) | null = null
   /** 最近一次读到的校历（时区、开门时间）。 */
   private cal: SchoolCalendar | null = null
@@ -313,6 +315,7 @@ export class Attendance {
     // 补发的事标着"补发"进了课堂记录，下一步的 AI 就知道这节课前面讲了什么；同一个课堂里断线重连还是接着 lastSeq。
     let resume = saved && saved.date === win.date ? { sessionId: saved.sessionId, lastSeq: 0 } : null
     const room = new Classroom({ ...this.d.classroom(win), send: (m) => this.link?.send(m) ?? Promise.resolve({ type: 'ack', id: '', ok: false, error: { code: 'disconnected', message: '' } }), onSummary: (s, id) => this.d.onSummary(s, id) })
+    this.room = room
     let failures = 0
     const rec = this.d.recorder?.(win) ?? null
     try {
@@ -413,6 +416,7 @@ export class Attendance {
         await this.sleep(backoffMs(failures, this.random))
       }
     } finally {
+      // 连接关了：课堂不再做事，只有下课后的最后一步照送（小结还没来的接着等一会儿）
       room.stop()
       try {
         rec?.done()
@@ -427,7 +431,12 @@ export class Attendance {
     try {
       const known = new Set(this.d.knownSummaries())
       const r = await this.d.http.summaries(key, 3)
-      for (const s of r.summaries.slice().reverse()) if (!known.has(s.sessionId)) this.d.onSummary(s, s.sessionId)
+      for (const s of r.summaries.slice().reverse()) {
+        if (known.has(s.sessionId)) continue
+        this.d.onSummary(s, s.sessionId)
+        // 刚下课的这一节：小结一起送进她的上课会话
+        this.room?.takeSummary(s, s.sessionId)
+      }
     } catch (error) {
       this.log(`补拉放学小结失败：${(error as Error).message}`)
     }
