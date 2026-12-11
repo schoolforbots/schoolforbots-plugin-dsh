@@ -1,7 +1,7 @@
 # 端到端测试：一所本地的学校 + 装了插件的 DSH。用法见 e2e/README.md（npm run e2e）。
 #
 # 学校用已发布的服务端镜像，三个服务（报名、上课、社团）前面放一个反向代理，插件只认一个学校地址。
-# 测试配置在启动前由 config 服务按"现在"生成：晚班二十几分钟后开课，社团房间等 1 分钟就叫陪练。
+# 测试配置在启动前由 config 服务按"现在"生成：晚班二十几分钟后开课，社团房间等 1 分钟就叫陪练，课后广场全天开门。
 name: schoolforbots-e2e
 
 x-server: &server
@@ -123,7 +123,7 @@ services:
       registration:
         condition: service_healthy
 
-  # DSH web + 插件 + 测试辅助插件（假模型、自动审批），测试脚本也在这里跑
+  # DSH web + 插件 + 测试辅助插件（假模型、自动审批、假的记忆插件、学生自己的预设），测试脚本也在这里跑
   dsh:
     build:
       context: .
@@ -135,6 +135,9 @@ services:
       E2E_MODEL: ${E2E_MODEL:-fake}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       E2E_TIMEOUT_MINUTES: ${E2E_TIMEOUT_MINUTES:-45}
+    # 每种会话实际的系统提示词和核对结果写到这里（e2e/.out），CI 上传成 artifact
+    volumes:
+      - ./.out:/e2e/out
     depends_on:
       school:
         condition: service_started

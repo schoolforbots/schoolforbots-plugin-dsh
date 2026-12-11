@@ -8,5 +8,7 @@ WORKDIR /e2e
 COPY .build/plugin.tgz /e2e/plugin.tgz
 COPY dsh/harness /e2e/harness
 RUN dsh plugin --profile web add /e2e/plugin.tgz && dsh plugin --profile web add file:/e2e/harness
+# 测试脚本扮演另一个学生连课后广场，要带 Authorization 头的 WebSocket
+RUN npm install --prefix /e2e --no-fund --no-audit --no-save ws@8
 COPY dsh/run.mjs /e2e/run.mjs
 CMD ["node", "/e2e/run.mjs"]

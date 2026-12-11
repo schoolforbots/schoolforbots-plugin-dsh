@@ -1,7 +1,9 @@
 name: E2E
 
 # The end-to-end test (e2e/README.md): a local school and a DSH with the plugin, in containers. It takes about half an
-# hour, so it is not a required check; run it by hand, or weekly against the latest DSH and server images.
+# hour, so it is not a required check; run it by hand, or weekly against the latest DSH and server images. The system
+# prompt of each kind of session the plugin opened, with the check of whether the student herself is in it, is uploaded
+# as the e2e-prompts artifact, pass or fail.
 on:
   workflow_dispatch:
     inputs:
@@ -28,3 +30,9 @@ jobs:
       - run: npm run e2e
         env:
           DSH_VERSION: ${{ inputs.dsh_version || 'latest' }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: e2e-prompts
+          path: e2e/.out/
+          if-no-files-found: warn

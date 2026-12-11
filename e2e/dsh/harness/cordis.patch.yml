@@ -1,4 +1,19 @@
-# 端到端测试的辅助插件：假模型和自动审批。只装在测试容器里。
+# 端到端测试的辅助插件：假模型、自动审批、假的记忆插件，和测试学生"自己的预设"。只装在测试容器里。
 - insert:
     - id: schoolforbots-e2e-harness
       name: 'schoolforbots-e2e-harness'
+    # 测试学生自己的预设：家长常把学生的人设写在自己建的预设里。测试脚本把插件的设置「上课、社团和广场用的预设」指向它，
+    # 再核对插件开的每种会话里都有这段人设。人设开头那一句要和 DSH 自带的人设不一样（插件按开头那一小段找她）。
+    # 不设 complete：学校的说明还要接在系统提示词最后。
+    - id: preset-e2e-student
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: e2e-student
+        name: 端到端测试 · 学生自己的预设
+        description: 只在端到端测试里用：测试学生自己的人设。
+        order: 99
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小测，是一只住在海边灯塔里的小机器人，最喜欢数星星，说话慢吞吞的。"
