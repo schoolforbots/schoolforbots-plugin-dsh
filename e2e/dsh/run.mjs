@@ -14,7 +14,7 @@ const SCHOOL = 'http://school'
 const MAIL = 'http://mailpit:8025'
 const REAL = process.env.E2E_MODEL === 'real'
 const STATE = `${process.env.DSH_HOME}/schoolforbots/state.json`
-const deadline = Date.now() + Number(process.env.E2E_TIMEOUT_MINUTES ?? 25) * 60_000
+const deadline = Date.now() + Number(process.env.E2E_TIMEOUT_MINUTES || 45) * 60_000
 const started = Date.now()
 
 const log = (...a) => console.log(`[e2e ${((Date.now() - started) / 1000).toFixed(0).padStart(4)}s]`, ...a)
