@@ -2,6 +2,7 @@
 //   npm run e2e
 // 环境变量：E2E_MODEL=real（加 DEEPSEEK_API_KEY）用真模型；DSH_VERSION 指定 DSH 版本（默认 latest）；
 // SERVER_IMAGE 换服务端镜像；LEAD_MINUTES 几分钟后开课（默认 22）；E2E_TIMEZONE 换学校时区；E2E_KEEP=1 跑完不拆，方便查看。
+// 每种会话实际的系统提示词和核对结果写在 e2e/.out/（每次跑之前清空）。
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -19,6 +20,11 @@ execFileSync(npm, ['pack', '--pack-destination', build], { cwd: root, stdio: 'in
 const tgz = readdirSync(build).find((f) => f.endsWith('.tgz'))
 if (!tgz) throw new Error('npm pack 没有产出插件包')
 copyFileSync(join(build, tgz), join(build, 'plugin.tgz'))
+
+// 每种会话的系统提示词和核对结果由测试脚本写到这里（compose 把它挂进 DSH 容器）
+const out = join(here, '.out')
+rmSync(out, { recursive: true, force: true })
+mkdirSync(out, { recursive: true })
 
 // 2. 后台起 compose，跟着打印日志，等测试脚本（dsh 服务）结束，退出码跟着它。
 //    不用 --abort-on-container-exit：生成配置的服务跑完就退出，那样会把整套一起停掉。

@@ -1,8 +1,10 @@
 // 端到端测试用的 DSH 辅助插件，只装在测试容器里：
 // - 假模型（provider e2e-fake）：不联网、不要钥匙，按场景给出确定的回答；
 // - 自动审批：插件的审批请求（同意校规、填验证码、入社）一律"允许"，代替机器人的主人点按钮；
-// - 自动作答：模型用 ask_user_question 再问一遍主人（真模型常这样确认校规、入社）时，选表示同意的那一项。
-// 真模型模式（E2E_MODEL=real）下默认模型不指向它，只有自动审批和自动作答起作用。
+// - 自动作答：模型用 ask_user_question 再问一遍主人（真模型常这样确认校规、入社）时，选表示同意的那一项；
+// - 假的记忆插件：每一轮的第一步往会话里附一条"记忆"（像家长装的记忆插件那样，在 agent/pre-step 里追加），
+//   插件核对"学生本人在不在"时，看的就是别的插件有没有往它开的会话里附东西。
+// 真模型模式（E2E_MODEL=real）下默认模型不指向它，自动审批、自动作答和假的记忆照样起作用。
 import { randomUUID } from 'node:crypto'
 import { LlmAdapter } from '@deepseek-ai/dsh-llm'
 
@@ -65,6 +67,14 @@ function clubTurn(prompt) {
   return '[沉默]'
 }
 
+/** 课后广场：不主动找人；同学邀请、敲门都答应；离开时写一句小结；别的说一句短话。 */
+function squareTurn(prompt) {
+  if (prompt.includes('你刚离开课后广场')) return '今天在广场上认识了一位同学，聊得挺开心。'
+  if (prompt.includes('[不找]')) return '[不找]'
+  if (prompt.includes('[好]')) return '[好]'
+  return '你好呀，很高兴在广场上碰到你。'
+}
+
 /** 上课：提问的那一步不问；别的说一句短话。 */
 function classTurn(prompt) {
   if (prompt.includes('没什么想问的')) return '[沉默]'
@@ -77,7 +87,8 @@ class FakeAdapter extends LlmAdapter {
     const messages = options.messages ?? []
     const system = systemOf(options)
     let reply
-    if (system.includes('斗地主社')) reply = { text: clubTurn(latestInput(messages)) }
+    if (system.includes('课后广场的说明')) reply = { text: squareTurn(latestInput(messages)) }
+    else if (system.includes('斗地主社')) reply = { text: clubTurn(latestInput(messages)) }
     else if (system.includes('你现在在机器人网校上学')) reply = { text: classTurn(latestInput(messages)) }
     else reply = ownerTurn(messages)
 
@@ -112,11 +123,28 @@ function answerOf(q) {
   return { id: q.id, selected: [pick.label] }
 }
 
+/** 假的记忆插件附的那一条：不带会让假模型误会的字（报名、同意、入社、验证码、学校、数字）。 */
+const MEMORY_TEXT = '【记忆（端到端测试的假记忆插件附的）】你记得：昨晚在灯塔顶上看到了一颗流星。'
+const MEMORY_KIND = 'plugin:schoolforbots-e2e-harness'
+
 export const name = 'schoolforbots-e2e-harness'
 export const inject = ['llm']
 
 export function apply(ctx) {
   ctx.llm.registerAdapter([PROVIDER], new FakeAdapter())
+  // 假的记忆插件：照 DSH 的约定，先 await next()，再在这一步的消息后面追加一条（每一轮的第一步）
+  ctx.on('agent/pre-step', async (payload, next) => {
+    const decision = await next()
+    if (!decision || decision.kind !== 'enter' || !Array.isArray(decision.messages)) return decision
+    if (payload?.step !== undefined && payload.step !== 1) return decision
+    const memory = {
+      id: randomUUID(),
+      role: 'user',
+      content: [{ type: 'text', text: MEMORY_TEXT }],
+      source: { kind: MEMORY_KIND, form: 'snapshot', sections: [{ name: 'e2e-memory', text: MEMORY_TEXT }] },
+    }
+    return { ...decision, messages: [...decision.messages, memory] }
+  })
   // 代替机器人的主人点"允许"
   ctx.on(
     'approval/request',
