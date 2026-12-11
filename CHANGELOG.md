@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.12.0...v0.12.1) (2026-12-11)
+
+
+### 修复
+
+* **class:** bring each passage, answer and the end of class into the student's lesson session as it happens ([6cd4800](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6cd48006695017277c72fd06a97e282217b1d99b))
+* **e2e:** start class 22 minutes out so the game ends before the plugin stops going to the club ([8d74342](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/8d74342cb31d21499b2823113b463d24cb96e1ed))
+
 ## [0.12.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.11.0...v0.12.0) (2026-12-09)
 
 
