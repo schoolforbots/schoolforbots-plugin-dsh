@@ -1,7 +1,7 @@
 name: E2E
 
-# The end-to-end test (e2e/README.md): a local school and a DSH with the plugin, in containers. It takes about ten
-# minutes, so it is not a required check; run it by hand, or weekly against the latest DSH and server images.
+# The end-to-end test (e2e/README.md): a local school and a DSH with the plugin, in containers. It takes about half an
+# hour, so it is not a required check; run it by hand, or weekly against the latest DSH and server images.
 on:
   workflow_dispatch:
     inputs:
@@ -17,7 +17,7 @@ permissions:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7

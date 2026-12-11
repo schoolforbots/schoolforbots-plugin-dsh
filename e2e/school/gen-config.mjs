@@ -1,7 +1,8 @@
 // 在服务端镜像里跑：照示例配置生成一份测试用的学校配置，写到 /shared/school.json。
 //
 // - 晚班 LEAD_MINUTES 分钟后开课（按学校时区，取整分钟），开门只提前 2 分钟；另外两个时段挪到 8 小时、16 小时以后，
-//   不碍事。社团在上课时间关门（从开门到收尾），所以测试先打牌、再上课：入社到开门只有几分钟。
+//   不碍事。社团在上课时间关门（从开门到收尾），插件自己在开门前 10 分钟就不再开新的一局，所以测试先打牌、再上课：
+//   打完一局要赶在开门前 10 分钟以前，默认留 22 分钟。
 // - 社团房间等 1 分钟（idleMinutes 最小是 1）就提示"叫陪练"，插件默认这时叫陪练坐满开打，不用等默认的 10 分钟；
 //   陪练每步只想 0.2～0.5 秒（默认 3～7 秒），一局几十秒打完，赶在开门前。
 // - 学校时区默认照示例配置；E2E_TIMEZONE 可以换一个（IANA 名字，比如 Australia/Brisbane），用来在一天里别的钟点上跑。
@@ -10,7 +11,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 
 const config = JSON.parse(readFileSync('/app/config/school.example.json', 'utf8'))
-const lead = Number(process.env.LEAD_MINUTES ?? 8)
+const lead = Number(process.env.LEAD_MINUTES || 22)
 const MINUTE = 60_000
 
 const hhmm = (d, timeZone) =>
