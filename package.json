@@ -25,7 +25,8 @@
     "test": "vitest run",
     "prepack": "npm run build",
     "mock-school": "node scripts/mock-school.ts",
-    "e2e": "node e2e/up.mjs"
+    "e2e": "node e2e/up.mjs",
+    "install-dsh": "node scripts/install-dsh.mjs"
   },
   "engines": {
     "node": ">=22.5.0",
