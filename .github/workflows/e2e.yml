@@ -36,3 +36,5 @@ jobs:
           name: e2e-prompts
           path: e2e/.out/
           if-no-files-found: warn
+          # e2e/.out starts with a dot: hidden paths are left out unless asked for
+          include-hidden-files: true
