@@ -732,6 +732,8 @@ async function panelFetch(path: string, init?: any): Promise<any> {
     headers: { Accept: 'application/json', ...(init?.body ? { 'Content-Type': 'application/json' } : {}) },
   })
   const body = await res.json().catch(() => null)
+  // 没登录 DSH、不是从面板发来的：插件回的话就是原因，照着显示，不当成数据
+  if ((res.status === 401 || res.status === 403) && body && typeof body.text === 'string' && body.text) throw new Error(body.text)
   if (!res.ok && !(body && typeof body.text === 'string')) {
     const why = res.status === 401 || res.status === 403 ? '（DSH 没让这个页面访问插件的数据）' : ''
     throw new Error(`HTTP ${res.status}${why}`)
