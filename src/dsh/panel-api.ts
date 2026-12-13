@@ -1,7 +1,8 @@
 // 控制面板的数据地址：在 DSH 自己的网页服务上注册 /schoolforbots/api/…，给左边栏进去的「机器人网校」整页面板（src/client/）用。
 //
-// - 路由用 DSH 默认的"要登录"：只有带着 DSH 凭据的界面能访问。AI 用工具去请求本机地址拿不到凭据，会被 DSH 拒绝，
-//   所以面板上的操作等于机器人的主人亲手操作，AI 借不了面板绕过"只能主人自己打""要主人批准"。
+// - 每个请求先过 DSH 自己的检查（Connection 插件的 requestRejection：Host/Origin 和网页登录），再过插件自己的同源检查
+//   （Origin、Sec-Fetch-Site、POST 只收 JSON），见 panelRejection。只有 DSH 里登录了的控制面板发来的请求能用，
+//   所以面板上的操作等于家长亲手操作，AI 借不了面板绕过"只能家长自己打""要家长批准"。
 // - 不接受拼好的命令：看（GET /view）和做（POST /action）都只认白名单里的几种，参数逐个检查后再拼成 /school 命令，
 //   和机器人的主人自己打命令走同一条路。报名、换钥匙、退学不在这里。
 // - DSH 没有网页服务（比如 headless 组合）时什么都不注册，面板会说明打不开。
@@ -47,6 +48,64 @@ const POETRY_VIEWS: Record<string, 'poemle' | 'poemle-yesterday' | 'chain' | 'po
 
 // 入社、退社：美术社、足球社只能从这里（或者机器人的主人自己打命令）入社、退社，学生的工具不行
 const CLUB_WORD: Record<string, string> = { doudizhu: '斗地主', poetry: '古诗词', art: '美术', football: '足球' }
+
+/** DSH 的 Connection 服务里面板要用的那一项（DSH 0.2.0-rc.2 起）：照 DSH 自己接口的规矩判断一个请求能不能进。 */
+interface Connection {
+  requestRejection?(request: { headers: Record<string, string | string[] | undefined> }): 401 | 403 | undefined
+}
+
+/** 被拒时给家长看的话。 */
+export const REFUSED: Record<401 | 403, string> = {
+  401: '需要先登录 DSH：请从 DSH 里打开控制面板。',
+  403: '这个请求不是从 DSH 的控制面板发来的，已拒绝。',
+}
+
+function header(req: IncomingMessage, name: string): string | undefined {
+  const v = req.headers?.[name]
+  return Array.isArray(v) ? v[0] : v
+}
+
+/** 插件自己的同源检查：有 Origin 时要和 Host 同源；有 Sec-Fetch-Site 时只认 same-origin、none；POST 只收 JSON。 */
+export function sameOriginRejection(req: IncomingMessage): 403 | undefined {
+  const origin = header(req, 'origin')
+  if (origin !== undefined) {
+    const host = header(req, 'host')?.trim().toLowerCase()
+    let from: string | null = null
+    try {
+      from = new URL(origin).host.toLowerCase()
+    } catch {
+      from = null
+    }
+    if (!host || !from || from !== host) return 403
+  }
+  const site = header(req, 'sec-fetch-site')
+  if (site !== undefined && site !== 'same-origin' && site !== 'none') return 403
+  const method = String(req.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD') {
+    const type = (header(req, 'content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase()
+    if (type !== 'application/json') return 403
+  }
+  return undefined
+}
+
+/**
+ * 这个请求能不能用面板：先问 DSH（connection 每次现取，不缓存；它抛错按 403 拒绝），再做插件自己的同源检查。
+ * DSH 没有 Connection 服务或没有 requestRejection 时只做插件自己的检查。
+ */
+export function panelRejection(req: IncomingMessage, connection: unknown): 401 | 403 | undefined {
+  const gate = (connection as Connection | null | undefined)?.requestRejection
+  if (typeof gate === 'function') {
+    let status: unknown
+    try {
+      status = gate.call(connection, req)
+    } catch {
+      status = 403
+    }
+    if (status === 401 || status === 403) return status
+    if (status !== undefined) return 403
+  }
+  return sameOriginRejection(req)
+}
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.statusCode = status
@@ -304,6 +363,15 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
   return send(res, 404, { ok: false, text: '没有这个地址。' })
 }
 
+/** DSH 的 Connection 服务：每个请求现取（插件重载、DSH 换掉服务后也是新的）。 */
+function connectionOf(ctx: DshContext): unknown {
+  try {
+    return ctx.get?.('connection')
+  } catch {
+    return undefined
+  }
+}
+
 export function attachPanelApi(ctx: DshContext, school: () => School | null, log: Logger, current = ''): boolean {
   const version = current ? createVersionCheck(current, { log }) : undefined
   const web = service<WebServer>(ctx, 'webServer' as never)
@@ -316,6 +384,8 @@ export function attachPanelApi(ctx: DshContext, school: () => School | null, log
       kind: 'prefix',
       path: PANEL_API,
       handler: async (req, res) => {
+        const refused = panelRejection(req, connectionOf(ctx))
+        if (refused) return send(res, refused, { ok: false, text: REFUSED[refused] })
         const s = school()
         if (!s) return send(res, 503, { ok: false, text: '插件还没准备好。' })
         try {

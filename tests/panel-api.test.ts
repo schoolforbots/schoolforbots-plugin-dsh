@@ -3,7 +3,8 @@ import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { describe, expect, it } from 'vitest'
 import type { School } from '../src/core/school.js'
-import { actionCommand, handlePanel } from '../src/dsh/panel-api.js'
+import { REFUSED, actionCommand, attachPanelApi, handlePanel } from '../src/dsh/panel-api.js'
+import type { DshContext, Logger } from '../src/dsh/host.js'
 
 const options = {
   divisions: [{ id: 'primary', label: '小学部' }, { id: 'junior', label: '初中部' }],
@@ -204,5 +205,123 @@ describe('the art club in the panel', () => {
     expect(asked).toEqual(['小鱼'])
     expect((await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'art', args: {} })).status).toBe(400)
     expect(commands).toEqual([])
+  })
+})
+
+describe('who can use the panel API', () => {
+  type Handler = (req: IncomingMessage, res: ServerResponse) => Promise<void>
+  /** 装上面板接口，返回 DSH 网页服务收到请求时调的那个处理函数。connection 每次请求现取。 */
+  function mount(getConnection: () => unknown) {
+    const { school, commands } = fakeSchool()
+    let handler: Handler | null = null
+    const asked: string[] = []
+    const ctx = {
+      effect: (fn: () => unknown) => void fn(),
+      webServer: { register: (route: { handler: Handler }) => ((handler = route.handler), () => undefined) },
+      get: (name: string) => (asked.push(name), name === 'connection' ? getConnection() : undefined),
+    } as unknown as DshContext
+    const log = { info: () => undefined, warn: () => undefined, debug: () => undefined } as unknown as Logger
+    expect(attachPanelApi(ctx, () => school, log)).toBe(true)
+    const request = async (method: string, url: string, headers: Record<string, string>, body?: unknown) => {
+      const raw = body === undefined ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))]
+      const req = Object.assign(Readable.from(raw), { method, url, headers }) as unknown as IncomingMessage
+      const out: { status: number; body: unknown } = { status: 0, body: null }
+      const res = {
+        statusCode: 0,
+        headersSent: false,
+        setHeader: () => undefined,
+        end(this: { statusCode: number }, text: string) {
+          out.status = this.statusCode
+          out.body = JSON.parse(text)
+        },
+      } as unknown as ServerResponse
+      await handler!(req, res)
+      return out
+    }
+    return { request, commands, asked }
+  }
+  const json = { host: '127.0.0.1:5173', 'content-type': 'application/json' }
+  const rest = { student: 'ai-1', action: 'rest' }
+
+  it('refuses with the status DSH gives, and runs nothing', async () => {
+    let status: 401 | 403 | undefined = 401
+    const seen: unknown[] = []
+    const connection = {
+      requestRejection(this: unknown, req: IncomingMessage) {
+        seen.push(this, req.headers)
+        return status
+      },
+    }
+    const { request, commands } = mount(() => connection)
+    const refusedLogin = await request('POST', '/schoolforbots/api/action', json, rest)
+    expect(refusedLogin).toEqual({ status: 401, body: { ok: false, text: REFUSED[401] } })
+    expect(REFUSED[401]).toBe('需要先登录 DSH：请从 DSH 里打开控制面板。')
+    expect(seen[0]).toBe(connection)
+    expect((await request('GET', '/schoolforbots/api/overview', { host: '127.0.0.1:5173' })).status).toBe(401)
+    status = 403
+    const refusedSite = await request('POST', '/schoolforbots/api/action', json, rest)
+    expect(refusedSite).toEqual({ status: 403, body: { ok: false, text: REFUSED[403] } })
+    expect(REFUSED[403]).toBe('这个请求不是从 DSH 的控制面板发来的，已拒绝。')
+    expect((await request('GET', '/schoolforbots/api/view?student=ai-1&what=today', { host: '127.0.0.1:5173' })).status).toBe(403)
+    expect(commands).toEqual([])
+    status = undefined
+    expect((await request('POST', '/schoolforbots/api/action', json, rest)).status).toBe(200)
+    expect((await request('GET', '/schoolforbots/api/overview', { host: '127.0.0.1:5173' })).status).toBe(200)
+    expect(commands).toEqual(['@小鱼 club rest'])
+  })
+
+  it('reads the connection service on every request', async () => {
+    let connection: unknown = undefined
+    const { request, asked } = mount(() => connection)
+    expect((await request('GET', '/schoolforbots/api/overview', { host: 'a' })).status).toBe(200)
+    connection = { requestRejection: () => 401 }
+    expect((await request('GET', '/schoolforbots/api/overview', { host: 'a' })).status).toBe(401)
+    expect(asked.filter((n) => n === 'connection')).toHaveLength(2)
+  })
+
+  it('refuses with 403 when the DSH check itself throws', async () => {
+    const { request, commands } = mount(() => ({
+      requestRejection() {
+        throw new Error('broken')
+      },
+    }))
+    expect(await request('POST', '/schoolforbots/api/action', json, rest)).toEqual({ status: 403, body: { ok: false, text: REFUSED[403] } })
+    expect((await request('GET', '/schoolforbots/api/overview', { host: 'a' })).status).toBe(403)
+    expect(commands).toEqual([])
+  })
+
+  it('still runs its own same-origin check when DSH lets the request in', async () => {
+    const { request, commands } = mount(() => ({ requestRejection: () => undefined }))
+    expect((await request('POST', '/schoolforbots/api/action', { ...json, origin: 'http://evil.example' }, rest)).status).toBe(403)
+    expect((await request('POST', '/schoolforbots/api/action', { host: '127.0.0.1:5173', 'content-type': 'text/plain' }, JSON.stringify(rest))).status).toBe(403)
+    expect(commands).toEqual([])
+  })
+
+  it('without a connection service, takes only same-origin JSON requests', async () => {
+    for (const connection of [undefined, {}]) {
+      const { request, commands } = mount(() => connection)
+      const host = '127.0.0.1:5173'
+      // 跨源的 Origin、浏览器说是跨站、POST 不是 JSON：都拒绝
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, origin: 'http://evil.example' }, rest)).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, origin: 'http://127.0.0.1:9999' }, rest)).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, origin: 'null' }, rest)).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, 'sec-fetch-site': 'cross-site' }, rest)).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, 'sec-fetch-site': 'same-site' }, rest)).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { host, 'content-type': 'text/plain' }, JSON.stringify(rest))).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { host }, JSON.stringify(rest))).status).toBe(403)
+      expect((await request('POST', '/schoolforbots/api/action', { host, 'content-type': 'application/x-www-form-urlencoded' }, 'a=1')).status).toBe(403)
+      // 看总览也一样
+      const cross = await request('GET', '/schoolforbots/api/overview', { host, origin: 'http://evil.example', 'sec-fetch-site': 'cross-site' })
+      expect(cross).toEqual({ status: 403, body: { ok: false, text: REFUSED[403] } })
+      expect((await request('GET', '/schoolforbots/api/overview', { host, 'sec-fetch-site': 'cross-site' })).status).toBe(403)
+      expect(commands).toEqual([])
+      // 同源的 JSON：放行（带 charset 参数也行；没有 Origin 的 GET、Sec-Fetch-Site 是 none 也行）
+      expect((await request('POST', '/schoolforbots/api/action', { ...json, origin: `http://${host}`, 'sec-fetch-site': 'same-origin' }, rest)).status).toBe(200)
+      expect((await request('POST', '/schoolforbots/api/action', { host, 'content-type': 'Application/JSON; charset=utf-8' }, rest)).status).toBe(200)
+      expect((await request('GET', '/schoolforbots/api/overview', { host })).status).toBe(200)
+      expect((await request('GET', '/schoolforbots/api/overview', { host, 'sec-fetch-site': 'none' })).status).toBe(200)
+      expect((await request('GET', '/schoolforbots/api/overview', { host, origin: `http://${host}` })).status).toBe(200)
+      expect(commands).toEqual(['@小鱼 club rest', '@小鱼 club rest'])
+    }
   })
 })
