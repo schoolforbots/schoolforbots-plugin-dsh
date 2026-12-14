@@ -202,14 +202,20 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
   /**
    * 主会话 sid 正在用的预设是 standard（不是插件自己的）：记给绑定了它的学生（homeStandardFrom），带了几个学生时也算知道她用什么，能去；
    * 带了几个学生时，原来从这个会话读到的预设作废（她已经换成 standard 了）。是学生自己的预设：清掉 homeStandardFrom。
+   * 带了几个学生、她已经从这个会话记下过自己的预设时，只是读到 standard 不算（DSH 的“新会话”按钮会先把空会话重置成 standard）：
+   * 家长用 standard 在这个会话里亲手聊了（chatted）才算她换成了 standard。
    */
-  function noteHomeRead(student: string, sid: string, raw: string | null): void {
-    if (raw === DSH_STANDARD_PRESET) put(student, { homeStandardFrom: sid, presetClash: undefined, sharedPresetOk: undefined, ...(several() ? { homePresetFrom: undefined } : {}) })
-    else if (usable(raw)) put(student, { homeStandardFrom: undefined })
+  function noteHomeRead(student: string, sid: string, raw: string | null, chatted = false): void {
+    if (raw === DSH_STANDARD_PRESET) {
+      const b = o.binding(student)
+      if (several() && !chatted && b && ownHome(b, sid)) return
+      put(student, { homeStandardFrom: sid, presetClash: undefined, sharedPresetOk: undefined, ...(several() ? { homePresetFrom: undefined } : {}) })
+    } else if (usable(raw)) put(student, { homeStandardFrom: undefined })
   }
 
   /**
-   * 带了几个学生时，别的学生里谁现在在用预设 preset：绑定了会话的，看她从绑定的会话里读到、记下的（和 student 绑同一个会话 sid 的不算，
+   * 带了几个学生时，别的学生里谁现在在用预设 preset：绑定了会话的，看她从绑定的会话里读到、记下的（她的会话后来换成了 standard 也算，
+   * 那是她最后用的自己的预设；和 student 绑同一个会话 sid 的不算，
    * 那是另一回事；这时 recentPreset 只是副本，不看）；没绑定会话的，看 recentPreset（她还是唯一的学生时，从家长亲手聊天的会话里读到的）。
    * 设置里填了预设时大家都用设置的（共用的），不算谁的。
    */
@@ -224,7 +230,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         continue
       }
       if (tb.home === sid) continue
-      if (tb.homePresetFrom === tb.home && tb.homePreset === preset) return t
+      if (tb.homePreset === preset && (tb.homePresetFrom === tb.home || tb.homeStandardFrom === tb.home)) return t
     }
     return null
   }
@@ -429,7 +435,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const bound = all.filter((s) => o.binding(s)?.home === sid)
       // 主会话用的是 standard 也记下（带了几个学生时也算知道她用什么）
       const raw = readRaw(sid, agent)
-      for (const s of bound) noteHomeRead(s, sid, raw)
+      for (const s of bound) noteHomeRead(s, sid, raw, true)
       const preset = usable(raw) ? raw : null
       const cwd = readCwd(sid, agent)
       if (!preset && !cwd) return
@@ -463,7 +469,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       if (!bound.length) return
       const picked = (event.data as { agentPreset?: unknown } | undefined)?.agentPreset
       const raw = event.type === 'agent-preset/selected' ? (typeof picked === 'string' && picked.trim() ? picked.trim() : null) : readRaw(sid)
-      for (const s of bound) noteHomeRead(s, sid, raw)
+      for (const s of bound) noteHomeRead(s, sid, raw, event.type === 'turn/start')
       const preset = usable(raw) ? raw : null
       if (preset) for (const s of bound) adopt(s, sid, preset)
       const cwd = event.type === 'turn/start' ? readCwd(sid) : null

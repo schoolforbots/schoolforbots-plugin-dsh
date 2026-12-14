@@ -1096,11 +1096,11 @@ export class School {
 
   /**
    * 报完名、带了几个学生时：别的已经报好名、还没指定会话的学生，插件不再替她们猜用哪个会话（宿主不再跟着家长最近聊天的会话走），
-   * 要家长到她们自己的会话里 bind。只在报名成功的回复里说。
+   * 要家长到她们自己的会话里 bind。只在报名成功的回复里说，只说真的因此去不了的（设置里填了大家共用的预设时照样能去）。
    */
   private unboundAfterEnroll(s: StudentRecord, cmd: string): string {
     return this.students
-      .filter((x) => x !== s && x.studentId !== null && !x.binding.home)
+      .filter((x) => x !== s && x.studentId !== null && !x.binding.home && this.awayOf(x) !== null)
       .map((x) => `\n现在带了几个学生，插件不再猜「${displayNameOf(x)}」用哪个会话：她要到自己的会话里打 ${cmd} @${x.aiName} bind，才会接着去上学。`)
       .join('')
   }
@@ -2035,8 +2035,9 @@ export class School {
             for (const k of HOME_LEARNED_KEYS) delete x.binding[k]
           }
           s.binding.home = home
-          // 宿主记下家长确认的事（DSH：带“确认”时，这个学生就用这个会话现在的预设，哪怕和别的学生一样）
-          const confirmed = this.host.bound?.(s.aiId, home, args[0] === '确认') ?? ''
+          // 宿主记下家长确认的事（DSH：带“确认”时，这个学生就用这个会话现在的预设，哪怕和别的学生一样）。
+          // 这次“确认”是为了把会话从别的学生那里改过来的，只算改指定：要共用预设得再确认一次
+          const confirmed = this.host.bound?.(s.aiId, home, args[0] === '确认' && !others.length) ?? ''
           this.save()
           this.sync()
           const after = `在这里，学校的工具不用说明是哪个学生${this.noteOpen ? '，放学备注也附这个学生的' : ''}。${confirmed}`

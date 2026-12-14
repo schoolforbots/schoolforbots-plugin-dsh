@@ -215,7 +215,8 @@ function enrolled(aiName: string, studentId: number, home?: string): StudentReco
 }
 
 describe('one chat for one student', () => {
-  async function app() {
+  /** away：宿主说的学生不能去学校的原因（照真 DSH：不知道她的预设时就有）；不给就总能去。 */
+  async function app(away?: (aiId: string) => string | null) {
     const dir = mkdtempSync(join(tmpdir(), 'sfb-multi-app-'))
     const school = await startMockSchool()
     const dsh = createFakeDsh()
@@ -227,7 +228,7 @@ describe('one chat for one student', () => {
     })
     const store = createStore(dir)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '' })
-    const a = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false }, store, secrets: createSecrets(() => undefined, dir), brain, log, version: 'test' })
+    const a = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false }, store, secrets: createSecrets(() => undefined, dir), brain, log, version: 'test', ...(away ? { where: { describe: () => [], away } } : {}) })
     const run = async (input: string, sid: string) => {
       const r = await a.command({ rawInput: input, agent: { id: sid, session: { id: sid }, followup: () => {} } })
       return { ok: r.kind === 'success', text: r.text ?? '' }
@@ -262,7 +263,9 @@ describe('one chat for one student', () => {
   })
 
   it('tells the parent, when a second student is enrolled, that a student bound to no chat has to bind hers to keep going to school', async () => {
-    const t = await app()
+    // 照真 DSH：带了几个学生、没绑定会话的学生不知道用哪个预设，先不去
+    let t: Awaited<ReturnType<typeof app>>
+    t = await app((aiId) => (t.store.state.students.length > 1 && !t.store.state.students.find((x) => x.aiId === aiId)?.binding.home ? '不知道她的预设' : null))
     const one = await t.enroll('小鱼', 'chat-a')
     // 只有一个学生：不说
     expect(one.done.text).toContain('报名成功')
@@ -275,6 +278,15 @@ describe('one chat for one student', () => {
     // 只在报名成功那一次说
     expect(two.first.text).not.toContain('插件不再猜')
     expect((await t.run('@阿花 status', 'chat-b')).text).not.toContain('插件不再猜')
+  })
+
+  it('says nothing more on enrolling a second student when the unbound first one can still go (a preset for everyone in the settings)', async () => {
+    const t = await app(() => null)
+    await t.enroll('小鱼', 'chat-a')
+    delete t.store.state.students[0]!.binding.home
+    const two = await t.enroll('阿花', 'chat-b', '@阿花 ')
+    expect(two.done.text).toContain('报名成功')
+    expect(two.done.text).not.toContain('插件不再猜')
   })
 
   it('says nothing more on enrolling a second student when the first one is bound to her chat', async () => {
@@ -922,6 +934,66 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await switchTo(h, one.sid, 'p-ahua')
     expect(h.presets.resolve('ai1')?.preset).toBe('p-new')
     expect(h.notices.at(-1)).toEqual(['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', 'p-new')])
+  })
+
+  it('keeps her own preset while her chat only shows DSH\'s standard (新会话), and still counts it as hers then', async () => {
+    const h = rooms()
+    const { one, two } = await bothBound(h)
+    h.presets.resolve('ai1')
+    h.presets.resolve('ai2')
+    const a = h.bindings.get('ai1')!
+    // 家长点了“新会话”：DSH 先把空会话重置成 standard，还没在里面说话
+    h.dsh.sessions.get(one.sid)!.recordedPreset = 'standard'
+    h.dsh.emit('session/event', { id: one.sid }, { type: 'agent-preset/selected', data: { agentPreset: 'standard' } })
+    expect(h.presets.resolve('ai1')).toEqual({ preset: 'p-xiaoyu', from: 'home' })
+    expect(a.homePresetFrom).toBe(one.sid)
+    expect(a.homeStandardFrom).toBeUndefined()
+    expect(h.presets.away('ai1')).toBeNull()
+    expect(await h.think('ai1')).toBe('好的')
+    expect(presetsOf(h, 'ai1')).toEqual(['p-xiaoyu'])
+    // 这时阿花的会话换成小鱼的预设：还是算小鱼的，阿花不跟着换
+    await switchTo(h, two.sid, 'p-xiaoyu')
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
+    expect(h.notices).toEqual([['ai2', presetClashNotice({ display: '阿杰家的阿花', aiName: '阿花' }, '阿杰家的小鱼', 'p-xiaoyu', 'p-ahua')]])
+    // 家长用 standard 在小鱼的会话里亲手说话了：才算她换成 standard
+    await h.dsh.ownerSays(one.sid, '你好')
+    h.dsh.emit('session/event', { id: one.sid }, { type: 'turn/start', data: { turn: 2 } })
+    expect(a.homeStandardFrom).toBe(one.sid)
+    expect(h.presets.resolve('ai1')).toBeNull()
+    expect(h.presets.away('ai1')).toBeNull()
+    // 她最后用的自己的预设还算她的：阿花照样不用
+    await switchTo(h, two.sid, 'p-xiaoyu')
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
+    expect(h.notices).toHaveLength(1)
+    await neverTheOther(h, 1)
+  })
+
+  it('does not take the 确认 that moves a chat over from another student as agreeing to share a preset', async () => {
+    const a = enrolled('小鱼', 7)
+    const b = enrolled('阿花', 8)
+    const c = enrolled('团子', 9)
+    const h = rooms({ bindings: new Map([['ai1', a.binding], ['ai2', b.binding], ['ai3', c.binding]]) })
+    const key = (aiId: string) => (aiId === a.aiId ? 'ai1' : aiId === b.aiId ? 'ai2' : 'ai3')
+    const { school } = loopSchool([a, b, c], undefined, (aiId, home, confirmed) => h.presets.bound(key(aiId), home, confirmed))
+    const { two } = await bothBound(h)
+    h.presets.resolve('ai2')
+    // 会话 S 指定给团子，用的是阿花的预设
+    const base = normPath(h.dir).split('/').pop()
+    const s = await chatIn(h.dsh, join(h.dir, '..', `${base}-s`), 'p-ahua')
+    c.binding.home = s.sid
+    expect(h.presets.resolve('ai3')).toBeNull()
+    // 家长把 S 改指定给小鱼：只算改指定，没同意共用阿花的预设
+    const r = await school.ownerCommand('@小鱼 bind 确认', { home: s.sid })
+    expect(r.ok).toBe(true)
+    expect(r.text).not.toContain(sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua'))
+    expect(a.binding.sharedPresetOk).toBeUndefined()
+    expect(h.presets.resolve('ai1')).toBeNull()
+    expect(h.notices.at(-1)).toEqual(['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', null)])
+    // 再打一次 bind 确认：这次才同意
+    const again = await school.ownerCommand('@小鱼 bind 确认', { home: s.sid })
+    expect(again.text).toContain(sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua'))
+    expect(h.presets.resolve('ai1')?.preset).toBe('p-ahua')
+    expect(two.sid).not.toBe(s.sid)
   })
 
   it('follows a switch to a preset nobody else uses and tells the parent once', async () => {
