@@ -177,6 +177,8 @@ export function createApp(d: AppDeps) {
           }
         : {}),
       ...(d.where ? { away: (student: string) => d.where!.away(student) } : {}),
+      // bind 确认：学生就用这个会话现在的预设，哪怕和别的学生一样
+      ...(d.presets ? { bound: (student: string, home: string, confirmed: boolean) => d.presets!.bound(student, home, confirmed) } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
       ...(d.replayViewer
         ? {

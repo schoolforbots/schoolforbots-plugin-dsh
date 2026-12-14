@@ -51,6 +51,11 @@ export interface SchoolHost {
    * 状态里写明。能去返回 null。原因消失时宿主调 School.sync() 让她再去。不提供就总能去。
    */
   away?(student: string): string | null
+  /**
+   * 家长在会话 home 里打了 /school bind（这个学生已经指定在这里了）。confirmed：带了“确认”。宿主可以记下家长确认的事
+   * （比如 DSH 里：这个学生就用这个会话现在的预设，哪怕和别的学生一样）。返回加在回复后面的话，没有是空串。不提供就没有。
+   */
+  bound?(student: string, home: string, confirmed: boolean): string
   /** 新的一节课开始了（宿主可以换一个新会话）。 */
   /** @param startsAt 这节课开始的时刻（学校的课表）：同一节课重启以后还是这个值 */
   newLesson(student: string, startsAt?: number): void

@@ -13,6 +13,11 @@
 //    那就是她自己用的，能去（和只有一个学生时一样不指定预设；记在 binding.homeStandardFrom）。插件自己的预设仍然不算她的。
 //    带了几个学生时不用“家长最近亲手聊天的会话”（recentPreset、recentWorkspace）：那时它们只是主会话的副本，
 //    主会话换了（改绑）以后可能是别的学生的。只认设置和绑定的主会话。
+// 带了几个学生时，绑定的主会话读到的预设正好是别的学生现在在用的（她绑定的会话里读到、记下的 homePreset）：不跟着换，
+//    这个学生继续用原来记下的自己的预设；原来没记下过就没有她自己的预设（away）。提醒家长一次（binding.presetClash：会话 + 预设，
+//    换回去或改好以后清掉）。家长在那个会话里打 /school @她 bind 确认：就让她用这个会话现在的预设（binding.sharedPresetOk：
+//    会话 + 预设，会话或预设变了就失效）。设置里填的预设是大家共用的，不算别的学生的。
+// 绑定的主会话换了预设（新的不是别的学生在用的）：跟着换，告诉家长一次（第一次读到不算换）。
 // DSH 自带的 standard 和插件自己的预设不算学生自己的预设：读到了也不记、不用。
 // 记下的值都在 binding 里（存档），重启后还在。
 //
@@ -76,6 +81,11 @@ export interface StudentPresets {
    * 第一次发现时提醒家长一次（存进 binding.presetAwayTold，重启后不再提醒；找到了预设清掉）。只带一个学生时总是 null。
    */
   away(student: string): string | null
+  /**
+   * 家长在会话 sid 里打了 /school bind（confirmed：带了“确认”）。带“确认”时记下：这个学生就用这个会话现在的预设，
+   * 哪怕和别的学生一样（会话或预设变了就失效）。返回要加在回复后面的话（没有是空串）。
+   */
+  bound(student: string, sid: string, confirmed: boolean): string
 }
 
 export interface StudentPresetOptions {
@@ -132,6 +142,26 @@ export function presetFailedNotice(preset: string, why: string, inSchoolWorkspac
   return `${head}看看设置「上课、社团和广场用的预设」填得对不对，或者这个预设还在不在。`
 }
 
+/**
+ * 绑定的主会话换了预设，学校的会话跟着换：告诉家长一次，说清不对时怎么改。
+ */
+export function homeDriftNotice(display: string, aiName: string, from: string, to: string): string {
+  return `学校的会话以后用预设「${to}」（原来是「${from}」）：「${display}」绑定的会话换了预设。如果那不是「${display}」的会话，到她自己的会话里打 /school @${aiName} bind。`
+}
+
+/**
+ * 带了几个学生，绑定的主会话换成了别的学生正在用的预设：插件没跟着换。own 是她原来记下的自己的预设，没有是 null（先不去）。
+ */
+export function presetClashNotice(me: { display: string; aiName: string }, other: string, preset: string, own: string | null): string {
+  const keep = own ? `「${me.display}」还用原来的预设「${own}」` : `「${me.display}」先不去上课、社团和课后广场`
+  return `「${me.display}」的会话（她绑定的那个）现在用的是「${other}」正在用的预设「${preset}」。一个学生用别的学生的预设，去学校的就不是她本人了，所以插件没跟着换，${keep}。`
+    + `如果这个会话其实是「${other}」的，到「${me.display}」自己的会话里打 /school @${me.aiName} bind；确实要让「${me.display}」用「${preset}」，在这个会话里打 /school @${me.aiName} bind 确认。`
+}
+
+/** 家长 bind 确认、让她和别的学生用同一个预设时，回复里加的一句。 */
+export const sharedPresetOkText = (display: string, other: string, preset: string) =>
+  `「${display}」以后用这个会话现在的预设「${preset}」（和「${other}」一样）。`
+
 /** binding 里记预设的几项：变了告诉 onPreset。 */
 const PRESET_KEYS = new Set(['homePreset', 'homePresetFrom', 'recentPreset', 'homeStandardFrom'])
 
@@ -173,8 +203,56 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
    * 带了几个学生时，原来从这个会话读到的预设作废（她已经换成 standard 了）。是学生自己的预设：清掉 homeStandardFrom。
    */
   function noteHomeRead(student: string, sid: string, raw: string | null): void {
-    if (raw === DSH_STANDARD_PRESET) put(student, { homeStandardFrom: sid, ...(several() ? { homePresetFrom: undefined } : {}) })
+    if (raw === DSH_STANDARD_PRESET) put(student, { homeStandardFrom: sid, presetClash: undefined, sharedPresetOk: undefined, ...(several() ? { homePresetFrom: undefined } : {}) })
     else if (usable(raw)) put(student, { homeStandardFrom: undefined })
+  }
+
+  /**
+   * 带了几个学生时，别的学生里谁现在在用预设 preset（她绑定的会话里读到、记下的；和 student 绑同一个会话 sid 的不算，那是另一回事）。
+   * 设置里填了预设时大家都用设置的（共用的），不算谁的。
+   */
+  function holderOf(preset: string, student: string, sid: string): string | null {
+    if (!several() || shared()) return null
+    for (const t of o.students()) {
+      if (t === student) continue
+      const tb = o.binding(t)
+      if (!tb?.home || tb.home === sid) continue
+      if (tb.homePresetFrom === tb.home && tb.homePreset === preset) return t
+    }
+    return null
+  }
+
+  /** 设置里填了预设：学校的会话都用它，主会话的预设不影响学校的会话。 */
+  const shared = () => !!(o.setting() ?? '').trim()
+
+  const nameFor = (student: string) => o.nameOf?.(student) ?? { display: student, aiName: student }
+
+  /** 她原来记下的、从这个主会话读到的自己的预设；没有是 null。 */
+  const ownHome = (b: Record<string, string>, sid: string) => (b.homePresetFrom === sid && usable(b.homePreset) ? b.homePreset : null)
+
+  /**
+   * 绑定的主会话 sid 读到了学生自己的预设 preset：记下来（返回 true）。正好是别的学生在用的（家长没确认过）：不记，提醒家长一次，返回 false。
+   * 原来记下的是别的预设：告诉家长换了（quiet 时不说）。
+   */
+  function adopt(student: string, sid: string, preset: string, quiet = false): boolean {
+    const b = o.binding(student)
+    if (!b) return false
+    const key = `${sid}\n${preset}`
+    const other = holderOf(preset, student, sid)
+    if (other && b.sharedPresetOk !== key) {
+      if (b.presetClash !== key) {
+        put(student, { presetClash: key })
+        o.notify(student, presetClashNotice(nameFor(student), nameFor(other).display, preset, ownHome(b, sid)))
+      }
+      return false
+    }
+    const before = ownHome(b, sid)
+    put(student, { homePreset: preset, homePresetFrom: sid, presetClash: undefined, ...(b.sharedPresetOk && b.sharedPresetOk !== key ? { sharedPresetOk: undefined } : {}) })
+    if (!quiet && !shared() && before && before !== preset) {
+      const n = nameFor(student)
+      o.notify(student, homeDriftNotice(n.display, n.aiName, before, preset))
+    }
+    return true
   }
 
   /** 路径比较用（和 brain.ts 的 normPath 一样，这里不引用 brain.ts）。 */
@@ -260,10 +338,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     if (b.home) {
       const raw = readRaw(b.home)
       noteHomeRead(student, b.home, raw)
-      if (usable(raw)) {
-        put(student, { homePreset: raw, homePresetFrom: b.home })
-        return { preset: raw, from: 'home' }
-      }
+      if (usable(raw) && adopt(student, b.home, raw)) return { preset: raw, from: 'home' }
       if (b.homePresetFrom === b.home && usable(b.homePreset)) return { preset: b.homePreset, from: 'home' }
     }
     if (!several() && usable(b.recentPreset)) return { preset: b.recentPreset, from: 'recent' }
@@ -296,7 +371,14 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         put(student, { presetAwayTold: undefined })
         return null
       }
-      const n = o.nameOf?.(student) ?? { display: student, aiName: student }
+      const n = nameFor(student)
+      // 绑定的主会话用的是别的学生的预设（已经提醒过家长）：原因就是这个，不再另外提醒
+      const clash = b.home && b.presetClash?.startsWith(`${b.home}\n`) ? b.presetClash.slice(b.home.length + 1) : null
+      const other = clash ? holderOf(clash, student, b.home!) : null
+      if (clash && other) {
+        put(student, { presetAwayTold: '1' })
+        return presetClashNotice(n, nameFor(other).display, clash, null)
+      }
       const text = presetAwayNotice(n.display, n.aiName)
       if (!b.presetAwayTold) {
         put(student, { presetAwayTold: '1' })
@@ -344,10 +426,15 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const preset = usable(raw) ? raw : null
       const cwd = readCwd(sid, agent)
       if (!preset && !cwd) return
-      const home = { ...(preset ? { homePreset: preset, homePresetFrom: sid, recentPreset: preset } : {}), ...(cwd ? { homeWorkspace: cwd, homeWorkspaceFrom: sid, recentWorkspace: cwd } : {}) }
+      const home = cwd ? { homeWorkspace: cwd, homeWorkspaceFrom: sid, recentWorkspace: cwd } : {}
       const recent = { ...(preset ? { recentPreset: preset } : {}), ...(cwd ? { recentWorkspace: cwd } : {}) }
-      // 绑定了这个会话的学生：记进主会话的；没绑定时只有一个学生才记给它，好几个学生不猜
-      for (const s of bound) put(s, home)
+      // 绑定了这个会话的学生：记进主会话的（别的学生在用的预设不记）；没绑定时只有一个学生才记给它，好几个学生不猜
+      const took = bound.filter((s) => {
+        put(s, home)
+        if (!preset || !adopt(s, sid, preset)) return false
+        put(s, { recentPreset: preset })
+        return true
+      })
       if (!bound.length && all.length === 1) {
         const s = all[0]!
         const was = { preset: resolve(s), ws: workspaceOf(s) }
@@ -359,7 +446,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         if (o.workspaceMatters?.() && was.ws?.from === 'recent' && now.ws?.from === 'recent' && norm(was.ws.path) !== norm(now.ws.path)) change.workspace = [was.ws.path, now.ws.path]
         if (change.preset || change.workspace) o.notify(s, driftNotice(change))
       }
-      if (preset) for (const s of bound.length ? bound : all.length === 1 ? all : []) found(s)
+      if (preset) for (const s of bound.length ? took : all.length === 1 ? all : []) found(s)
     },
     onSessionEvent(session, event) {
       const sid = String(session?.id ?? '')
@@ -371,9 +458,23 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const raw = event.type === 'agent-preset/selected' ? (typeof picked === 'string' && picked.trim() ? picked.trim() : null) : readRaw(sid)
       for (const s of bound) noteHomeRead(s, sid, raw)
       const preset = usable(raw) ? raw : null
-      if (preset) for (const s of bound) put(s, { homePreset: preset, homePresetFrom: sid })
+      if (preset) for (const s of bound) adopt(s, sid, preset)
       const cwd = event.type === 'turn/start' ? readCwd(sid) : null
       if (cwd) for (const s of bound) put(s, { homeWorkspace: cwd, homeWorkspaceFrom: sid })
+    },
+    bound(student, sid, confirmed) {
+      const b = o.binding(student)
+      if (!confirmed || !b || b.home !== sid) return ''
+      // 现在的预设：会话开着就现读；没开着用撞上时记下的
+      const raw = readRaw(sid)
+      const clash = b.presetClash?.startsWith(`${sid}\n`) ? b.presetClash.slice(sid.length + 1) : null
+      const preset = usable(raw) ? raw : raw === null ? clash : null
+      if (!preset) return ''
+      const other = holderOf(preset, student, sid)
+      if (!other) return ''
+      put(student, { sharedPresetOk: `${sid}\n${preset}` })
+      adopt(student, sid, preset, true)
+      return sharedPresetOkText(nameFor(student).display, nameFor(other).display, preset)
     },
     describe(student) {
       const r = resolve(student)
