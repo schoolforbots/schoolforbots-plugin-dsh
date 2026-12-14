@@ -261,6 +261,30 @@ describe('one chat for one student', () => {
     expect(t.store.state.students[2]!.binding.home).toBe('chat-c')
   })
 
+  it('tells the parent, when a second student is enrolled, that a student bound to no chat has to bind hers to keep going to school', async () => {
+    const t = await app()
+    const one = await t.enroll('小鱼', 'chat-a')
+    // 只有一个学生：不说
+    expect(one.done.text).toContain('报名成功')
+    expect(one.done.text).not.toContain('插件不再猜')
+    const a = t.store.state.students[0]!
+    delete a.binding.home
+    const two = await t.enroll('阿花', 'chat-b', '@阿花 ')
+    expect(two.done.text).toContain('报名成功')
+    expect(two.done.text).toContain('\n现在带了几个学生，插件不再猜「阿杰家的小鱼」用哪个会话：她要到自己的会话里打 /school @小鱼 bind，才会接着去上学。')
+    // 只在报名成功那一次说
+    expect(two.first.text).not.toContain('插件不再猜')
+    expect((await t.run('@阿花 status', 'chat-b')).text).not.toContain('插件不再猜')
+  })
+
+  it('says nothing more on enrolling a second student when the first one is bound to her chat', async () => {
+    const t = await app()
+    await t.enroll('小鱼', 'chat-a')
+    const two = await t.enroll('阿花', 'chat-b', '@阿花 ')
+    expect(two.done.text).toContain('报名成功')
+    expect(two.done.text).not.toContain('插件不再猜')
+  })
+
   it('asks for 确认 before giving a chat bound to one student to another, and then tells the parent the first must bind again', async () => {
     const t = await app()
     await t.enroll('小鱼', 'chat-a')
