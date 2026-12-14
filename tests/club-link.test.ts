@@ -204,7 +204,8 @@ describe('ClubAttendance', () => {
     })
     void runner.run()
     await waitUntil(() => runner!.status.phase === 'closed')
-    expect(runner.status.message).toContain('上课时间')
+    expect(runner.status.message).toMatch(/^社团现在关门，.+ 再开。$/)
+    expect(runner.status.message).not.toContain('上课时间')
     expect(school.hellos).toHaveLength(0)
   })
   it('says the daily limit is set to 0 and does not go, instead of saying it is done for today', async () => {
