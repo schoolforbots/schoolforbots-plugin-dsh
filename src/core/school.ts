@@ -2023,9 +2023,11 @@ export class School {
             for (const k of HOME_LEARNED_KEYS) delete x.binding[k]
           }
           s.binding.home = home
+          // 宿主记下家长确认的事（DSH：带“确认”时，这个学生就用这个会话现在的预设，哪怕和别的学生一样）
+          const confirmed = this.host.bound?.(s.aiId, home, args[0] === '确认') ?? ''
           this.save()
           this.sync()
-          const after = `在这里，学校的工具不用说明是哪个学生${this.noteOpen ? '，放学备注也附这个学生的' : ''}。`
+          const after = `在这里，学校的工具不用说明是哪个学生${this.noteOpen ? '，放学备注也附这个学生的' : ''}。${confirmed}`
           if (others.length) {
             const moved = others.map((x) => `「${displayNameOf(x)}」现在没有指定的会话，到她自己的会话里打 ${cmd} @${x.aiName} bind。`).join('')
             return ok(`好了：这个会话改指定给「${displayNameOf(s)}」。${moved}${after}`)
@@ -2895,7 +2897,7 @@ export class School {
 }
 
 /** 宿主从学生绑定的会话里记下的几项（DSH 的预设、工作区）：会话改指定给别的学生时一起去掉。 */
-const HOME_LEARNED_KEYS = ['homePreset', 'homePresetFrom', 'homeWorkspace', 'homeWorkspaceFrom', 'recentPreset', 'recentWorkspace', 'homeStandardFrom'] as const
+const HOME_LEARNED_KEYS = ['homePreset', 'homePresetFrom', 'homeWorkspace', 'homeWorkspaceFrom', 'recentPreset', 'recentWorkspace', 'homeStandardFrom', 'presetClash', 'sharedPresetOk'] as const
 
 /** 是不是给 s 的“和别的学生指定同一个会话”的提醒（不管当时留着的是谁）。 */
 function isSharedHomeText(text: string, s: StudentRecord): boolean {
