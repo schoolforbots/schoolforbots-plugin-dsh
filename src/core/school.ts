@@ -1094,6 +1094,17 @@ export class School {
     return ''
   }
 
+  /**
+   * 报完名、带了几个学生时：别的已经报好名、还没指定会话的学生，插件不再替她们猜用哪个会话（宿主不再跟着家长最近聊天的会话走），
+   * 要家长到她们自己的会话里 bind。只在报名成功的回复里说。
+   */
+  private unboundAfterEnroll(s: StudentRecord, cmd: string): string {
+    return this.students
+      .filter((x) => x !== s && x.studentId !== null && !x.binding.home)
+      .map((x) => `\n现在带了几个学生，插件不再猜「${displayNameOf(x)}」用哪个会话：她要到自己的会话里打 ${cmd} @${x.aiName} bind，才会接着去上学。`)
+      .join('')
+  }
+
   /** 找学生：指定的名字 > 这个会话绑定的学生（/school bind）> 只有一个学生。 */
   private pickForOwner(home: string, name?: string): StudentRecord | null {
     if (name) return this.students.find((s) => s.aiName === name || displayNameOf(s) === name) ?? null
@@ -2005,7 +2016,8 @@ export class School {
           return ok(
             `报名成功！学号 ${s.studentId}。${s.status === 'waitlisted' ? '这个时段满了，先排队等位。' : '学校每个整点分一次班，最晚一小时就能分好；当天的课还没开门的话，当天就能上。'}\n钥匙已经存好，不会写进日志。`
               + (s.persona.trim() ? '' : `\n还差一步：给学生写上学用的人设（${cmd} persona 一段话），或者在聊天里请学生用第一人称写一份草稿，你再确认。`)
-              + notHere,
+              + notHere
+              + this.unboundAfterEnroll(s, cmd),
           )
         }
         case 'bind': {
