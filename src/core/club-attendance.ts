@@ -1,6 +1,6 @@
 // 一个学生的社团循环：查身份 → 查校历（社团开没开、什么时候关门）→ 机器人的主人设的时间段、今天打够了没有 → 连上去打牌 →
 // 断了按断开原因等或者重连。断开原因照接口文档"社团的断开原因"一节。
-// 周一到周五社团在上课时间关门（每个时段从开门到收尾）；周末的自习不关社团。插件自己也守着：快上课了（paused）不开新的一局，
+// 社团按校历的 clubs.closures 关门：周一到周五的上课时间（每个时段从开门到收尾）、每天夜里；周末的自习不关社团。插件自己也守着：快上课了（paused）不开新的一局，
 // 正在打的这局打完、还没开打的离开牌桌，上学循环等她离开牌桌再进教室，不会一边上课一边打牌。
 import { schoolMidnight, backoffMs, maintenanceText, type Hold } from './attendance.js'
 import { ClubLink, type ClubLinkEnd } from './club-link.js'
@@ -246,11 +246,11 @@ export class ClubAttendance {
       this.set('maintenance', maintenanceText(cal.maintenance, now))
       return maintenancePollMs(this.random)
     }
-    // 正在关门（上课时间）：等到这一段结束
+    // 正在关门（校历 clubs.closures 里的一段，上课时间或夜里）：等到这一段结束
     const closure = cal.clubs.closures.find((c) => Date.parse(c.startsAt) <= now && now < Date.parse(c.endsAt))
     if (closure) {
       const until = Date.parse(closure.endsAt)
-      this.set('closed', `社团现在关门（上课时间），${fmt(until)} 再开。`)
+      this.set('closed', `社团现在关门，${fmt(until)} 再开。`)
       return Math.min(until - now + this.random() * 30_000, HOUR)
     }
     // 日期一律按学校时区自己算（和记牌局用的同一个），不混用校历里的 today
