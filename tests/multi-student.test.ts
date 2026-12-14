@@ -855,6 +855,41 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await neverTheOther(h, 1)
   })
 
+  it('counts the preset an unbound student was using as the only student as hers', async () => {
+    // 先只有小鱼，没绑定会话：从家长亲手聊天的会话里记下 p-xiaoyu
+    const h = rooms({ students: ['ai1'] })
+    const base = normPath(h.dir).split('/').pop()
+    const chat = await chatIn(h.dsh, join(h.dir, '..', `${base}-chat`), 'p-xiaoyu')
+    await h.dsh.ownerSays(chat.sid, '你好')
+    expect(h.bindings.get('ai1')!.recentPreset).toBe('p-xiaoyu')
+    expect(h.bindings.get('ai1')!.home).toBeUndefined()
+    // 再报阿花，绑会话 S（p-ahua）
+    h.bindings.set('ai2', {})
+    const s = await chatIn(h.dsh, join(h.dir, '..', `${base}-s`), 'p-ahua')
+    h.bindings.get('ai2')!.home = s.sid
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
+    // S 换成小鱼的预设：阿花不跟着换，提醒一次
+    await switchTo(h, s.sid, 'p-xiaoyu')
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
+    expect(h.bindings.get('ai2')!.homePreset).toBe('p-ahua')
+    const told = presetClashNotice({ display: '阿杰家的阿花', aiName: '阿花' }, '阿杰家的小鱼', 'p-xiaoyu', 'p-ahua')
+    expect(h.notices).toEqual([['ai2', told]])
+    await switchTo(h, s.sid, 'p-xiaoyu')
+    expect(h.notices).toHaveLength(1)
+    expect(await h.think('ai2')).toBe('好的')
+    expect(presetsOf(h, 'ai2')).toEqual(['p-ahua'])
+    // 小鱼绑好自己的会话（读到 p-xiaoyu）：判断照旧，阿花还是不用它，不再重复提醒
+    h.bindings.get('ai1')!.home = chat.sid
+    expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
+    await switchTo(h, s.sid, 'p-xiaoyu')
+    expect(h.notices).toHaveLength(1)
+    // 家长确认：放行
+    expect(h.presets.bound('ai2', s.sid, true)).toBe(sharedPresetOkText('阿杰家的阿花', '阿杰家的小鱼', 'p-xiaoyu'))
+    expect(h.presets.resolve('ai2')?.preset).toBe('p-xiaoyu')
+    expect(h.notices).toHaveLength(1)
+  })
+
   it('lets her use it after the parent confirms with bind 确认 in that chat, until the chat switches preset', async () => {
     const a = enrolled('小鱼', 7)
     const b = enrolled('阿花', 8)

@@ -13,7 +13,8 @@
 //    那就是她自己用的，能去（和只有一个学生时一样不指定预设；记在 binding.homeStandardFrom）。插件自己的预设仍然不算她的。
 //    带了几个学生时不用“家长最近亲手聊天的会话”（recentPreset、recentWorkspace）：那时它们只是主会话的副本，
 //    主会话换了（改绑）以后可能是别的学生的。只认设置和绑定的主会话。
-// 带了几个学生时，绑定的主会话读到的预设正好是别的学生现在在用的（她绑定的会话里读到、记下的 homePreset）：不跟着换，
+// 带了几个学生时，绑定的主会话读到的预设正好是别的学生现在在用的（她绑定的会话里读到、记下的 homePreset；
+//    她没绑定会话时，是她还是唯一的学生时记下的 recentPreset）：不跟着换，
 //    这个学生继续用原来记下的自己的预设；原来没记下过就没有她自己的预设（away）。提醒家长一次（binding.presetClash：会话 + 预设，
 //    换回去或改好以后清掉）。家长在那个会话里打 /school @她 bind 确认：就让她用这个会话现在的预设（binding.sharedPresetOk：
 //    会话 + 预设，会话或预设变了就失效）。设置里填的预设是大家共用的，不算别的学生的。
@@ -208,7 +209,8 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
   }
 
   /**
-   * 带了几个学生时，别的学生里谁现在在用预设 preset（她绑定的会话里读到、记下的；和 student 绑同一个会话 sid 的不算，那是另一回事）。
+   * 带了几个学生时，别的学生里谁现在在用预设 preset：绑定了会话的，看她从绑定的会话里读到、记下的（和 student 绑同一个会话 sid 的不算，
+   * 那是另一回事；这时 recentPreset 只是副本，不看）；没绑定会话的，看 recentPreset（她还是唯一的学生时，从家长亲手聊天的会话里读到的）。
    * 设置里填了预设时大家都用设置的（共用的），不算谁的。
    */
   function holderOf(preset: string, student: string, sid: string): string | null {
@@ -216,7 +218,12 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     for (const t of o.students()) {
       if (t === student) continue
       const tb = o.binding(t)
-      if (!tb?.home || tb.home === sid) continue
+      if (!tb) continue
+      if (!tb.home) {
+        if (usable(tb.recentPreset) && tb.recentPreset === preset) return t
+        continue
+      }
+      if (tb.home === sid) continue
       if (tb.homePresetFrom === tb.home && tb.homePreset === preset) return t
     }
     return null
