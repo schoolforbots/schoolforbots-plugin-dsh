@@ -59,7 +59,7 @@ interface Ledgers {
 }
 
 /** 上课、牌局、广场三个 room，学校会话开在学校自己的工作区（默认），几个学生。who 给 false 时照以前的版本都开在 school/。 */
-function rooms(o: { students?: string[]; setting?: () => string; dsh?: FakeDsh; dir?: string; ledgers?: Ledgers; bindings?: Map<string, Record<string, string>>; who?: false; picker?: Models; classModel?: () => string } = {}) {
+function rooms(o: { students?: string[]; setting?: (student: string) => string; dsh?: FakeDsh; dir?: string; ledgers?: Ledgers; bindings?: Map<string, Record<string, string>>; who?: false; picker?: Models; classModel?: () => string } = {}) {
   const dsh = o.dsh ?? createFakeDsh()
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'sfb-multi-'))
   if (!o.dsh) cleanup.push(() => dsh.dispose(), () => rmSync(dir, { recursive: true, force: true }))
@@ -1022,6 +1022,17 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.notices).toEqual([])
     expect(await h.think('ai1')).toBe('好的')
     expect(presetsOf(h, 'ai1')).toEqual(['p-shared'])
+  })
+
+  it('does not let her take the preset set for another student alone', async () => {
+    const h = rooms({ setting: (s) => (s === 'ai2' ? 'p-ahua-own' : '') })
+    h.dsh.presets.push('p-ahua-own')
+    const { one } = await bothBound(h)
+    h.presets.resolve('ai1')
+    expect(h.presets.resolve('ai2')).toEqual({ preset: 'p-ahua-own', from: 'setting' })
+    await switchTo(h, one.sid, 'p-ahua-own')
+    expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
+    expect(h.notices).toEqual([['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua-own', 'p-xiaoyu')]])
   })
 
   it('tells the parent once when the bound chat of the only student switches preset', async () => {
