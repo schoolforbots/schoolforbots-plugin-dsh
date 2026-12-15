@@ -239,6 +239,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       return s ? { studentId: s.studentId, name: s.aiName } : null
     },
     mode: () => config.sessionPlace,
+    students: () => store.state.students.map((x) => x.aiId),
     presets,
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
     save: () => store.save(),
