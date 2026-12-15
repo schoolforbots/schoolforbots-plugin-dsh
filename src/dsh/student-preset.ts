@@ -217,12 +217,16 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
    * 带了几个学生时，别的学生里谁现在在用预设 preset：绑定了会话的，看她从绑定的会话里读到、记下的（她的会话后来换成了 standard 也算，
    * 那是她最后用的自己的预设；和 student 绑同一个会话 sid 的不算，
    * 那是另一回事；这时 recentPreset 只是副本，不看）；没绑定会话的，看 recentPreset（她还是唯一的学生时，从家长亲手聊天的会话里读到的）。
-   * 设置里填了预设时大家都用设置的（共用的），不算谁的。
+   * 她自己用设置里的预设（全局的或单独设的）时，主会话的预设和她无关，不查；别的学生用设置里的预设，就看那个预设。
    */
   function holderOf(preset: string, student: string, sid: string): string | null {
-    if (!several() || shared()) return null
+    if (!several() || shared(student)) return null
     for (const t of o.students()) {
       if (t === student) continue
+      if (shared(t)) {
+        if ((o.setting(t) ?? '').trim() === preset) return t
+        continue
+      }
       const tb = o.binding(t)
       if (!tb) continue
       if (!tb.home) {
@@ -235,8 +239,8 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     return null
   }
 
-  /** 设置里填了预设：学校的会话都用它，主会话的预设不影响学校的会话。 */
-  const shared = () => !!(o.setting() ?? '').trim()
+  /** 设置里给她填了预设（全局的或单独设的）：她学校的会话都用它，主会话的预设不影响学校的会话。 */
+  const shared = (student: string) => !!(o.setting(student) ?? '').trim()
 
   const nameFor = (student: string) => o.nameOf?.(student) ?? { display: student, aiName: student }
 
@@ -261,7 +265,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     }
     const before = ownHome(b, sid)
     put(student, { homePreset: preset, homePresetFrom: sid, presetClash: undefined, ...(b.sharedPresetOk && b.sharedPresetOk !== key ? { sharedPresetOk: undefined } : {}) })
-    if (!quiet && !shared() && before && before !== preset) {
+    if (!quiet && !shared(student) && before && before !== preset) {
       const n = nameFor(student)
       o.notify(student, homeDriftNotice(n.display, n.aiName, before, preset))
     }
