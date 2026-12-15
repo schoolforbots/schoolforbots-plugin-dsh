@@ -2089,7 +2089,7 @@ export class School {
           const confirmed = this.host.bound?.(s.aiId, home, args[0] === '确认' && !others.length) ?? ''
           this.save()
           this.sync()
-          const after = `在这里，学校的工具不用说明是哪个学生${this.noteOpen ? '，放学备注也附这个学生的' : ''}。${confirmed}`
+          const after = `在这里，学校的工具不用说明是哪个学生${this.noteOpen || this.statusNoteOpen ? '，插件附的学校状态和备注也是这个学生的' : ''}。${confirmed}`
           if (others.length) {
             const moved = others.map((x) => `「${displayNameOf(x)}」现在没有指定的会话，到她自己的会话里打 ${cmd} @${x.aiName} bind。`).join('')
             return ok(`好了：这个会话改指定给「${displayNameOf(s)}」。${moved}${after}`)

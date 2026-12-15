@@ -500,6 +500,28 @@ describe('the plugin with settings of each student', () => {
     expect(sb).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
     expect(sb).not.toContain('单独设了的几项')
   })
+
+  it('does not give the global preset to either of two students through the plugin itself', async () => {
+    const { apply } = await import('../src/dsh/index.js')
+    const home = mkdtempSync(join(tmpdir(), 'sfb-per-student-apply-'))
+    const prev = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    const dsh = createFakeDsh()
+    cleanup.push(async () => {
+      await dsh.dispose()
+      forgetStores()
+      if (prev === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prev
+      rmSync(home, { recursive: true, force: true })
+    })
+    const { stateDir } = await import('../src/dsh/store.js')
+    const store = createStore(stateDir())
+    store.state.students.push(enrolled('小鱼', 7), enrolled('阿花', 8))
+    apply(dsh.ctx, { enabled: false, studentPreset: 'p-global' } as never)
+    const text = (await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })).text ?? ''
+    expect(text).not.toContain('p-global（来自：设置）')
+    for (const part of text.split('\n\n')) expect(part).toContain(`注意：${presetAwayNotice(part.includes('小鱼') ? '阿杰家的小鱼' : '阿杰家的阿花', part.includes('小鱼') ? '小鱼' : '阿花')}${GLOBAL_PRESET_IGNORED}`)
+  })
 })
 
 describe('the panel page for settings of each student', () => {

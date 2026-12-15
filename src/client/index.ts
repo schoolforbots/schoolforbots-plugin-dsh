@@ -415,9 +415,9 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     })
   }
 
-  const changed = !scope.own && overridden(user, field.key)
-  // 带了几个学生时的预设：全局的不算，没单独设就跟着她绑定的会话，这时不显示全局的值
+  // 带了几个学生时的预设：全局的不算，没单独设就跟着她绑定的会话，这时不显示全局的值，也不给改回默认的按钮
   const follows = followsChat(field.key, who)
+  const changed = !scope.own && !follows && overridden(user, field.key)
   if (follows && !scope.own) control = null
   // 能分学生的项：先选用全局的还是给她单独设；选单独设时先照抄全局现在的值，再改
   const layer = scope.layered
