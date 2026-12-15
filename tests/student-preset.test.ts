@@ -188,11 +188,10 @@ describe('the student preset for class, club and square sessions', () => {
     expect(presets.pick('ai1')).toBeUndefined()
   })
 
-  it('falls back to no preset when the preset does not exist, and tells the parent once', async () => {
+  it('opens no session with another preset when the preset does not exist, and tells the parent once', async () => {
     setting = 'nobody'
-    const { brain, session: [, s] } = await classSession()
-    expect(s.preset).toBeUndefined()
-    expect(s.messages).toHaveLength(1)
+    const { brain } = await classSession()
+    expect(dsh.sessions.size).toBe(0)
     expect(notices).toHaveLength(1)
     expect(notices[0]).toContain('nobody')
     brain.newLesson('ai1', Date.now() + 1)
@@ -343,11 +342,12 @@ describe('a preset that cannot be used where the school sessions open', () => {
         ctx: dsh.ctx, log, setting: () => 'xuexue', binding: () => ({}), students: () => ['ai1'], save: () => {},
         notify: (_s, t) => void notices.push(t), inSchoolWorkspace: () => inSchoolWorkspace,
       })
-      // 预设 xuexue 在这里没有：DSH 抛 agent-preset/not-found，插件不指定预设再建一次
-      const { sessionId } = await presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')
-      expect(dsh.sessions.get(sessionId)!.preset).toBeUndefined()
+      // 预设 xuexue 在这里没有：DSH 抛 agent-preset/not-found，插件不用 DSH 的默认预设顶替她，抛错
+      await expect(presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')).rejects.toThrow('不用别的预设顶替')
+      expect(dsh.sessions.size).toBe(0)
+      await expect(presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')).rejects.toThrow()
       expect(notices).toHaveLength(1)
-      expect(notices[0]).toBe(presetFailedNotice('xuexue', notices[0]!.match(/失败（(.*?)），/)![1]!, inSchoolWorkspace))
+      expect(notices[0]).toBe(presetFailedNotice('xuexue', notices[0]!.match(/失败（(.*?)）。/)![1]!, inSchoolWorkspace))
       expect(notices[0]!.includes('预设「xuexue」在那里用不了')).toBe(inSchoolWorkspace)
       expect(notices[0]!.includes('「学校会话开在哪」改成「学生所在的工作区」')).toBe(inSchoolWorkspace)
       await dsh.dispose()
