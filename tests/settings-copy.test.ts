@@ -54,6 +54,15 @@ describe('setting descriptions', () => {
     expect(all.length).toBe(34)
   })
 
+  it('asks once more before turning off a switch that keeps her herself or lets her know what happened at school', () => {
+    const start = client.indexOf('const GROUPS: Group[] = [')
+    const body = client.slice(start, client.indexOf('\nconst color = {', start))
+    for (const key of ['classOpenPrompt', 'classOpenTools', 'clubOpenPrompt', 'clubOpenTools', 'userSource', 'statusNote', 'memoryAccess']) {
+      const line = body.split('\n').find((l) => l.includes(`key: '${key}'`))
+      expect(line, key).toMatch(/offConfirm: '.+确定要关吗？'/)
+    }
+  })
+
   it('uses the same text in the panel and in the DSH config', () => {
     for (const f of all) {
       const line = new RegExp(`^\\s+${f.key}: live\\(.*\\.description\\('(.*)'\\),$`, 'm').exec(dsh)

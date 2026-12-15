@@ -26,7 +26,7 @@ import type { GameJournal } from './game-journal.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveNote, liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
-import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, gamesNote, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, parentNotices, untold, untoldGames, untoldNotices } from './diary.js'
+import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, markTold, memoryQuery, schoolNote, type MemoryQuery, schoolReport, parentNotices, untold, untoldGames, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
@@ -1306,10 +1306,14 @@ export class School {
         marks.push(() => markTold(s.diary, ids, notices, games))
       }
     } else if (this.statusNoteOpen) {
-      const g = gamesNote(s.diary, who)
-      if (g.text) {
-        parts.push(g.text)
-        marks.push(() => markTold(s.diary, [], [], g.ids))
+      // 主会话的学校状态（默认开）：她上过的课（学校写的小结）和打过的牌局，没讲过的各附一次；要转告家长的事只在放学备注里附
+      const now = Date.now()
+      const school = schoolNote(s.diary, who, now, s.studentId, { notices: false })
+      if (school) {
+        const ids = untold(s.diary, now).slice(0, 2).map((x) => x.sessionId)
+        const games = untoldGames(s.diary, now).map((g) => g.gameId)
+        parts.push(school)
+        marks.push(() => markTold(s.diary, ids, [], games))
       }
     }
     if (this.noteOpen || this.statusNoteOpen) {
