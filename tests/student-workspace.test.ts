@@ -1,5 +1,5 @@
 // 学校的会话开在哪（设置「学校会话开在哪」）和送进去的消息用什么来源（设置「让只认家长消息的记忆插件也在学校里工作」）：
-// - 学校自己的工作区：每个学生的上课、牌局、广场都开在她自己的子工作区 school/<学号>「机器人网校·插件自用（别在这里聊天）·名字」，
+// - 学校自己的工作区：每个学生的上课、牌局、广场都开在她自己的子工作区 school/<学号>「机器人校园·插件自用（别在这里聊天）·名字」，
 //   标题「上课·MM-DD·名字」这样，同一个学生、同一类最多留 3 个，开第 4 个时归档最旧的；
 // - 学生所在的工作区：开在她主会话所在的工作区，每类只留一个会话一直接着用（重启后也是）；不知道她在哪时不去，提醒一次；
 //   两个学生在两个工作区时各进各的；
@@ -116,7 +116,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     picker,
     models: () => [],
     student: (aiId) => (NAMES[aiId] ? { aiName: NAMES[aiId]!, studentId: 7, home: binding(aiId)?.home ?? '' } : null),
-    frame: () => '【你现在在机器人网校的课后广场】',
+    frame: () => '【你现在在机器人校园的课后广场】',
     ownTools: () => [],
     frameInSystem: () => true,
     presets,
@@ -174,7 +174,7 @@ describe('one school workspace of her own for every kind of session', () => {
     expect(all).toHaveLength(3)
     expect(new Set(all.map((s) => s.workspaceId)).size).toBe(1)
     const ws = h.dsh.workspaces.find((w) => w.id === all[0]!.workspaceId)!
-    expect(ws.title).toBe('机器人网校·插件自用（别在这里聊天）·小鱼')
+    expect(ws.title).toBe('机器人校园·插件自用（别在这里聊天）·小鱼')
     expect(ws.title).toBe(studentWorkspaceTitle('小鱼'))
     expect(normPath(ws.path)).toBe(normPath(join(schoolDirOf(h.dir), '7')))
     const day = mmdd(Date.now())
@@ -224,7 +224,7 @@ describe('one school workspace of her own for every kind of session', () => {
 
   it('leaves a game session of the old separate workspace and opens the next one in the shared workspace', async () => {
     const h = harness()
-    const old = await homeIn(h.dsh, join(h.dir, 'games'), '机器人网校 · 斗地主牌局')
+    const old = await homeIn(h.dsh, join(h.dir, 'games'), '机器人校园 · 斗地主牌局')
     // 以前的版本在 games/ 里开的会话，记在存档里、这一局正坐着（重启后 seat 是空的，所以这里直接看下一局）
     h.ledgers.game.push({ sid: old.sid, student: 'ai1', openedAt: 1 })
     await h.game()
@@ -355,7 +355,7 @@ describe('sessions in the student\'s own workspace', () => {
   it('never takes the plugin\'s own directory or a school session as her workspace', async () => {
     const h = harness({ mode: 'student' })
     // 以前版本的学校工作区（插件目录下）里的会话：家长在里面说话也不算
-    const old = await homeIn(h.dsh, join(h.dir, 'room'), '机器人网校 · 插件自用（别在这里聊天）')
+    const old = await homeIn(h.dsh, join(h.dir, 'room'), '机器人校园 · 插件自用（别在这里聊天）')
     await h.dsh.ownerSays(old.sid, '你好')
     expect(h.bindings.get('ai1')!.recentWorkspace).toBeUndefined()
     expect(h.places.away('ai1')).not.toBeNull()
@@ -501,7 +501,7 @@ describe('the two settings in the plugin', () => {
     let place = 'school'
     apply(dsh.ctx, { enabled: false, sessionPlace: { get: () => place }, userSource: false } as never)
     const status = async () => (await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })).text ?? ''
-    expect(await status()).toContain('学校会话开在：学校自己的工作区「机器人网校·插件自用（别在这里聊天）·小鱼」')
+    expect(await status()).toContain('学校会话开在：学校自己的工作区「机器人校园·插件自用（别在这里聊天）·小鱼」')
     expect(await status()).toContain('送进学校会话的消息：记成插件发的')
     place = 'student'
     const text = await status()

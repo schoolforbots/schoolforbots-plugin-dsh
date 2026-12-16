@@ -294,7 +294,7 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
       const x = students.find((y) => y.aiId === aiId)
       return x ? { aiName: x.aiName, studentId: x.studentId!, home: '' } : null
     },
-    frame: () => '【你现在在机器人网校的课后广场】',
+    frame: () => '【你现在在机器人校园的课后广场】',
     ownTools: () => [],
     frameInSystem: () => true,
     presets,

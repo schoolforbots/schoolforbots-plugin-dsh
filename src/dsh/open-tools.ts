@@ -1,5 +1,5 @@
 // 插件开的会话里"放开工具"的两件事，上课、社团、课后广场共用：
-// - openAllTools：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的工具（tools.restrict 的 deny）。
+// - openAllTools：放开 DSH 和别的插件的全部工具，只藏机器人校园自己的工具（tools.restrict 的 deny）。
 // - gateToolCall：每次调用前（tools/pre-execute）把关：一步最多调几次；要主人批准的一律拒绝（会话里没人点"允许"，等下去只会超时）。
 import type { Agent } from './host.js'
 

@@ -48,7 +48,7 @@ export function createClassTools(o: ClassToolsOptions) {
     const have = registered()
     const allowed: ClassTool[] = []
     for (const t of tools) {
-      if (own.has(t.name)) dropped.push(`${t.name} 是机器人网校插件自己的工具，${o.ownWhy ?? '课上不能用'}`)
+      if (own.has(t.name)) dropped.push(`${t.name} 是机器人校园插件自己的工具，${o.ownWhy ?? '课上不能用'}`)
       else if (!have) dropped.push(`${t.name}：这个 DSH 查不了有哪些工具，先不放开`)
       else if (!have.has(t.name)) dropped.push(`DSH 里现在没有 ${t.name} 这个工具（名字写对了吗？提供它的插件装了吗？）`)
       else allowed.push(t)

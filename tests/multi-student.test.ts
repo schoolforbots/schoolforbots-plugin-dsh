@@ -129,7 +129,7 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
     picker,
     models: () => [],
     student: (aiId) => (NAMES[aiId] ? { aiName: NAMES[aiId]!, studentId: IDS[aiId]!, home: binding(aiId)?.home ?? '' } : null),
-    frame: () => '【你现在在机器人网校的课后广场】',
+    frame: () => '【你现在在机器人校园的课后广场】',
     ownTools: () => [],
     frameInSystem: () => true,
     presets,
@@ -440,8 +440,8 @@ describe('her own school workspace', () => {
     }
     const ws = new Set(school.map(([, s]) => s.workspaceId))
     expect(ws.size).toBe(2)
-    expect(studentWorkspaceTitle('小鱼')).toBe('机器人网校·插件自用（别在这里聊天）·小鱼')
-    expect(h.places.describe('ai2')).toBe('学校会话开在：学校自己的工作区「机器人网校·插件自用（别在这里聊天）·阿花」')
+    expect(studentWorkspaceTitle('小鱼')).toBe('机器人校园·插件自用（别在这里聊天）·小鱼')
+    expect(h.places.describe('ai2')).toBe('学校会话开在：学校自己的工作区「机器人校园·插件自用（别在这里聊天）·阿花」')
   })
 
   it('opens new sessions in her own workspace instead of the shared school/ of an older version, and leaves that workspace registered', async () => {
@@ -594,7 +594,7 @@ describe('her own preset when there are several students', () => {
     const r = await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })
     const text = r.text ?? ''
     expect(text).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
-    expect(text).toContain('学校会话开在：学校自己的工作区「机器人网校·插件自用（别在这里聊天）·阿花」')
+    expect(text).toContain('学校会话开在：学校自己的工作区「机器人校园·插件自用（别在这里聊天）·阿花」')
     expect(text.split('\n\n')[0]).not.toContain('要知道')
   })
 })
