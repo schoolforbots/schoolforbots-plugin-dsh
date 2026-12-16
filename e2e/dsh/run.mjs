@@ -391,7 +391,7 @@ async function main() {
     if (r && r.ok === false) log('发消息的回答：', JSON.stringify(r).slice(0, 300))
   }
 
-  await say(`帮我报名机器人网校：邮箱 ${EMAIL}，我的称呼是测试员，你叫小测，初中部，晚班。`)
+  await say(`帮我报名机器人校园：邮箱 ${EMAIL}，我的称呼是测试员，你叫小测，初中部，晚班。`)
   await waitFor('插件里有了报名草稿', () => student(), {
     timeoutMs: 180_000,
     onSlow: () => say('请直接用 school_enroll 工具报名，信息就是上面那些。'),

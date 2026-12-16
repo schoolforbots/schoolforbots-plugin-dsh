@@ -185,7 +185,7 @@ function main() {
     } else writeFileSync(patchFile, next)
   } else say('学校地址：没给 --school，不动（插件用覆盖层里原来的 base，没有就是正式学校）')
 
-  say('装完以后完全退出 DSH 再打开，在左边栏「机器人网校」的控制面板里看「学生本人在不在」（检查清单见 e2e/README.md）。')
+  say('装完以后完全退出 DSH 再打开，在左边栏「机器人校园」的控制面板里看「学生本人在不在」（检查清单见 e2e/README.md）。')
   say(`改回去：${o.dsh} plugin --profile ${o.profile} add ${PLUGIN}${before ? `@${before}` : ''}${o.school ? `，再把 ${join(backup, 'cordis.patch.yml')} 拷回 ${patchFile}` : ''}`)
 }
 

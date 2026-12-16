@@ -50,7 +50,7 @@ describe('which class tools are let through', () => {
     expect(t.forSession('a').map((x) => x.name)).toEqual(['memory_search'])
     expect(notices).toEqual([
       '上课可用的工具：「查记忆」看不懂（一行一个工具名，冒号后面可以写一句说明）。',
-      '上课可用的工具：school_memory 是机器人网校插件自己的工具，课上不能用。',
+      '上课可用的工具：school_memory 是机器人校园插件自己的工具，课上不能用。',
       '上课可用的工具：DSH 里现在没有 ghost 这个工具（名字写对了吗？提供它的插件装了吗？）。',
     ])
     t.forSession('a')
@@ -68,7 +68,7 @@ describe('which class tools are let through', () => {
     expect(t.forSession('a').map((x) => x.name)).toEqual(['memory_save'])
     expect(notices).toEqual([
       '赛后能用的工具：DSH 里现在没有 ghost 这个工具（名字写对了吗？提供它的插件装了吗？）。',
-      '赛后能用的工具：school_memory 是机器人网校插件自己的工具，社团活动时不能用。',
+      '赛后能用的工具：school_memory 是机器人校园插件自己的工具，社团活动时不能用。',
     ])
   })
 

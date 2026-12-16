@@ -78,7 +78,7 @@ describe('setting descriptions', () => {
     const descriptions = [...dsh.matchAll(/\.description\('(.*?)'\)/g)].map((m) => m[1]!)
     for (const [name, text] of [['panel', panel], ...descriptions.map((d, i) => [`DSH config ${i}`, d])] as const) {
       expect(text, name).not.toContain('主人')
-      expect(text.replaceAll('机器人网校', ''), name).not.toContain('机器人')
+      expect(text.replaceAll('机器人校园', ''), name).not.toContain('机器人')
       expect(text, name).not.toMatch(/(?<![A-Za-z_])AI(?![A-Za-z_])/)
     }
   })

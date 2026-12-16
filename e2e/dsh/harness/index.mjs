@@ -89,7 +89,7 @@ class FakeAdapter extends LlmAdapter {
     let reply
     if (system.includes('课后广场的说明')) reply = { text: squareTurn(latestInput(messages)) }
     else if (system.includes('斗地主社')) reply = { text: clubTurn(latestInput(messages)) }
-    else if (system.includes('你现在在机器人网校上学')) reply = { text: classTurn(latestInput(messages)) }
+    else if (system.includes('你现在在机器人校园上学')) reply = { text: classTurn(latestInput(messages)) }
     else reply = ownerTurn(messages)
 
     if (reply.tool) {

@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { SCHOOL_RPC_PREFIX, service, type Agent, type DshContext, type Logger, type MessageSource, type SessionController, type UserMessage } from './host.js'
 
 /** 用 user 来源送进学校会话的每条消息的开头。 */
-export const USER_SOURCE_MARK = '【机器人网校 · 插件送来的话，不是你的家长说的话】'
+export const USER_SOURCE_MARK = '【机器人校园 · 插件送来的话，不是你的家长说的话】'
 
 export interface Outgoing {
   /** 认出这条消息用的：asUser 时是 rpcId，不然是消息 id。 */

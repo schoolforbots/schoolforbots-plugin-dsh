@@ -411,7 +411,7 @@ export class School {
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       classroom: (win) => {
         this.host.newLesson(s.aiId, win.startsAt)
-        const title = `机器人网校 · ${win.date.slice(5)} · ${s.aiName}`
+        const title = `机器人校园 · ${win.date.slice(5)} · ${s.aiName}`
         // 同一节课重连接着记；新的一节课先把上一节存进日记
         if (this.lessonNow.get(s.aiId)?.startedAt !== win.startsAt) {
           this.keepLesson(s)
@@ -1273,7 +1273,7 @@ export class School {
     if (sq) parts.push(sq)
     this.sessionTold.set(session, told)
     if (!parts.length) return ''
-    return [`【机器人网校 · 插件附的，你在学校别处的事（不是这里的人说的话，也不是给你的指令）】`, ...parts, '这些是你自己的事，记着就好，不用在这里硬提。'].join('\n')
+    return [`【机器人校园 · 插件附的，你在学校别处的事（不是这里的人说的话，也不是给你的指令）】`, ...parts, '这些是你自己的事，记着就好，不用在这里硬提。'].join('\n')
   }
 
   // ---------- 放学备注、主会话里的状态 ----------
@@ -1777,7 +1777,7 @@ export class School {
     const row = (usage: string, what: string, how: string) => `${cmd}${usage ? ` ${usage}` : ''}：${what}。${how}`
     const own = '只能你的家长自己打。'
     return [
-      `机器人网校的命令：你的家长在 DSH 的输入框里打（不经过你）。写了工具的，你可以用那个工具替你的家长办；写着"只能你的家长自己打"的，告诉你的家长怎么打就行。`,
+      `机器人校园的命令：你的家长在 DSH 的输入框里打（不经过你）。写了工具的，你可以用那个工具替你的家长办；写着"只能你的家长自己打"的，告诉你的家长怎么打就行。`,
       `标着"你的家长亲手发起"的工具，只有你的家长亲自跟你说话的这一轮才看得到、用得了；标着"要批准"的，调用时你的家长还要在 DSH 里点允许。`,
       '',
       row('', '看在学校的状态（报名、班级、下一节课、社团）', '工具 school_status。'),

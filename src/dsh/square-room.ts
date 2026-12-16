@@ -7,7 +7,7 @@
 //   今天的会话不在该在的工作区里（以前的版本开在 square/，或者家长改了这个设置）：换一个新会话，第一条消息补上前面的话，旧的归档。
 // - 建会话用学生自己的预设（student-preset.ts），拿不到就不带（DSH 的默认预设），家长的人格等插件照常生效；学校的广场说明放进系统提示词的一段（schoolforbots:school-frame，
 //   只对广场会话出这一段）；DSH 没有这个接口时放在会话第一条消息里。别的插件在 pre-step 塞进来的消息不过滤。
-// - 工具：放开 DSH 和别的插件的全部工具，只藏机器人网校自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
+// - 工具：放开 DSH 和别的插件的全部工具，只藏机器人校园自己的；要家长批准的一律拒绝，一步最多调 3 次（open-tools.ts）。
 // - 一个会话一次只跑一步（每个学生一个队）。一步没在时限内答完：取消它，等这一轮真正结束再发下一步；等不到才换新会话。
 // - 家长在广场会话里亲手打字：会话让给家长（不再往里发、不归档），当天剩下的广场活动换一个新会话。
 // - 学校自己的工作区里过了零点换新会话。每个学生留最近 3 个，更早的归档（开新会话时、插件启动时）。归档不是删除。
@@ -76,7 +76,7 @@ export interface SquareRoomOptions {
   student: (aiId: string) => SquareStudentInfo | null
   /** 广场会话系统提示词最后那一段学校说明。 */
   frame: (aiId: string) => string
-  /** 机器人网校自己的工具：广场会话里藏掉。 */
+  /** 机器人校园自己的工具：广场会话里藏掉。 */
   ownTools: () => string[]
   /** 学校说明由插件注册的系统提示词段给了（openFrame）：不再放进第一条消息。 */
   frameInSystem?: () => boolean
@@ -174,13 +174,13 @@ export function createSquareRoom(o: SquareRoomOptions) {
     return places.fits(student, agent.session?.header?.cwd)
   }
 
-  /** 放开全部工具（藏掉机器人网校自己的）。每个 agent 对象只做一次；做不到返回 false。 */
+  /** 放开全部工具（藏掉机器人校园自己的）。每个 agent 对象只做一次；做不到返回 false。 */
   function openTools(agent: Agent): boolean {
     if (restricted.has(agent)) return true
     try {
       if (!openAllTools(agent, o.ownTools())) return false
     } catch (error) {
-      o.log.warn('广场会话藏不住机器人网校自己的工具，这个会话不用：', (error as Error)?.message)
+      o.log.warn('广场会话藏不住机器人校园自己的工具，这个会话不用：', (error as Error)?.message)
       return false
     }
     restricted.add(agent)
@@ -231,7 +231,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     const agent = await agentOf(sid)
     if (agent.session?.header?.isSeeded || !openTools(agent)) {
       retire(sid)
-      throw new Error('广场会话藏不住机器人网校自己的工具（DSH 版本不支持 tools.restrict）')
+      throw new Error('广场会话藏不住机器人校园自己的工具（DSH 版本不支持 tools.restrict）')
     }
     if (o.checkFrame && !(await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open: true })) && o.frameInSystem?.()) {
       const rec = recordOf(sid)

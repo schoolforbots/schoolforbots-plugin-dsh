@@ -1,6 +1,6 @@
 // 学校的会话（上课、牌局、广场）开在哪个工作区：设置「学校会话开在哪」。
 //
-// - “学校自己的工作区”（school，默认）：每个学生一个子目录 school/<学号>，各登记成一个工作区，标题「机器人网校·插件自用（别在这里聊天）·学生名」。
+// - “学校自己的工作区”（school，默认）：每个学生一个子目录 school/<学号>，各登记成一个工作区，标题「机器人校园·插件自用（别在这里聊天）·学生名」。
 //   按工作区、按目录存的记忆（比如记忆库放在工作区目录下的插件）这样不会几个学生共用一份。
 //   同一个学生、同一类会话最多留 KEEP_PER_KIND 个没归档的，开下一个时把最旧的归档（各个 room 自己做）。
 //   以前的版本几个学生都开在 school/ 里：那里的会话按“不在该在的目录”换新、照常按数量归档；school/ 这个工作区不删、不取消登记。
@@ -15,7 +15,7 @@ import { join, resolve as resolvePath } from 'node:path'
 import { service, type DshContext, type Logger, type WorkspaceRegistry } from './host.js'
 import type { StudentPresets } from './student-preset.js'
 
-export const SCHOOL_WORKSPACE_TITLE = '机器人网校·插件自用（别在这里聊天）'
+export const SCHOOL_WORKSPACE_TITLE = '机器人校园·插件自用（别在这里聊天）'
 /** 学校自己的工作区里，同一个学生、同一类会话最多留几个没归档的。 */
 export const KEEP_PER_KIND = 3
 
