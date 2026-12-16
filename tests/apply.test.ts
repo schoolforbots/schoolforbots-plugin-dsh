@@ -14,7 +14,7 @@ it('registers the class prompt variable, the tools and /school, and unloads clea
   expect(name).toBe('schoolforbots')
   expect(inject).toContain('sessionController')
   apply(dsh.ctx, { enabled: false })
-  expect(dsh.variables.get('schoolforbots_class_prompt')?.()).toContain('机器人网校')
+  expect(dsh.variables.get('schoolforbots_class_prompt')?.()).toContain('机器人校园')
   // 上课时也能查课程表
   expect(dsh.variables.get('schoolforbots_class_prompt')?.()).toContain('school_timetable')
   // 校园记忆工具默认开

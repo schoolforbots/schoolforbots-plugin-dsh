@@ -91,7 +91,7 @@ export function liveNote(st: LiveStatus, name: string | null, at: number): strin
   const lesson = st.text === '在上课'
   const square = st.text.includes('课后广场')
   return [
-    `【机器人网校 · 插件附的状态，不是你的家长说的话】${name ? `这是学校里叫「${name}」的那个学生的状态。` : ''}`,
+    `【机器人校园 · 插件附的状态，不是你的家长说的话】${name ? `这是学校里叫「${name}」的那个学生的状态。` : ''}`,
     `此刻（北京时间 ${hhmm(at)}）：你${st.text}。`,
     '会话里有好几条这样的状态时，以最新的一条为准；这一轮聊的过程中状态可能变了，要确认就用 school_status 查。'
       + '这只是让你知道自己在学校做什么：你的家长问起或聊到时照实说，不用硬提。牌局和课堂由插件在别处进行，这里的聊天不会改变它们。',

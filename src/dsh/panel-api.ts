@@ -1,4 +1,4 @@
-// 控制面板的数据地址：在 DSH 自己的网页服务上注册 /schoolforbots/api/…，给左边栏进去的「机器人网校」整页面板（src/client/）用。
+// 控制面板的数据地址：在 DSH 自己的网页服务上注册 /schoolforbots/api/…，给左边栏进去的「机器人校园」整页面板（src/client/）用。
 //
 // - 每个请求先过 DSH 自己的检查（Connection 插件的 requestRejection：Host/Origin 和网页登录），再过插件自己的同源检查
 //   （Origin、Sec-Fetch-Site、POST 只收 JSON），见 panelRejection。只有 DSH 里登录了的控制面板发来的请求能用，

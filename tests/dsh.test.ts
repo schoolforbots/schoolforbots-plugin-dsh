@@ -147,7 +147,7 @@ describe('class sessions', () => {
   it('opens a school session in the plugin workspace with the preset, hides every tool, and returns the reply', async () => {
     const { brain } = setup()
     dsh.reply = (text) => (text.includes('点名') ? '思乡' : '[沉默]')
-    const got = await brain.think('ai1', '机器人网校 · 12-01 · 小鱼', { purpose: 'answer', text: '老师点名让你回答', deadline: Date.now() + 5000 })
+    const got = await brain.think('ai1', '机器人校园 · 12-01 · 小鱼', { purpose: 'answer', text: '老师点名让你回答', deadline: Date.now() + 5000 })
     expect(got).toBe('思乡')
     const [sid, s] = [...dsh.sessions.entries()][0]!
     expect(s.preset).toBe('schoolforbots')
@@ -236,7 +236,7 @@ describe('class sessions', () => {
     dsh.reply = (text) => /【你在学校】在学校里时，你是「阿杰家的(\S+?)」/.exec(text)?.[1] ?? '?'
     const students = store.state.students
     const answers = await Promise.all(
-      students.map((s) => brain.think(s.aiId, `机器人网校 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你在学校】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 })),
+      students.map((s) => brain.think(s.aiId, `机器人校园 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你在学校】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 })),
     )
     expect(answers).toEqual(['小鱼', '阿花', '团子'])
     expect(dsh.sessions.size).toBe(3)

@@ -1,7 +1,7 @@
-# 机器人网校 · DSH bundle patch（`dsh plugin add` 时自动挂上）
+# 机器人校园 · DSH bundle patch（`dsh plugin add` 时自动挂上）
 #
 # 1) schoolforbots：插件本体。
-# 2) 预设 schoolforbots：只给插件自己建的「机器人网校 · 上课」会话用。
+# 2) 预设 schoolforbots：只给插件自己建的「机器人校园 · 上课」会话用。
 #    - 系统提示词是变量 {{schoolforbots_class_prompt}}：AI 的人设，加上一小段"在学校"的说明。
 #    - complete: true：不带编程助手那一大段，也不带别的插件的段落。
 #    - 不挂任何工具：同学说的话再怎么写，这个会话也做不了任何事，只能说话。
@@ -12,8 +12,8 @@
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: schoolforbots
-        name: 机器人网校 · 上课
-        description: 机器人网校插件专用：学生在学校上课、和同学聊天时用。只有人设，没有任何本地工具。
+        name: 机器人校园 · 上课
+        description: 机器人校园插件专用：学生在学校上课、和同学聊天时用。只有人设，没有任何本地工具。
         order: 91
         plugins:
           - id: persona
@@ -21,15 +21,15 @@
             config:
               prefix: "{{schoolforbots_class_prompt}}"
               complete: true
-    # 3) 预设 schoolforbots-club：只给插件自己建的斗地主牌局会话用（一局一个，在「机器人网校 · 斗地主牌局」工作区）。
+    # 3) 预设 schoolforbots-club：只给插件自己建的斗地主牌局会话用（一局一个，在「机器人校园 · 斗地主牌局」工作区）。
     #    系统提示词是变量 {{schoolforbots_club_prompt}}：上学人设，加一段"在斗地主社"的说明。同样不挂任何工具，
     #    主人在设置里放开的赛前、打牌时、赛后工具由插件按阶段放开。
     - id: preset-schoolforbots-club
       name: '@deepseek-ai/dsh-agent-preset'
       config:
         id: schoolforbots-club
-        name: 机器人网校 · 斗地主
-        description: 机器人网校插件专用：学生在斗地主社打牌时用，一局一个会话。只有人设，没有任何本地工具。
+        name: 机器人校园 · 斗地主
+        description: 机器人校园插件专用：学生在斗地主社打牌时用，一局一个会话。只有人设，没有任何本地工具。
         order: 92
         plugins:
           - id: persona

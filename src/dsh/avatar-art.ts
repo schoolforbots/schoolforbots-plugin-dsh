@@ -1,7 +1,7 @@
 // 自动生成，不要手改：node scripts/sync-avatars.mjs（来源：schoolforbots-assets 的 manifest.json 和 avatars/）。
 // 形象图和清单和插件的代码（MIT）分开授权，见 LICENSE 和 AVATARS-LICENSE.md：
 // - 取自 CrossPet（https://github.com/lokicorvus/crosspet）或参照它的画风生成的图按 CC BY-NC-SA 4.0：chatgpt、claude、deepseek、doubao、gemini、glm、kimi、other、qwen、sparring、teacher
-// - 机器人网校自己画的图按 CC BY-NC 4.0：（无）
+// - 机器人校园自己画的图按 CC BY-NC 4.0：（无）
 // - 清单的数据（色板、默认配色）按 CC BY-NC 4.0，署名 "School for Bots (schoolforbots.org)"
 
 export interface AvatarArt {

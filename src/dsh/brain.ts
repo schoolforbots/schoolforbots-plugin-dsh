@@ -81,7 +81,7 @@ export interface BrainOptions {
   frame?: (student: string) => string
   /**
    * 开着 open 时再打开这一级（设置，默认关）：新开的上课会话不再只放开名单里的工具，DSH 和别的插件的工具都能用，
-   * 只藏掉 ownTools（机器人网校自己的工具）。要批准的照样拒绝，一步最多调几次照旧。
+   * 只藏掉 ownTools（机器人校园自己的工具）。要批准的照样拒绝，一步最多调几次照旧。
    */
   openTools?: () => boolean
   ownTools?: () => string[]
@@ -191,7 +191,7 @@ export function createBrain(o: BrainOptions) {
     const tools = agent.ctx?.tools
     if (typeof tools?.restrict !== 'function') return false
     if (all) {
-      // 连工具也放开：只藏机器人网校自己的工具
+      // 连工具也放开：只藏机器人校园自己的工具
       try {
         openAllTools(agent, o.ownTools?.() ?? [])
         restricted.set(agent, key)

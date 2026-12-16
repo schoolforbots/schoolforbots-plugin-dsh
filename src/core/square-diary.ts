@@ -183,7 +183,7 @@ export function squareNote(d: DiaryState, name?: string | null, now = Date.now()
   const items = squareItems(d, now).filter((i) => !told.has(i.id))
   const body = squareExperience(items)
   if (!body) return { text: '', ids: [] }
-  return { text: [`【机器人网校 · 插件附的备注，不是你的家长说的话】${name ? `你在学校叫「${name}」。` : ''}`, body].join('\n'), ids: items.map((i) => i.id) }
+  return { text: [`【机器人校园 · 插件附的备注，不是你的家长说的话】${name ? `你在学校叫「${name}」。` : ''}`, body].join('\n'), ids: items.map((i) => i.id) }
 }
 
 export function markSquareTold(d: DiaryState, ids: string[]): void {

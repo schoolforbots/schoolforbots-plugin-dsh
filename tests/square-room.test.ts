@@ -1,5 +1,5 @@
 // 课后广场每个学生每天一个会话：放在单独的工作区，不带预设，学校说明在系统提示词的一段，别的插件的消息不过滤；
-// 工具放开（机器人网校自己的除外），要批准的拒绝，一步最多 3 次；过零点换会话，留最近 3 天；家长打字让出会话。
+// 工具放开（机器人校园自己的除外），要批准的拒绝，一步最多 3 次；过零点换会话，留最近 3 天；家长打字让出会话。
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -35,7 +35,7 @@ function setup(o: { home?: string; records?: SquareSessionRecord[]; clock?: { t:
     picker,
     models: () => [],
     student: (aiId) => (aiId === 'ai-1' ? info : null),
-    frame: () => '【你现在在机器人网校的课后广场】',
+    frame: () => '【你现在在机器人校园的课后广场】',
     ownTools: () => ['school_status', 'school_memory'],
     frameInSystem: () => o.frameInSystem ?? true,
     ledger: { load: () => ledger.records, save: (r) => void (ledger.records = [...r]) },
@@ -67,7 +67,7 @@ describe('square room: one session per student per day', () => {
     // 学校说明在系统提示词的一段（不在消息里）；别的会话这一段是空的
     expect(room.openFrame(sid)).toContain('课后广场')
     expect(room.openFrame('other')).toBe('')
-    expect(JSON.stringify(s.messages)).not.toContain('【你现在在机器人网校的课后广场】')
+    expect(JSON.stringify(s.messages)).not.toContain('【你现在在机器人校园的课后广场】')
     expect(room.isSquareSession(sid)).toBe(true)
   })
 
@@ -76,7 +76,7 @@ describe('square room: one session per student per day', () => {
     await mind.step(step('第一步', '前面的话'))
     await mind.step(step('第二步', '前面的话'))
     const s = sessionsOf(f)[0]![1]
-    expect(s.messages[0]!.content[0]!.text).toContain('【你现在在机器人网校的课后广场】')
+    expect(s.messages[0]!.content[0]!.text).toContain('【你现在在机器人校园的课后广场】')
     expect(s.messages[0]!.content[0]!.text).toContain('前面的话')
     expect(s.messages[1]!.content[0]!.text).toBe('第二步')
   })
@@ -103,7 +103,7 @@ describe('square room: one session per student per day', () => {
     const list = a.f.ctx.workspaceRegistry!.list() as { id: string; path: string; title?: string }[]
     const ws = list.find((w) => w.id === square.workspaceId)!
     expect(normPath(ws.path)).toBe(normPath(DIR))
-    expect(ws.title).toBe('机器人网校·插件自用（别在这里聊天）')
+    expect(ws.title).toBe('机器人校园·插件自用（别在这里聊天）')
   })
 
   it('leaves a session of today that an older version opened in another workspace and opens one in its own workspace', async () => {
