@@ -15,7 +15,7 @@ import { createGameRoom, type GameRoom, type GameSessionRecord } from '../src/ds
 import { isOwnerTyped, SCHOOL_RPC_PREFIX } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
 import { createOwnerTurns } from '../src/dsh/owner-turn.js'
-import { createSchoolPlaces, schoolDirOf, sessionTitle, studentSchoolDir, studentWorkspaceTitle, WORKSPACE_MISSING_NOTICE, workspaceSharedNotice, type PlaceMode } from '../src/dsh/school-place.js'
+import { createSchoolPlaces, schoolDirOf, sessionTitle, studentSchoolDir, studentWorkspaceTitle, WORKSPACE_MISSING_NOTICE, type PlaceMode } from '../src/dsh/school-place.js'
 import { createSquareRoom, type SquareRoom, type SquareSessionRecord } from '../src/dsh/square-room.js'
 import type { ClassSessionRecord } from '../src/dsh/store.js'
 import { createStudentPresets } from '../src/dsh/student-preset.js'
@@ -340,7 +340,10 @@ describe('sessions in the student\'s own workspace', () => {
     expect(h.places.away('ai1')).toBeNull()
     expect(h.places.away('ai2')).toBeNull()
     expect(h.places.away('ai1')).toBeNull()
-    expect(h.notices).toEqual([['ai1', workspaceSharedNotice([NAMES.ai2!], at)], ['ai2', workspaceSharedNotice([NAMES.ai1!], at)]])
+    expect(h.notices).toEqual([
+      ['ai1', expect.stringContaining(`「小鱼」的主会话和「阿花」的在同一个工作区（${at}）`)],
+      ['ai2', expect.stringContaining(`「阿花」的主会话和「小鱼」的在同一个工作区（${at}）`)],
+    ])
     expect(h.places.describe('ai1')).toContain(`和「${NAMES.ai2}」在同一个工作区`)
     // 改成学校自己的工作区：各开各的，不再提醒
     h.cfg.mode = 'school'

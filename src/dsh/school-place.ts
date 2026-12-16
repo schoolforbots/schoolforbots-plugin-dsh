@@ -30,8 +30,8 @@ export const WORKSPACE_MISSING_NOTICE =
  * 选了“学生所在的工作区”、两个学生的主会话又在同一个工作区：按工作区存记忆、选人设的插件会让她们共用一份。
  * 插件不替家长拆开（她们在家里本来就在一起），只提醒一次；她照样去。
  */
-export const workspaceSharedNotice = (others: string[], path: string) =>
-  `她的主会话和「${others.join('」「')}」的在同一个工作区（${path}），学校会话也开在这里。按工作区存记忆、选人设的插件会让她们在学校里共用一份记忆和人设。想分开，把设置「学校会话开在哪」改成「学校自己的工作区」，或者把她们的主会话放到不同的工作区。`
+export const workspaceSharedNotice = (me: string, others: string[], path: string) =>
+  `「${me}」的主会话和「${others.join('」「')}」的在同一个工作区（${path}），学校会话也开在这里。按工作区存记忆、选人设的插件会让她们在学校里共用一份记忆和人设。想分开，把设置「学校会话开在哪」改成「学校自己的工作区」，或者把她们的主会话放到不同的工作区。`
 
 /** 路径比较用：绝对路径、统一分隔符、去掉末尾斜杠；Windows 上不分大小写。 */
 export function samePath(a: string, b: string): boolean {
@@ -164,7 +164,7 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     const key = sh ? `${sh.path}\n${sh.others.join('\n')}` : undefined
     if (o.binding(student)?.workspaceSharedTold === key) return
     put(student, 'workspaceSharedTold', key)
-    if (sh) o.notify(student, workspaceSharedNotice(sh.others, sh.path))
+    if (sh) o.notify(student, workspaceSharedNotice(o.who?.(student)?.name ?? student, sh.others, sh.path))
   }
 
   return {
