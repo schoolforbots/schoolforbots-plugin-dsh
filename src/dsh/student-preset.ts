@@ -57,6 +57,9 @@ export const DSH_STANDARD_PRESET = 'standard'
 export const PRESET_MISSING_NOTICE = '没找到学生自己的预设，上课、斗地主、课后广场用的是 DSH 默认的预设。可以在设置「上课、社团和广场用的预设」里填上预设的名字。'
 
 /** 带了几个学生、还不知道这个学生自己的预设时，给家长的话（也是状态里写的原因）。 */
+/** 带了几个学生、全局的预设填着时，补在“还不知道她的预设”后面。 */
+export const GLOBAL_PRESET_IGNORED = '设置里填的「上课、社团和广场用的预设」在带了几个学生时不起作用：一个预设就是一个人格，不能让几个学生共用。要几个学生用同一个预设，就在面板上给每个学生都单独设成它。'
+
 export const presetAwayNotice = (display: string, aiName: string) =>
   `带了几个学生时，要知道「${display}」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @${aiName} bind，或者在面板上给她单独设预设。`
 
@@ -65,7 +68,7 @@ export interface StudentPresets {
   resolve(student: string): { preset: string; from: PresetSource } | null
   /** 开会话时用：resolve 的预设名；拿不到是 undefined（不指定），并提醒家长一次。 */
   pick(student: string): string | undefined
-  /** 用 preset 建会话；建不了就不指定预设再建一次，并提醒家长（每个预设一次）。preset 是 undefined 时直接建。 */
+  /** 用 preset 建会话；建不了就抛错（不用 DSH 的默认预设顶替她），并提醒家长（每个预设一次）。preset 是 undefined 时直接建。 */
   create(controller: SessionController, student: string, req: CreateRequest, preset: string | undefined): Promise<{ sessionId: string }>
   /** 家长在会话 sid 里亲手发起了一轮：读这个会话正在用的预设，记下来。 */
   learn(sid: string, agent?: Agent): void
@@ -92,8 +95,10 @@ export interface StudentPresets {
 export interface StudentPresetOptions {
   ctx: DshContext
   log: Logger
-  /** 这个学生用的设置「上课、社团和广场用的预设」（她单独设了用她的，没设用全局的）；空就自己找。 */
+  /** 这个学生用的设置「上课、社团和广场用的预设」（她单独设了用她的；只带一个学生时没设用全局的）；空就自己找。 */
   setting: (student: string) => string
+  /** 全局的设置「上课、社团和广场用的预设」：带了几个学生时它不起作用，填着的话，提醒家长时说一句为什么。 */
+  globalSetting?: () => string
   /** 学生的绑定（binding），改了要 save。没有这个学生是 null。 */
   binding: (student: string) => Record<string, string> | null
   /** 所有学生的 aiId。 */
@@ -136,7 +141,7 @@ export function driftNotice(change: { preset?: [string, string]; workspace?: [st
  * （按工作区登记的预设，在别的工作区里可能找不到）。
  */
 export function presetFailedNotice(preset: string, why: string, inSchoolWorkspace: boolean): string {
-  const head = `用预设「${preset}」开学校的会话失败（${why}），这次改用 DSH 默认的预设，学生自己的预设没带上。`
+  const head = `用预设「${preset}」开学校的会话失败（${why}）。插件没有用 DSH 默认的预设顶替她：这一步她不去（上课这一步不说话，社团这一手交保底动作，课后广场这一步不去），这个预设能用了就照常。`
   if (inSchoolWorkspace) {
     return `${head}学校的会话现在开在学校自己的工作区，预设「${preset}」在那里用不了。如果这个预设是在学生自己的工作区里设的，把设置「学校会话开在哪」改成「学生所在的工作区」；也看看设置「上课、社团和广场用的预设」填得对不对。`
   }
@@ -396,7 +401,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         put(student, { presetAwayTold: '1' })
         return presetClashNotice(n, nameFor(other).display, clash, null)
       }
-      const text = presetAwayNotice(n.display, n.aiName)
+      const text = presetAwayNotice(n.display, n.aiName) + ((o.globalSetting?.() ?? '').trim() ? GLOBAL_PRESET_IGNORED : '')
       if (!b.presetAwayTold) {
         put(student, { presetAwayTold: '1' })
         o.notify(student, text)
@@ -425,12 +430,13 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
         return r
       } catch (error) {
         const why = (error as Error)?.message ?? String(error)
-        o.log.warn(`用预设 ${preset} 开会话失败（${why}），改用 DSH 的默认预设`)
+        o.log.warn(`用预设 ${preset} 开会话失败（${why}），不用 DSH 的默认预设顶替，这一步不去`)
         if (!told.has(key)) {
           told.add(key)
           o.notify(student, presetFailedNotice(preset, why, !!o.inSchoolWorkspace?.()))
         }
-        return controller.create(req)
+        // 不用 DSH 的默认预设顶替她（最高原则）：抛错，上课这一步不答、牌桌交保底动作、广场这一步不去
+        throw new Error(`用她的预设「${preset}」开不了会话，不用别的预设顶替`)
       }
     },
     learn(sid, agent) {

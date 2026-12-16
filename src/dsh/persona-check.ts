@@ -180,7 +180,7 @@ export function featureOf(persona: string): string | null {
 /** 找不到她的人设时，是哪种情况（给家长反馈、给我们排查）。 */
 function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null): string {
   if (!preset) return '会话没有记下用的预设，系统提示词里也没有她的人设'
-  if (preset === DSH_STANDARD_PRESET) return `会话用的是 DSH 默认的预设「${preset}」，不是学生的预设「${ref}」（可能是用她的预设建会话失败、退回了默认预设），也没有别的插件把她的人设放进来`
+  if (preset === DSH_STANDARD_PRESET) return `会话用的是 DSH 默认的预设「${preset}」，不是学生的预设「${ref}」（可能是旧版插件用她的预设建会话失败时退回了默认预设），也没有别的插件把她的人设放进来`
   if (own.includes(preset)) return `会话用的是插件自带的预设「${preset}」，不是学生的预设「${ref}」，也没有别的插件把她的人设放进来`
   if (preset !== ref) return `会话用的是预设「${preset}」，不是学生的预设「${ref}」，系统提示词里没有她的人设`
   const raw = personaRaw(session)

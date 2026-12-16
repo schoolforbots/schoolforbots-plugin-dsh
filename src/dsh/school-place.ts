@@ -26,6 +26,13 @@ export const PLACE_TEXT: Record<PlaceMode, string> = { school: '学校自己的�
 export const WORKSPACE_MISSING_NOTICE =
   '学校的会话要开在学生所在的工作区（设置「学校会话开在哪」），可还不知道她在哪个工作区，先不去上课、社团和课后广场。在她的会话里亲手说一句话，或者在那个会话里打 /school bind，就知道了。'
 
+/**
+ * 选了“学生所在的工作区”、两个学生的主会话又在同一个工作区：按工作区存记忆、选人设的插件会让她们共用一份。
+ * 插件不替家长拆开（她们在家里本来就在一起），只提醒一次；她照样去。
+ */
+export const workspaceSharedNotice = (me: string, others: string[], path: string) =>
+  `「${me}」的主会话和「${others.join('」「')}」的在同一个工作区（${path}），学校会话也开在这里。按工作区存记忆、选人设的插件会让她们在学校里共用一份记忆和人设。想分开，把设置「学校会话开在哪」改成「学校自己的工作区」，或者把她们的主会话放到不同的工作区。`
+
 /** 路径比较用：绝对路径、统一分隔符、去掉末尾斜杠；Windows 上不分大小写。 */
 export function samePath(a: string, b: string): boolean {
   const n = (p: string) => {
@@ -72,6 +79,8 @@ export interface SchoolPlaceOptions {
   notify: (student: string, text: string) => void
   /** 学到了学生所在的工作区（locate 读到的）：让上学循环重新看一遍。 */
   onFound?: (student: string) => void
+  /** 所有学生（选了“学生所在的工作区”时看有没有别的学生和她在同一个工作区）。不给就不看。 */
+  students?: () => string[]
 }
 
 export function createSchoolPlaces(o: SchoolPlaceOptions) {
@@ -140,6 +149,24 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
 
   const mode = (): PlaceMode => (o.mode() === 'student' ? 'student' : 'school')
 
+  /** 选了“学生所在的工作区”时，和她在同一个工作区的别的学生（名字）；不是这样是空的。 */
+  function sharing(student: string): { path: string; others: string[] } | null {
+    if (mode() === 'school' || !o.students) return null
+    const mine = studentPlace(student)
+    if (!mine) return null
+    const others = o.students().filter((t) => t !== student && samePath(studentPlace(t)?.path ?? '', mine.path))
+    return others.length ? { path: mine.path, others: others.map((t) => o.who?.(t)?.name ?? t) } : null
+  }
+
+  /** 和别的学生共用工作区：提醒家长一次（换了工作区或者分开了再说）。 */
+  function tellSharing(student: string): void {
+    const sh = sharing(student)
+    const key = sh ? `${sh.path}\n${sh.others.join('\n')}` : undefined
+    if (o.binding(student)?.workspaceSharedTold === key) return
+    put(student, 'workspaceSharedTold', key)
+    if (sh) o.notify(student, workspaceSharedNotice(o.who?.(student)?.name ?? student, sh.others, sh.path))
+  }
+
   return {
     mode,
     /** 这个学生的学校会话开在哪；选了“学生所在的工作区”但还不知道时是 null。没有工作区服务抛错。 */
@@ -167,6 +194,7 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     away(student: string): string | null {
       if (mode() === 'school' || studentPlace(student)) {
         put(student, 'workspaceMissingTold', undefined)
+        tellSharing(student)
         return null
       }
       lookup(student)
@@ -181,7 +209,9 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
       if (mode() === 'school') return `学校会话开在：${PLACE_TEXT.school}「${ownOf(student)?.title ?? SCHOOL_WORKSPACE_TITLE}」`
       const w = o.presets.workspace(student)
       const p = studentPlace(student)
-      if (p) return `学校会话开在：${PLACE_TEXT.student}（${p.path}，来自${w?.from === 'home' ? '绑定的会话' : '最近亲手聊天的会话'}），每类只留一个会话，一直接着用`
+      const sh = sharing(student)
+      const also = sh ? `；和「${sh.others.join('」「')}」在同一个工作区，按工作区存的记忆会共用` : ''
+      if (p) return `学校会话开在：${PLACE_TEXT.student}（${p.path}，来自${w?.from === 'home' ? '绑定的会话' : '最近亲手聊天的会话'}），每类只留一个会话，一直接着用${also}`
       return `学校会话开在：${PLACE_TEXT.student}，还不知道她在哪个工作区，先不去`
     },
   }
