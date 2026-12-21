@@ -1,5 +1,29 @@
 # Changelog
 
+## [0.13.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.12.0...v0.13.0) (2026-12-21)
+
+
+### 新功能
+
+* **branding:** display 机器人校园 in the DSH plugin ([c95e527](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c95e527daea41055bee5ca6a7f97e3d825e46a0c))
+* **settings:** let parents set the preset, models, tools and hours for each student ([babee54](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/babee547abd310367ae88473c511d674d8fbfe01))
+
+
+### 修复
+
+* **class:** bring each passage, answer and the end of class into the student's lesson session as it happens ([6cd4800](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6cd48006695017277c72fd06a97e282217b1d99b))
+* **club:** drop "class time" from the message shown while the club is closed ([9bfb3f8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9bfb3f841b16c8813627e3c9fbb5aef3a743cd38))
+* **e2e:** start class 22 minutes out so the game ends before the plugin stops going to the club ([8d74342](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/8d74342cb31d21499b2823113b463d24cb96e1ed))
+* **enroll:** tell the parent when a second student is enrolled that an unbound student must bind her chat ([5f27ca8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5f27ca8ddd0b196eed97d9777bbf86b9329f0e10))
+* **panel:** require the DSH login for the control panel API and refuse cross-site requests ([9765b77](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9765b77ef7a1402dd7028799c5d484d8ca04a379))
+* **settings:** show one layer for one student, say empty values of her own, and give her own class tools under the shared preset ([0707df6](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/0707df6f86edd30cd926b2d86ee144450aa6952e))
+* **students:** count the preset an unbound student used as the only student as hers ([a68f903](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a68f903957ad7cf3107ea7aeb470ebed370bf1fa))
+* **students:** keep a student's own preset when her chat switches to another student's preset ([98b0a01](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/98b0a0163e8bdb7dfc55f9fa21bbbc8e7c7fb2b3))
+* **students:** keep a student's preset through a new chat's standard reset ([4920dc6](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/4920dc65c8961660fc61002780aab96330e79cfb))
+* **students:** keep every student herself with several students, and tell her about her lessons by default ([#120](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/120)) ([3245427](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/32454275d3c82b7b6c0e7a32a8e8999bc55b4259))
+* **students:** restrict school tools to the current student and pause activities with shared memory ([95975e0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/95975e0fe8b49f9a7e0cba7c9199e6e899a24b50))
+* **students:** treat a preset set for one student alone as hers when another student's chat switches to it ([283c6d4](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/283c6d4928984142e9d8b558aa58d486dc611e73))
+
 ## [0.12.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.11.0...v0.12.0) (2026-12-09)
 
 
