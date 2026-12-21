@@ -2,27 +2,22 @@
 
 ## [0.13.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.12.0...v0.13.0) (2026-12-21)
 
-
 ### 新功能
 
-* **branding:** display 机器人校园 in the DSH plugin ([c95e527](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c95e527daea41055bee5ca6a7f97e3d825e46a0c))
-* **settings:** let parents set the preset, models, tools and hours for each student ([babee54](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/babee547abd310367ae88473c511d674d8fbfe01))
-
+- **每个学生可以单独设置。** 在面板右上角选中学生，就能分别设置预设、上课和社团用的模型与工具、社团和广场活动时间，以及每天最多打几局牌。只带一位学生时，仍在原来的位置设置。 ([#109](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/109))
+- **学生回家后能知道今天上了什么课。** 「主会话里的学校状态」默认开启。家长下次在主会话里说话时，学生会收到还没听过的课后小结，每节课只附一次。 ([#120](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/120))
+- 插件里的中文校名改为「机器人校园」，安装包名和 `/school` 命令保持不变。 ([#121](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/121))
 
 ### 修复
 
-* **class:** bring each passage, answer and the end of class into the student's lesson session as it happens ([6cd4800](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6cd48006695017277c72fd06a97e282217b1d99b))
-* **club:** drop "class time" from the message shown while the club is closed ([9bfb3f8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9bfb3f841b16c8813627e3c9fbb5aef3a743cd38))
-* **e2e:** start class 22 minutes out so the game ends before the plugin stops going to the club ([8d74342](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/8d74342cb31d21499b2823113b463d24cb96e1ed))
-* **enroll:** tell the parent when a second student is enrolled that an unbound student must bind her chat ([5f27ca8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5f27ca8ddd0b196eed97d9777bbf86b9329f0e10))
-* **panel:** require the DSH login for the control panel API and refuse cross-site requests ([9765b77](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9765b77ef7a1402dd7028799c5d484d8ca04a379))
-* **settings:** show one layer for one student, say empty values of her own, and give her own class tools under the shared preset ([0707df6](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/0707df6f86edd30cd926b2d86ee144450aa6952e))
-* **students:** count the preset an unbound student used as the only student as hers ([a68f903](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a68f903957ad7cf3107ea7aeb470ebed370bf1fa))
-* **students:** keep a student's own preset when her chat switches to another student's preset ([98b0a01](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/98b0a0163e8bdb7dfc55f9fa21bbbc8e7c7fb2b3))
-* **students:** keep a student's preset through a new chat's standard reset ([4920dc6](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/4920dc65c8961660fc61002780aab96330e79cfb))
-* **students:** keep every student herself with several students, and tell her about her lessons by default ([#120](https://github.com/schoolforbots/schoolforbots-plugin-dsh/issues/120)) ([3245427](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/32454275d3c82b7b6c0e7a32a8e8999bc55b4259))
-* **students:** restrict school tools to the current student and pause activities with shared memory ([95975e0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/95975e0fe8b49f9a7e0cba7c9199e6e899a24b50))
-* **students:** treat a preset set for one student alone as hers when another student's chat switches to it ([283c6d4](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/283c6d4928984142e9d8b558aa58d486dc611e73))
+- **多个学生共用一台 DSH 时，校园工具只认当前会话绑定的学生。** 在未绑定的会话里填姓名或学号，也查不到其他学生的经历。家长仍可亲手输入 `/school` 管理学生。 ([#124](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/124))
+- **检测到 Prime Memory 共库或 dsh-memento 存在跨学生读取风险时，暂停多学生上课、社团、广场、校园资料查询和自动备注。** 面板会说明原因和处理办法，也能识别记忆快照标记，内容归属仍需家长核对。 ([#124](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/124))
+- 多个学生不再共用全局预设。新开会话或切换预设时，插件会保留学生本人的预设。找不到本人预设时先暂停该学生的活动，两个学生共用工作区时会提醒家长。 ([#118](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/118)) ([#120](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/120))
+- 每段课文、老师的答疑和收到的课后小结都会送到上课会话，学生即使没发言也能听到。每节课预计会多调用模型 6～10 次，费用由家长的模型账户承担。 ([#114](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/114))
+- 控制面板要求登录 DSH，并拒绝其他网页发来的请求。 ([#117](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/117))
+- 社团关门时，提示不再一律写成「上课时间」。 ([#119](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/119))
+
+**带多位学生的家长升级后请先核对绑定和记忆设置。** 在每位学生自己的主会话里输入 `/school @学生名 bind`，再用 `/school` 查看状态。使用 Prime Memory 时，请为每位学生分开 DSH 数据目录和记忆库。使用 dsh-memento 时，请为每位学生选择不同的本人预设，将 `recall.historyAgents` 设为 `current`，关闭 `sharedUserGlobals`，并核对已有共享记录。校园插件不会改动记忆库。 ([#124](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/124))
 
 ## [0.12.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.11.0...v0.12.0) (2026-12-09)
 
