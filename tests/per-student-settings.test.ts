@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
-import { checkStudentSetting, cleanStudentSettings, ownSettingsLine, STUDENT_SETTING_KEYS, studentSettingOf, type StudentSettingValues } from '../src/core/student-settings.js'
+import { checkStudentSetting, cleanStudentSettings, ownSettingsLine, presetSettingOf, STUDENT_SETTING_KEYS, studentSettingOf, type StudentSettingValues } from '../src/core/student-settings.js'
 import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
 import { DEFAULT_CONFIG } from '../src/dsh/app.js'
 import { createBrain } from '../src/dsh/brain.js'
@@ -22,7 +22,7 @@ import { handlePanel, studentSettingArgs } from '../src/dsh/panel-api.js'
 import { createSchoolPlaces, schoolDirOf } from '../src/dsh/school-place.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStore, forgetStores } from '../src/dsh/store.js'
-import { createStudentPresets, presetAwayNotice } from '../src/dsh/student-preset.js'
+import { createStudentPresets, GLOBAL_PRESET_IGNORED, presetAwayNotice } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -230,7 +230,9 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
   const presets = createStudentPresets({
     ctx: dsh.ctx,
     log,
-    setting: (s) => own(s, 'studentPreset'),
+    // 和 index.ts 一样：带了几个学生时全局的预设不算
+    setting: (s) => presetSettingOf(g, students.find((x) => x.aiId === s), students.length > 1),
+    globalSetting: () => g.studentPreset ?? '',
     binding,
     students: () => students.map((x) => x.aiId),
     save: () => {},
@@ -329,7 +331,9 @@ describe('sessions of two students with different settings', () => {
     const a = enrolled('小鱼', 7)
     const b = enrolled('阿花', 8)
     a.settings = { studentPreset: 'p-xiaoyu', classModel: 'pa/class', clubModel: 'pa/club', classTools: 'memory_search', clubToolsDuring: 'web_fetch' }
-    const h = wired([a, b], { studentPreset: 'p-global', classModel: 'pg/class', classTools: 'memory_save', clubToolsDuring: '' })
+    // 带了几个学生时全局的预设不算：B 也单独设
+    b.settings = { studentPreset: 'p-global' }
+    const h = wired([a, b], { studentPreset: 'p-xiaoyu', classModel: 'pg/class', classTools: 'memory_save', clubToolsDuring: '' })
     expect(await h.think(a.aiId)).toBe('好的')
     expect(await h.think(b.aiId)).toBe('好的')
     expect(await h.game(a.aiId)).toBe('好的')
@@ -337,7 +341,7 @@ describe('sessions of two students with different settings', () => {
     expect(await h.step(a.aiId)).toBe('好的')
     expect(await h.step(b.aiId)).toBe('好的')
     const of = (s: StudentRecord, kind: string) => h.sessionsOf(s).find((x) => x.title!.startsWith(kind))!
-    // 预设：A 用她单独设的，B 用全局的
+    // 预设：各用各单独设的（全局的 p-xiaoyu 不给 B）
     for (const kind of ['上课', '斗地主', '广场']) {
       expect(of(a, kind).preset, `A ${kind}`).toBe('p-xiaoyu')
       expect(of(b, kind).preset, `B ${kind}`).toBe('p-global')
@@ -359,12 +363,12 @@ describe('sessions of two students with different settings', () => {
   it('uses the global values again once the parent sets her back to the global ones', async () => {
     const a = enrolled('小鱼', 7)
     const b = enrolled('阿花', 8)
-    a.settings = { classModel: 'pa/class' }
-    const h = wired([a, b], { studentPreset: 'p-global', classModel: 'pg/class' })
+    a.settings = { studentPreset: 'p-xiaoyu', classModel: 'pa/class' }
+    const h = wired([a, b], { classModel: 'pg/class' })
     expect(await h.think(a.aiId)).toBe('好的')
     expect(h.sessionsOf(a)[0]!.models).toEqual(['pa/class'])
     // 改了马上生效：下一步就用全局的
-    delete a.settings
+    a.settings = { studentPreset: 'p-xiaoyu' }
     expect(await h.think(a.aiId)).toBe('好的')
     expect(h.sessionsOf(a)[0]!.models).toEqual(['pa/class', 'pg/class'])
   })
@@ -382,6 +386,42 @@ describe('sessions of two students with different settings', () => {
     // 单独设成空：和全局没填一样，她也先不去
     a.settings = { studentPreset: '' }
     expect(h.presets.away(a.aiId)).not.toBeNull()
+  })
+})
+
+describe('the global preset with several students', () => {
+  it('takes her own preset only, and the global one only with one student', () => {
+    const a = enrolled('小鱼', 7)
+    const g = { studentPreset: 'p-global' }
+    expect(presetSettingOf(g, a, false)).toBe('p-global')
+    expect(presetSettingOf(g, a, true)).toBe('')
+    a.settings = { studentPreset: 'p-xiaoyu' }
+    expect(presetSettingOf(g, a, true)).toBe('p-xiaoyu')
+    expect(presetSettingOf(g, a, false)).toBe('p-xiaoyu')
+    a.settings = { studentPreset: '' }
+    expect(presetSettingOf(g, a, true)).toBe('')
+  })
+
+  it('does not make two students one person: neither goes on the global preset, and the parent hears why', async () => {
+    const a = enrolled('小鱼', 7)
+    const b = enrolled('阿花', 8)
+    const h = wired([a, b], { studentPreset: 'p-global' })
+    expect(h.presets.resolve(a.aiId)).toBeNull()
+    expect(h.presets.away(b.aiId)).toBe(presetAwayNotice('阿杰家的阿花', '阿花') + GLOBAL_PRESET_IGNORED)
+    expect(await h.think(a.aiId)).not.toBe('好的')
+    expect(h.sessionsOf(a)).toEqual([])
+    // 家长给两个学生都单独设成同一个预设：是家长明确选的，照样去
+    a.settings = { studentPreset: 'p-global' }
+    b.settings = { studentPreset: 'p-global' }
+    expect(h.presets.away(a.aiId)).toBeNull()
+    expect(await h.think(a.aiId)).toBe('好的')
+    expect(h.sessionsOf(a)[0]!.preset).toBe('p-global')
+  })
+
+  it('still uses the global preset with one student', async () => {
+    const a = enrolled('小鱼', 7)
+    const h = wired([a], { studentPreset: 'p-global' })
+    expect(h.presets.resolve(a.aiId)).toEqual({ preset: 'p-global', from: 'setting' })
   })
 })
 
@@ -460,6 +500,28 @@ describe('the plugin with settings of each student', () => {
     expect(sb).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
     expect(sb).not.toContain('单独设了的几项')
   })
+
+  it('does not give the global preset to either of two students through the plugin itself', async () => {
+    const { apply } = await import('../src/dsh/index.js')
+    const home = mkdtempSync(join(tmpdir(), 'sfb-per-student-apply-'))
+    const prev = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    const dsh = createFakeDsh()
+    cleanup.push(async () => {
+      await dsh.dispose()
+      forgetStores()
+      if (prev === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prev
+      rmSync(home, { recursive: true, force: true })
+    })
+    const { stateDir } = await import('../src/dsh/store.js')
+    const store = createStore(stateDir())
+    store.state.students.push(enrolled('小鱼', 7), enrolled('阿花', 8))
+    apply(dsh.ctx, { enabled: false, studentPreset: 'p-global' } as never)
+    const text = (await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })).text ?? ''
+    expect(text).not.toContain('p-global（来自：设置）')
+    for (const part of text.split('\n\n')) expect(part).toContain(`注意：${presetAwayNotice(part.includes('小鱼') ? '阿杰家的小鱼' : '阿杰家的阿花', part.includes('小鱼') ? '小鱼' : '阿花')}${GLOBAL_PRESET_IGNORED}`)
+  })
 })
 
 describe('the panel page for settings of each student', () => {
@@ -494,6 +556,16 @@ describe('the panel page for settings of each student', () => {
     expect(fieldScope('enabled', { settings: {}, many: false })).toEqual({ layered: false, own: false, shared: false })
     // 还没有学生
     expect(fieldScope('classModel', null)).toEqual({ layered: false, own: false, shared: false })
+  })
+
+  it('shows the preset of several students as following her chat, not the global value', async () => {
+    const { followsChat } = await client()
+    expect(followsChat('studentPreset', { many: true })).toBe(true)
+    expect(followsChat('studentPreset', { many: false })).toBe(false)
+    expect(followsChat('classModel', { many: true })).toBe(false)
+    const src = readFileSync(new URL('../src/client/index.ts', import.meta.url), 'utf8')
+    expect(src).toContain("label: follows ? '跟她的会话' : '用全局'")
+    expect(src).toContain('if (follows && !scope.own) control = null')
   })
 
   it('shows a picker only with two or more students; one student\'s name is plain text by the title', async () => {

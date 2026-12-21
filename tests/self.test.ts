@@ -219,14 +219,13 @@ describe('the student herself in every school session', () => {
     expect(notices.some((n) => n.includes('学生所在的工作区'))).toBe(false)
   })
 
-  it('cannot check, and says why, when her preset is gone (the parent already hears that the preset failed)', async () => {
-    dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 学生的预设不见了：退回 DSH 默认的
+  it('opens no session with another preset when her preset is gone, and tells the parent once', async () => {
+    dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 学生的预设不见了：不用 DSH 默认的顶替她
     const r = setup()
     await runAll(r)
-    const rows = r.presence.rows('ai1')
-    expect(rows.map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
-    expect(rows.every((x) => x.why.includes('读不到学生的预设「jingjing」'))).toBe(true)
-    expect(notices.some((n) => n.includes('用预设「jingjing」开学校的会话失败'))).toBe(true)
+    expect(dsh.sessions.size).toBe(0)
+    expect(notices.filter((n) => n.includes('用预设「jingjing」开学校的会话失败'))).toHaveLength(1)
+    expect(notices[0]).toContain('插件没有用 DSH 默认的预设顶替她')
     expect(notices.some((n) => n.includes('没带上学生本人的人格'))).toBe(false)
   })
   // 以前的误报：人设在会话里，只是会话组装出来的文字和预设单独组装的不一样，就说"不在"还提醒了家长。
@@ -259,11 +258,11 @@ describe('the student herself in every school session', () => {
     })
 
     it('says yes when the session uses DSH standard but another plugin put her persona in', async () => {
-      dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club', 'xuexue'] // jingjing 建不了会话，退回 standard
+      dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club', 'xuexue'] // 学校的会话用 standard
       dsh.personas.xuexue = REAL // 找她人设的参照
       // 人格插件按学生注入，不靠预设
       dsh.assembleHooks.push((a, c) => (c.agent ? { ...a, sections: [...a.sections, { name: 'persona-plugin:student', text: REAL }] } : a))
-      const r = setup({ studentPreset: 'xuexue' })
+      const r = setup({ setting: 'standard', studentPreset: 'xuexue' })
       await runAll(r)
       const rows = r.presence.rows('ai1')
       expect(rows.map((x) => [x.preset, x.real])).toEqual([['standard', '在'], ['standard', '在'], ['standard', '在']])
@@ -273,7 +272,7 @@ describe('the student herself in every school session', () => {
     it('says no, and names the session preset, when the session uses DSH standard and nothing put her persona in', async () => {
       dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club', 'xuexue']
       dsh.personas.xuexue = REAL
-      const r = setup({ studentPreset: 'xuexue' })
+      const r = setup({ setting: 'standard', studentPreset: 'xuexue' })
       await runAll(r)
       expect(r.presence.rows('ai1').every((x) => x.real === '不在' && x.why.includes('会话用的是 DSH 默认的预设「standard」'))).toBe(true)
     })

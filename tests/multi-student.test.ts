@@ -309,11 +309,11 @@ describe('one chat for one student', () => {
     expect(b!.binding.home).toBe('chat-b')
     const yes = await t.run('@阿花 bind 确认', 'chat-a')
     expect(yes.ok).toBe(true)
-    expect(yes.text).toBe('好了：这个会话改指定给「阿杰家的阿花」。「阿杰家的小鱼」现在没有指定的会话，到她自己的会话里打 /school @小鱼 bind。在这里，学校的工具不用说明是哪个学生。')
+    expect(yes.text).toBe('好了：这个会话改指定给「阿杰家的阿花」。「阿杰家的小鱼」现在没有指定的会话，到她自己的会话里打 /school @小鱼 bind。在这里，学校的工具不用说明是哪个学生，插件附的学校状态和备注也是这个学生的。')
     expect(a!.binding.home).toBeUndefined()
     expect(b!.binding.home).toBe('chat-a')
     // 小鱼回到她自己的会话里 bind：没人占着，不用确认
-    expect((await t.run('@小鱼 bind', 'chat-x')).text).toBe('好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生。')
+    expect((await t.run('@小鱼 bind', 'chat-x')).text).toBe('好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生，插件附的学校状态和备注也是这个学生的。')
     // 绑给自己的会话再 bind 一次也不用确认
     expect((await t.run('@小鱼 bind', 'chat-x')).ok).toBe(true)
   })
@@ -915,11 +915,11 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
     expect(h.notices).toHaveLength(1)
     // 不带“确认”的 bind 照旧
-    expect((await school.ownerCommand('@小鱼 bind', { home: one.sid })).text).toBe('好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生。')
+    expect((await school.ownerCommand('@小鱼 bind', { home: one.sid })).text).toBe('好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生，插件附的学校状态和备注也是这个学生的。')
     expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
     const r = await school.ownerCommand('@小鱼 bind 确认', { home: one.sid })
     expect(r.ok).toBe(true)
-    expect(r.text).toBe(`好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生。${sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua')}`)
+    expect(r.text).toBe(`好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生，插件附的学校状态和备注也是这个学生的。${sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua')}`)
     expect(a.binding.sharedPresetOk).toBe(`${one.sid}\np-ahua`)
     expect(h.presets.resolve('ai1')?.preset).toBe('p-ahua')
     await switchTo(h, one.sid, 'p-ahua')

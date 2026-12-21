@@ -134,6 +134,16 @@ export function studentSettingOf<K extends StudentSettingKey>(global: Partial<St
   return global[key] as StudentSettingValues[K]
 }
 
+/**
+ * 这个学生的学校会话用的预设（设置里的）：只带一个学生时和别的设置一样（她单独设的 > 全局的）；
+ * 带了几个学生时全局的不算，只认她单独设的。一个预设就是一个人格，全局的那一份会让没单独设的几个学生成了同一个人；
+ * 要几个学生用同一个预设，家长给每个学生都单独设成它。没有是空串（再按她绑定的会话找）。
+ */
+export function presetSettingOf(global: Partial<StudentSettingValues>, student: { settings?: StudentSettings } | null | undefined, several: boolean): string {
+  if (several) return student?.settings?.studentPreset ?? ''
+  return studentSettingOf(global, student, 'studentPreset') ?? ''
+}
+
 /** 给家长看的值：空的写明是空的；工具名单只写工具名。 */
 export function settingValueText(key: StudentSettingKey, value: unknown): string {
   if (key === 'clubGamesPerDay') return `${value} 局`

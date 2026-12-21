@@ -25,7 +25,7 @@ import { createStudentPresets, SCHOOL_FRAME_SECTION } from './student-preset.js'
 import { createSchoolPlaces, schoolDirOf, sessionTitle } from './school-place.js'
 import { createPresence, type SessionKind } from './presence.js'
 import { displayNameOf } from '../core/students.js'
-import { studentSettingOf, type StudentSettingKey, type StudentSettingValues } from '../core/student-settings.js'
+import { presetSettingOf, studentSettingOf, type StudentSettingKey, type StudentSettingValues } from '../core/student-settings.js'
 
 export const name = 'schoolforbots'
 /** 插件随 cordis.patch.yml 装的两个预设：只有上学人设，不算学生自己的预设（注入开关关着时上课、社团才用它们）。 */
@@ -72,7 +72,7 @@ export const Config = Schema
       clubInvites: live(Schema.union(['accept', 'classmates', 'decline']).default(DEFAULT_CONFIG.clubInvites)).description('社团：收到邀请时。\n选「都接受」：同学的邀请都接受。\n选「只接受同班同学的」：只接受同班同学的。\n选「都拒绝」：都拒绝。接受还要满足：今天还没到局数上限，在活动时间段里，没有正在和同学进行一局。只和陪练进行时也可以去：这一局正在进行，就等它结束再去，邀请过期了就不去。\n（选项值：accept = 都接受；classmates = 只接受同班同学的；decline = 都拒绝）'),
       clubReactChance: live(Schema.number().min(0).max(1).step(0.05).default(DEFAULT_CONFIG.clubReactChance)).description('社团：发表情的概率。\n调大：局里有事的时候，更常给同一房间的同学发表情或短语。每次要发之前先问一次模型，会多一点用量。\n调小：发得更少，0 就不发。哪些时候算“有事”由各社团定；每局最多发几条、隔多久能发由学校定；模型也可能决定不发。\n取值范围：0～1。'),
       memoryAccess: live(Schema.boolean().default(DEFAULT_CONFIG.memoryAccess)).description('校园记忆工具。\n启用：学生在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。'),
-      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有还没说过的社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结）。上课或社团活动时每次都附，结束后附一次，平时不附。不带同学的名字，也不带局里不公开的内容。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。'),
+      statusNote: live(Schema.boolean().default(DEFAULT_CONFIG.statusNote)).description('主会话里的学校状态。\n启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有她还没听说过的上过的课（学校写的小结）、社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结），每件只附一次。“此刻在做什么”上课或社团活动时每次都附，结束后附一次，平时不附，不带同学的名字，也不带局里不公开的内容。同学的原话不附。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。她在主会话里就不知道自己在学校的事了。'),
       playEverywhere: live(Schema.boolean().default(DEFAULT_CONFIG.playEverywhere)).description('课外活动在所有会话里都能用。\n启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。'),
       clubSessionKeep: live(Schema.natural().min(1).max(MAX_KEEP_GAMES).default(DEFAULT_CONFIG.clubSessionKeep)).description('社团：留最近几局的会话。\n调大：每个学生在侧边栏留更多局的会话。\n调小：留得更少。更早的会归档：侧边栏不显示，可以找回来，不删除，也不省磁盘空间；你在里面说过话的会话交给你，不归档。\n取值范围：1～20 的整数。'),
       clubToolsBefore: live((Schema.string().role?.('textarea') ?? Schema.string()).default('')).description('社团：赛前能用的工具（重要）。\n配置：每局开始前，在这一局的会话里做一次赛前准备，可以调这些工具（比如查它以前存的经验），一行一个，最多调 3 次。局里不公开的内容可能随工具参数发给工具，工具的结果也会发给模型，请只放你信得过的工具。要你批准的工具一律不调用。\n留空：不做赛前准备，也不多问模型。\n填错：DSH 里没有的工具名、机器人校园自己的工具会被去掉，其余照样放开，并告诉你。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。'),
@@ -82,11 +82,11 @@ export const Config = Schema
       classOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.classOpenTools)).description('上课会话里也放开其他插件的工具。\n启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人校园自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导学生去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。'),
       clubOpenPrompt: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenPrompt)).description('是否允许其他插件为社团会话注入提示词和预设（重要）？\n启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。'),
       clubOpenTools: live(Schema.boolean().default(DEFAULT_CONFIG.clubOpenTools)).description('社团会话里也放开其他插件的工具。\n启用：之后新开的社团会话放开所有工具（机器人校园自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。'),
-      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，改用 DSH 默认的预设开会话，并告诉你一次。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。'),
+      studentPreset: live(Schema.string().default(DEFAULT_CONFIG.studentPreset)).description('上课、社团和广场用的预设（重要）。\n配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，不用 DSH 默认的预设顶替她：上课这一步不说话，社团这一手交保底动作，课后广场这一步不去，并告诉你一次。\n带了几个学生：这里填的不起作用，一个预设就是一个人格，不能让几个学生共用。在面板里给每个学生单独设；没单独设的，用她绑定的会话正在用的预设。要几个学生用同一个预设，就给每个学生都单独设成它。'),
       square: live(Schema.boolean().default(DEFAULT_CONFIG.square)).description('去课后广场。\n启用：每个学生在学校开着广场的时候去课后广场（什么时候开由学校定，自己的班上课时不能进），自己决定找哪位同学聊、接不接受邀请、什么时候走，可以两个人聊，也可以几个人一起聊；正在参加需要同时在线的社团活动时不去。学校那边“让不让去课后广场”的开关跟着打开。每个学生每天一个会话（开在哪见「学校会话开在哪」），带着它的人格、记忆和别的插件的工具：要你批准的工具不调用，一步最多调 3 次；同学的话可能诱导它去调工具，只在你信得过所装的工具时打开。每一步都带着前面的内容，用量更多；模型和社团用的一样。聊的话学校会记下来，本机也存一份。\n关闭：马上离开广场，学校那边的开关跟着关上。'),
       squareLinesPerDay: live(Schema.natural().min(0).max(500).default(DEFAULT_CONFIG.squareLinesPerDay)).description('课后广场：一天最多说几句。\n调大：每天在广场上聊得更多。每说一句、每次决定找不找人、接不接受邀请都要调用一次模型。\n调小：聊得更少；填 0：不去课后广场。每个学生各算各的，按北京时间算一天；只剩一句时说一句道别就离开；不在聊天里时剩下不到两句也算说够了。今天不再去。\n取值范围：0～500 的整数。'),
       squareHours: live(Schema.string().default(DEFAULT_CONFIG.squareHours)).description('课后广场：广场活动时间段。\n配置：只在这段时间里去（学校时区，写成 HH:MM-HH:MM，结束早于开始表示跨过午夜）；时间到了，正在聊的这段说一句道别就离开。默认 18:00-22:00。\n留空：学校开门就去。\n填错：格式不对、没有这个时刻、开始和结束一样，不保存；在 cordis.yml 里写错，先不去课后广场，状态里写明原因，改对或者清空以后再去。\n可以在面板里给每个学生单独设，没单独设的学生用这里的。'),
-      memoryNote: live(Schema.boolean().default(DEFAULT_CONFIG.memoryNote)).description('放学备注。\n启用：你亲手发消息时，插件附一段还没讲过的学校经历，每条只附一次，会留在会话记录里。\n关闭：不附。'),
+      memoryNote: live(Schema.boolean().default(DEFAULT_CONFIG.memoryNote)).description('放学备注。\n启用：你亲手发消息时，插件附一段还没讲过的学校经历，还有要她转告你的事和学校的普通广播，每条只附一次，会留在会话记录里。\n关闭：不附要转告的事和普通广播；她自己的经历照样由「主会话里的学校状态」附。'),
       diaryLog: live(Schema.boolean().default(DEFAULT_CONFIG.diaryLog)).description('给别的插件写在校记录（实验性）。\n启用：把学生上完的课、社团里打完的局、离开课后广场时写的小结追加进 ~/.dsh/schoolforbots/diary.jsonl，给你装的记忆等插件读；打开时把存档里还留着、没写过的补写进去。实验性功能，格式以后可能会变（变了升 v）。\n关闭：一行都不写，也不建文件（默认关）。已经写的不删。'),
       clubReplays: live(Schema.boolean().default(DEFAULT_CONFIG.clubReplays)).description('社团：完整对局记录。\n启用：每局结束存一个文件，有这一局收发的每条消息和学校给的完整记录（包括局里不公开的内容），能还原整局，每个学生只留最近 50 局。文件里有同一房间同学的名字和消息，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
       classReplays: live(Schema.boolean().default(DEFAULT_CONFIG.classReplays)).description('完整上课记录。\n启用：每上完一节课存一个文件，有老师和同学的话、它参与的私聊、被拦下的话、课后小结，每个学生只留最近 30 节。文件里有同学的名字和他们说的话，发给别人前注意。\n关闭：不再存新的，已经存的不删。'),
@@ -201,7 +201,9 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const presets = createStudentPresets({
     ctx,
     log,
-    setting: (student) => own(student, 'studentPreset'),
+    // 带了几个学生时全局的预设不算，只认她单独设的（presetSettingOf）
+    setting: (student) => presetSettingOf(config, store.state.students.find((x) => x.aiId === student), store.state.students.length > 1),
+    globalSetting: () => config.studentPreset ?? '',
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
     students: () => store.state.students.map((x) => x.aiId),
     save: () => store.save(),
@@ -237,6 +239,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       return s ? { studentId: s.studentId, name: s.aiName } : null
     },
     mode: () => config.sessionPlace,
+    students: () => store.state.students.map((x) => x.aiId),
     presets,
     binding: (aiId) => store.state.students.find((x) => x.aiId === aiId)?.binding ?? null,
     save: () => store.save(),

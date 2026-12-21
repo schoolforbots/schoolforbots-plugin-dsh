@@ -75,7 +75,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     workspaceMatters: () => cfg.mode === 'student',
   })
   const who = (aiId: string) => (NAMES[aiId] ? { studentId: IDS[aiId]!, name: NAMES[aiId]! } : null)
-  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), who, mode: () => cfg.mode, presets, binding, save: () => {}, notify })
+  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), who, mode: () => cfg.mode, presets, binding, save: () => {}, notify, students: () => [...bindings.keys()] })
   const asUser = () => cfg.asUser
   brain = createBrain({
     ctx: dsh.ctx,
@@ -320,6 +320,36 @@ describe('sessions in the student\'s own workspace', () => {
     expect(school).toHaveLength(6)
     for (const s of school) expect(s.workspaceId).toBe(s.title!.endsWith('小鱼') ? one.wsId : two.wsId)
     for (const s of school) expect(s.preset).toBe(s.title!.endsWith('小鱼') ? 'p-xiaoyu' : 'p-ahua')
+  })
+
+  it('tells the parent once when two students\' chats are in one workspace, and still lets them go', async () => {
+    const h = harness({ mode: 'student', students: ['ai1', 'ai2'] })
+    const base = `${normPath(h.dir).split('/').pop()}`
+    const path = join(h.dir, '..', `${base}-both`)
+    const one = await chatIn(h.dsh, path, 'p-xiaoyu')
+    h.dsh.presets.push('p-ahua')
+    const { sessionId: two } = await h.dsh.ctx.sessionController!.create({ workspaceId: one.wsId, agentPreset: 'p-ahua' })
+    await h.dsh.ctx.sessionController!.resolveAgent(two)
+    h.bindings.get('ai1')!.home = one.sid
+    h.bindings.get('ai2')!.home = two
+    h.presets.resolve('ai1')
+    h.presets.resolve('ai2')
+    await h.presets.locate('ai1')
+    await h.presets.locate('ai2')
+    const at = h.dsh.ctx.workspaceRegistry!.list().find((w) => w.id === one.wsId)!.path
+    expect(h.places.away('ai1')).toBeNull()
+    expect(h.places.away('ai2')).toBeNull()
+    expect(h.places.away('ai1')).toBeNull()
+    expect(h.notices).toEqual([
+      ['ai1', expect.stringContaining(`「小鱼」的主会话和「阿花」的在同一个工作区（${at}）`)],
+      ['ai2', expect.stringContaining(`「阿花」的主会话和「小鱼」的在同一个工作区（${at}）`)],
+    ])
+    expect(h.places.describe('ai1')).toContain(`和「${NAMES.ai2}」在同一个工作区`)
+    // 改成学校自己的工作区：各开各的，不再提醒
+    h.cfg.mode = 'school'
+    expect(h.places.away('ai1')).toBeNull()
+    expect(h.notices).toHaveLength(2)
+    expect(h.places.describe('ai1')).not.toContain('同一个工作区')
   })
 
   it('never takes the plugin\'s own directory or a school session as her workspace', async () => {

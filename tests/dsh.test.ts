@@ -31,7 +31,7 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-function setup(opts: { credentials?: () => Credentials | undefined; memory?: boolean; note?: boolean } = {}) {
+function setup(opts: { credentials?: () => Credentials | undefined; memory?: boolean; note?: boolean; status?: boolean } = {}) {
   const store = createStore(dir)
   const secrets = createSecrets(opts.credentials ?? (() => undefined), dir)
   const troubles: string[] = []
@@ -39,7 +39,7 @@ function setup(opts: { credentials?: () => Credentials | undefined; memory?: boo
   dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
   brain.attach(dsh.ctx)
   // 只测命令和会话，不让上学循环真的跑起来
-  const app = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false, memoryAccess: opts.memory ?? true, memoryNote: !!opts.note }, store, secrets, brain, log, version: 'test' })
+  const app = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false, memoryAccess: opts.memory ?? true, memoryNote: !!opts.note, ...(opts.status === undefined ? {} : { statusNote: opts.status }) }, store, secrets, brain, log, version: 'test' })
   attachNote(dsh.ctx, app.noteSource, log)
   const run = (input: string, sid = 'home') => app.command({ rawInput: input, agent: { id: sid, session: { id: sid }, followup: () => {} } })
   const exec = (sid: string) => ({ agent: { id: sid, session: { id: sid }, followup: () => {} } })
@@ -292,8 +292,24 @@ describe('class sessions', () => {
 })
 
 describe('the after-school note', () => {
-  it('writes nothing into the conversation unless the after-school note is switched on', async () => {
-    const { store, run } = setup()
+  it('tells her about a lesson once with the school status on (the default), without things to pass on to the parent', async () => {
+    const { store, app, run } = setup()
+    await enroll(run)
+    const s = store.state.students[0]!
+    s.diary.summaries.push(summary())
+    app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
+    const msgs = await dsh.ownerSays('home', '今天怎么样')
+    expect(msgs).toHaveLength(2)
+    const text = msgs[1]!.content[0]!.text
+    expect(text).toContain('静夜思')
+    expect(text).toContain('不是你的家长说的话')
+    expect(text).not.toContain('手机号')
+    expect(text).not.toContain('拦下')
+    expect(await dsh.ownerSays('home', '还有呢')).toHaveLength(1)
+  })
+
+  it('writes nothing into the conversation when both the school status and the after-school note are off', async () => {
+    const { store, run } = setup({ status: false })
     await enroll(run)
     store.state.students[0]!.diary.summaries.push(summary())
     expect(await dsh.ownerSays('home', '今天怎么样')).toHaveLength(1)
