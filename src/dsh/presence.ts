@@ -2,8 +2,7 @@
 //
 // 核对三样（persona-check.ts 读 DSH 组装好的系统提示词）：
 // - 本人人格：她预设里人设开头的一小段有没有出现在会话里（判断规则见 persona-check.ts，不知道她的人设长什么样是“核对不了”）；
-// - 记忆：别的插件（记忆、人格这类）有没有往这个会话里附东西。能核对的只有 pre-step 附进来的消息（插件不再过滤它们）；
-//   记忆插件写在系统提示词里的段分不出是谁的，面板上把系统提示词全文和各段的名字列出来给家长看；
+// - 记忆：观察 pre-step 和会话事件里的记忆消息与快照标记。看见标记不代表内容属于本人。
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
 // 确定缺了本人人格或上学人设：写日志，提醒家长（只给家长看，不进学生的备注），同一个学生、同一样东西一天一次。核对不了的不提醒，写明原因。
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -19,7 +18,6 @@ const KIND_TEXT: Record<SessionKind, string> = { class: '上课', club: '牌局'
 /** 插件自己的、DSH 自己的消息来源：不算别的插件附的。 */
 const OWN_KINDS = new Set(['schoolforbots', 'plugin:schoolforbots', 'runtime-context', 'user'])
 
-export type MemoryState = 'yes' | 'unknown'
 
 /** 面板上的一行：一种会话最近的一个。 */
 export interface PresenceRow {
@@ -50,10 +48,8 @@ interface Entry {
   sid: string
   at: number
   check: PresenceCheck
-  /** 别的插件附进来的消息条数（pre-step 里看到的）。 */
-  memoryMessages: number
-  /** 看到过 runtime-context。 */
-  runtime: boolean
+  /** 同一注入可能在 pre-step 和会话事件各出现一次，只记录是否看见。 */
+  memorySource?: 'message' | 'memento'
   /** 开会话时注入开关关着（用插件自带的预设）。 */
   closed: boolean
 }
@@ -168,7 +164,7 @@ export function createPresence(o: PresenceOptions) {
         ownPresets: o.ownPresets(),
         studentPreset: o.studentPreset?.(info.student) ?? null,
       })
-      const entry: Entry = { kind, student: info.student, sid, at: now(), check, memoryMessages: 0, runtime: false, closed: !info.open }
+      const entry: Entry = { kind, student: info.student, sid, at: now(), check, closed: !info.open }
       const mine = latest.get(info.student) ?? new Map<SessionKind, Entry>()
       const old = mine.get(kind)
       if (old) bySid.delete(old.sid)
@@ -182,18 +178,33 @@ export function createPresence(o: PresenceOptions) {
       if (check.school === 'no') tell(info.student, 'school', `${what}会话里没带上学生的上学人设（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词。`)
       return landed
     },
-    /** pre-step 里看到这一步进入模型的消息：别的插件附进来的算"记忆"的证据。 */
     observe(sid: string, messages: readonly UserMessage[]): void {
       const e = bySid.get(sid)
-      if (!e) return
-      const before = `${e.runtime}|${e.memoryMessages}`
+      if (!e || e.memorySource) return
       for (const m of messages) {
         const kind = String(m?.source?.kind ?? '')
-        const plugin = m?.source?.plugin
-        if (kind === 'runtime-context') e.runtime = true
-        if ((plugin && plugin !== 'schoolforbots') || !OWN_KINDS.has(kind)) e.memoryMessages++
+        if (OWN_KINDS.has(kind)) continue
+        const sections = m?.source?.sections
+        if (kind === 'plugin:memory' || (Array.isArray(sections) && sections.some((s) => /(^|[-:])memory($|[-:])/.test(String(s?.name))))) {
+          e.memorySource = 'message'
+          save()
+          return
+        }
       }
-      if (`${e.runtime}|${e.memoryMessages}` !== before) save()
+    },
+    onSessionEvent(session: { id?: string }, event: { type: string; data?: unknown }): void {
+      const sid = session?.id
+      if (!event || !sid || !bySid.has(sid)) return
+      if (event.type === 'user/message') this.observe(sid, [event.data as UserMessage])
+      if (event.type !== 'system/message') return
+      const e = bySid.get(sid)!
+      const data = event.data as { message?: { content?: unknown } } | undefined
+      const blocks = data?.message?.content
+      if (e.memorySource !== 'memento' && Array.isArray(blocks) &&
+        blocks.some((b) => typeof b?.text === 'string' && /\[dsh-memento(?:: frozen memory snapshot|：冻结记忆快照)/.test(b.text))) {
+        e.memorySource = 'memento'
+        save()
+      }
     },
     rows(student: string): PresenceRow[] {
       const mine = latest.get(student)
@@ -202,8 +213,9 @@ export function createPresence(o: PresenceOptions) {
         const e = mine.get(kind)
         if (!e) return []
         const c = e.check
-        const memory = e.memoryMessages ? `在（别的插件附进来 ${e.memoryMessages} 条消息）` : '核对不了'
-        const memoryWhy = e.memoryMessages ? '' : '还没看到别的插件往这个会话里附消息；记忆插件也可能写在系统提示词里，分不出是哪一段，请看系统提示词全文'
+        const memory = e.memorySource === 'memento' ? '在（检测到 memento 快照标记，归属未核实）'
+          : e.memorySource === 'message' ? '在（检测到记忆消息，归属未核实）' : '核对不了'
+        const memoryWhy = e.memorySource ? '' : '未识别到记忆标记。请在系统提示词和会话里核对本人记忆，其他插件附的消息不一定是记忆'
         return [{
           kind,
           kindText: KIND_TEXT[kind],
@@ -226,7 +238,7 @@ export function createPresence(o: PresenceOptions) {
       const warn = [...(open.class ? [] : [`注意：${CLOSED_TEXT.class}`]), ...(open.club ? [] : [`注意：${CLOSED_TEXT.club}`])]
       const rows = this.rows(student)
       if (!rows.length) return ['学生本人在不在：还没开过会话，开了以后会核对。', ...warn]
-      return [`学生本人在不在：${rows.map((r) => `${r.kindText}（人格${r.real}，记忆${r.memory.startsWith('在') ? '在' : '核对不了'}，上学人设${r.school.replace(/（.*）$/, '')}）`).join('；')}`, ...warn]
+      return [`学生本人在不在：${rows.map((r) => `${r.kindText}（人格${r.real}，记忆${r.memory}，上学人设${r.school.replace(/（.*）$/, '')}）`).join('；')}`, ...warn]
     },
     /** 注入开关关着的会话种类（面板标红）。 */
     closedKinds(): ('class' | 'club')[] {

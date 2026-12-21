@@ -74,6 +74,7 @@ describe('the student herself in every school session', () => {
       ctx: dsh.ctx, log, dir: join(dir, 'square'), picker, models: () => [],
       student: () => ({ aiName: '鲸鲸', studentId: 1, home: '' }), frame: frames.square, ownTools: () => [], frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('square'),
     })
+    dsh.ctx.on('session/event', (s: never, e: never) => presence.onSessionEvent(s, e))
     for (const r of [brain, game, square]) {
       r.attach(dsh.ctx)
       dsh.ctx.on('session/event', (s: never, e: never) => r.onSessionEvent(s, e))
@@ -137,6 +138,35 @@ describe('the student herself in every school session', () => {
       expect(notices).toEqual([])
     })
   }
+
+  it('ignores unrelated messages and picks up a late memory message only once', async () => {
+    const r = setup()
+    const sid = 'new-session'
+    await r.presence.check('class', { id: sid, session: { id: sid }, followup() {} }, sid, { open: true, student: 'ai1', preset: 'jingjing' })
+    const message = { id: 'a', role: 'user' as const, content: [], source: { kind: 'plugin:weather' } }
+    r.presence.observe(sid, [message])
+    expect(r.presence.rows('ai1')[0]!.memory).toBe('核对不了')
+    message.source.kind = 'plugin:memory'
+    dsh.emit('session/event', { id: sid }, { type: 'user/message', data: message })
+    const result = r.presence.rows('ai1')[0]!.memory
+    expect(result).toContain('归属未核实')
+    r.presence.observe(sid, [message])
+    expect(r.presence.rows('ai1')[0]!.memory).toEqual(result)
+  })
+
+  it('distinguishes memory evidence from unrelated injections in all three session types', async () => {
+    const r = setup({})
+    const sessions = await runAll(r)
+    const other: UserMessage = { id: 'other', role: 'user', content: [], source: { kind: 'plugin:weather' } }
+    for (const { sid } of sessions) {
+      const before = r.presence.rows('ai1').find((x) => x.sid === sid)!
+      expect(before.memory).toContain('归属未核实')
+      r.presence.observe(sid, [other, { ...other, id: 'm', source: { kind: 'plugin:memory' } }])
+      expect(r.presence.rows('ai1').find((x) => x.sid === sid)!.memory).toBe(before.memory)
+      dsh.emit('session/event', { id: sid }, { type: 'system/message', data: { message: { content: [{ type: 'text', text: '[dsh-memento: frozen memory snapshot — test]' }] } } })
+      expect(r.presence.rows('ai1').find((x) => x.sid === sid)!.memory).toContain('memento')
+    }
+  })
 
   it('keeps what the panel shows about her across a DSH restart', async () => {
     const file = join(dir, 'presence.json')

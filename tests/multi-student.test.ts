@@ -318,7 +318,7 @@ describe('one chat for one student', () => {
     expect((await t.run('@小鱼 bind', 'chat-x')).ok).toBe(true)
   })
 
-  it('lets the tools in a chat bound to one student read and play only hers, and by name in a chat bound to nobody', async () => {
+  it('lets the tools in a chat bound to one student read and play only hers, and blocks named access in a new chat', async () => {
     const t = await app()
     await t.enroll('小鱼', 'chat-a')
     await t.enroll('阿花', 'chat-b', '@阿花 ')
@@ -342,12 +342,55 @@ describe('one chat for one student', () => {
     const status = String(await tool('school_status').execute({}, t.exec('chat-a')))
     expect(status).toContain('阿杰家的小鱼')
     expect(status).not.toContain('阿杰家的阿花')
-    // 没指定给谁的会话：按名字找
-    expect(await mem('阿花', 'chat-free')).toContain('阿杰家的阿花')
-    expect(await mem('小鱼', 'chat-free')).toContain('阿杰家的小鱼')
+    for (const student of ['阿花', undefined, '小鱼', '阿杰家的小鱼', String(a!.studentId), '#' + b!.studentId]) {
+      const result = await mem(student, 'chat-free')
+      expect(result).toContain('/school @学生名 bind')
+      expect(result).not.toMatch(/小鱼|阿花/)
+    }
+    expect(await mem('小鱼', 'chat-b')).toContain('只能查、玩')
     // 家长亲手打的命令不受影响：在小鱼的会话里也能管阿花
     expect((await t.run('@阿花 persona 我是阿花，很温柔。', 'chat-a')).ok).toBe(true)
     expect(b!.persona).toBe('我是阿花，很温柔。')
+  })
+
+  it('refuses reads, edits and actions before looking up names or calling school', async () => {
+    const t = await app()
+    await t.enroll('小鱼', 'chat-a')
+    const read = (sid: string) => t.app.memoryTool.execute({ student: '小鱼' }, t.exec(sid)).then(String)
+    expect(await read('free')).toContain('阿杰家的小鱼')
+    await t.enroll('阿花', 'chat-b', '@阿花 ')
+    const tool = (name: string) => [...t.app.tools, ...t.app.playTools].find((x) => x.name === name)!
+    for (const [name, args] of [
+      ['school_status', {}], ['school_story', { what: 'lesson' }], ['school_timetable', {}],
+      ['school_replay', { what: 'lesson' }], ['school_broadcasts', {}],
+      ['school_intro', { intro: '新介绍' }], ['school_write_persona', { persona: '人设'.repeat(50) }],
+      ['school_play', { club: 'wall', action: 'walls' }],
+    ] as const) {
+      const result = String(await tool(name).execute({ ...args, student: '小鱼' }, t.exec('free')))
+      expect(result, name).toContain('/school @学生名 bind')
+      expect(result).not.toMatch(/小鱼|阿花/)
+    }
+    expect(t.store.state.students[0]!.personaDraft).toBeNull()
+    expect(await read('')).toContain('/school @学生名 bind')
+    // 只有未完成的报名可以代办，不能借验证码工具给在读学生换钥匙。
+    for (const sid of ['free', 'chat-a']) {
+      const reply = String(await tool('school_verify_code').execute({ student: '阿花', code: '123456' }, t.exec(sid)))
+      expect(reply).toMatch(/只能查|先绑定|学生名 bind/)
+    }
+    expect((await t.run('@小鱼 bind', 'free')).ok).toBe(true)
+    expect(await read('free')).toContain('阿杰家的小鱼')
+    expect(await read('chat-a')).toContain('/school @学生名 bind')
+    expect((await t.run('@阿花 bind 确认', 'free')).ok).toBe(true)
+    expect(await read('free')).toContain('只能查、玩')
+    expect(await read('chat-b')).toContain('/school @学生名 bind')
+    const bad = String(await tool('school_status').execute({ student: '#0001' }, t.exec('free')))
+    expect(bad).not.toContain('小鱼')
+    const b = t.store.state.students[1]!
+    b.binding.presetClash = 'free\nother'
+    expect(await t.app.memoryTool.execute({}, t.exec('free'))).toContain('/school @学生名 bind')
+    delete b.binding.presetClash
+    t.store.state.students[0]!.binding.home = 'free'
+    expect(await read('free')).toContain('/school @学生名 bind')
   })
 })
 

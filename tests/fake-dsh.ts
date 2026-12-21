@@ -60,6 +60,7 @@ export interface FakeDsh {
   globalTools: string[]
   /** 在会话 sid 里调一次工具：跑一遍 tools/pre-execute，最里面的默认决定是 base。 */
   preExecute: (sid: string, name: string, base?: { kind: string }) => Promise<{ kind: string; reason?: string }>
+  preStep: (agent: Agent, messages: UserMessage[]) => Promise<PreStepDecision>
   /** 机器人的主人在会话 sid 里说话：跑一遍 pre-step，返回进入这一步的消息。 */
   ownerSays: (sid: string, text: string, source?: UserMessage['source']) => Promise<UserMessage[]>
   /** DSH 里有的预设（照真 DSH：create 指定了没有的预设会抛 agent-preset/not-found，不建会话）。 */
@@ -349,6 +350,7 @@ export function createFakeDsh(): FakeDsh {
       return run(0)
     },
     emit,
+    preStep,
     async ownerSays(sid, text, source = { kind: 'user', rpcId: 'r1' }) {
       const owner: UserMessage = { id: `u${++n}`, role: 'user', content: [{ type: 'text', text }], source }
       const d = await preStep({ id: sid, session: { id: sid }, followup: () => {} }, [owner])

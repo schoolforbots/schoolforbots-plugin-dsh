@@ -16,11 +16,12 @@ import { createBrain, roomDirOf } from './brain.js'
 import { createGameRoom, DEFAULT_KEEP_GAMES, MAX_KEEP_GAMES } from './game-room.js'
 import { createSquareLog, createSquareRoom } from './square-room.js'
 import { join as joinPath } from 'node:path'
-import { service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
+import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
 import { createSecrets, createStore, stateDir } from './store.js'
+import { memoryCheck } from './memory-guard.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from './student-preset.js'
 import { createSchoolPlaces, schoolDirOf, sessionTitle } from './school-place.js'
 import { createPresence, type SessionKind } from './presence.js'
@@ -425,13 +426,25 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       }
     },
   }
+  const checkMemory = () => memoryCheck(
+    ctx, store.state.students.map((s) => s.aiId),
+    (id) => presets.resolve(id)?.preset, (id) => presets.homePreset?.(id),
+  )
+  const memoryBlock = () => {
+    const check = checkMemory()
+    return check.blocked ? check.text : null
+  }
   const where = {
-    describe: (student: string) => [
-      places.describe(student),
-      `送进学校会话的消息：${config.userSource ? '记成用户发的（只认家长消息的记忆插件在学校里也工作）' : '记成插件发的（只认家长消息的记忆插件在学校里不工作）'}`,
-    ],
+    memoryBlock,
+    describe: (student: string) => {
+      const check = checkMemory()
+      const lines = [places.describe(student)]
+      if (!check.blocked && check.text) lines.push(check.text)
+      lines.push(`送进学校会话的消息：${config.userSource ? '记成用户发的（只认家长消息的记忆插件在学校里也工作）' : '记成插件发的（只认家长消息的记忆插件在学校里不工作）'}`)
+      return lines
+    },
     // 不能去学校的原因：还不知道学生所在的工作区；带了几个学生、还不知道她自己的预设
-    away: (student: string) => places.away(student) ?? presets.away(student),
+    away: (student: string) => memoryBlock() ?? places.away(student) ?? presets.away(student),
   }
   // 注入开关关着、几个学生、她单独设的上课工具和全局的不一样：她自己的名单写在每一步开头（社团的名单本来就写在每一步里，按学生的）
   const classToolsNote = (student: string) =>
@@ -461,13 +474,19 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   // 上课会话的系统提示词：预设里的 {{schoolforbots_class_prompt}}。变量一定要有值，否则整次组装失败。
   ctx.effect(() => ctx.systemPrompt!.variable('schoolforbots_class_prompt', () => school.classPrompt([...classTools.allowed(), CLASS_TIMETABLE_TOOL])))
 
-  // 学生本人在不在：看每一步进入模型的消息里有没有别的插件（记忆、人格这类）附的（只看，不改）
+  // 热更新后，已在运行的学校会话也要守住记忆边界。家长亲手打字接管会话时由各活动让出会话。
   ctx.on(
     'agent/pre-step',
-    async (payload: { agent?: { id?: string; session?: { id?: string } } }, next: () => Promise<{ kind: string; messages?: UserMessage[] }>) => {
+    async (payload: { agent?: { id?: string; session?: { id?: string } }; messages?: UserMessage[] }, next: () => Promise<{ kind: string; messages?: UserMessage[] }>) => {
+      const sid = String(payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
+      if (sid && isSchoolSession(sid) && memoryBlock()) {
+        // 只有家长单独接手才放行，不能顺带把队列里的学校消息也送进模型。
+        const inputs = payload.messages ?? []
+        const ownerOnly = inputs.length ? inputs.every((m) => isOwnerTyped(m?.source)) : ownerTurns.ownerTurn(sid)
+        if (!ownerOnly) return { kind: 'reject' }
+      }
       const decision = await next()
       try {
-        const sid = String(payload?.agent?.session?.id ?? payload?.agent?.id ?? '')
         if (sid && decision?.kind === 'enter' && Array.isArray(decision.messages)) presence.observe(sid, decision.messages)
       } catch {
         // 只是观察
@@ -478,6 +497,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   )
 
   ctx.on('session/event', (session: { id?: string }, event: never) => {
+    presence.onSessionEvent(session, event)
     brain.onSessionEvent(session, event)
     gameRoom.onSessionEvent(session, event)
     squareRoom.onSessionEvent(session, event)
@@ -557,6 +577,19 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   } else log.info('这个 DSH 没有命令服务：用不了 /school')
 
   school.sync()
+  // 记忆插件可能在校园之后加载，也可能在运行中改变设置或写入共享层。
+  let previousBlock = memoryBlock()
+  ctx.effect(() => {
+    const timer = setInterval(() => {
+      const blocked = memoryBlock()
+      if (previousBlock === blocked) return
+      previousBlock = blocked
+      school.sync()
+      school.school.pokeAll()
+    }, 5_000)
+    timer.unref()
+    return () => clearInterval(timer)
+  })
   // 配置页上改了设置（volatile 字段）：按新设置开关上学、社团循环，并让它们马上重新看一遍
   ctx.on('loader/volatile-update', () => {
     school.sync()

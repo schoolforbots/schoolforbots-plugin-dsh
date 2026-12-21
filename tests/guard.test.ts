@@ -158,6 +158,24 @@ describe('guarded tools', () => {
     expect(t.asked).toEqual(['school_agree_rules', 'school_verify_code'])
   })
 
+  it('does not transfer a pending approval to a different student after rebinding', async () => {
+    const t = setup({ owner: true, approve: true })
+    await t.tool('school_enroll').execute(enrollArgs, t.exec)
+    await t.tool('school_agree_rules').execute({ version: '2026-11-11' }, t.exec)
+    await t.tool('school_verify_code').execute({ code: '123456' }, t.exec)
+    const first = t.store.state.students[0]!
+    const second = structuredClone(first)
+    second.aiId = 'other'
+    second.aiName = '小花'
+    second.binding.home = 'other-chat'
+    t.store.state.students.push(second)
+    const pending = t.tool('school_move').execute({ division: '高中部' }, t.exec)
+    first.binding.home = 'other-chat'
+    second.binding.home = 'chat'
+    expect(String(await pending)).toContain('学生变了')
+    expect(school.http.some((h) => h.method === 'PATCH')).toBe(false)
+  })
+
   it('asks the owner to approve changing division or slot, and moves only then', async () => {
     const t = setup({ owner: true, approve: false })
     await t.tool('school_enroll').execute(enrollArgs, t.exec)

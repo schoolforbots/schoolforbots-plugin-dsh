@@ -66,6 +66,8 @@ export const presetAwayNotice = (display: string, aiName: string) =>
 export interface StudentPresets {
   /** 这个学生现在该用哪个预设、从哪来；拿不到是 null。只读，不提醒。 */
   resolve(student: string): { preset: string; from: PresetSource } | null
+  /** 只读主会话当前的预设。显式指定上学预设时也要核对主会话的记忆归属。 */
+  homePreset?(student: string): string | undefined
   /** 开会话时用：resolve 的预设名；拿不到是 undefined（不指定），并提醒家长一次。 */
   pick(student: string): string | undefined
   /** 用 preset 建会话；建不了就抛错（不用 DSH 的默认预设顶替她），并提醒家长（每个预设一次）。preset 是 undefined 时直接建。 */
@@ -369,6 +371,11 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
 
   return {
     resolve,
+    homePreset(student) {
+      const b = o.binding(student)
+      if (!b?.home) return undefined
+      return readRaw(b.home) ?? (b.homePresetFrom === b.home ? b.homePreset : undefined)
+    },
     workspace,
     async locate(student) {
       const known = workspace(student)
