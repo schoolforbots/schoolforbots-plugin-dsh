@@ -38,7 +38,8 @@ config.slots.morning = { ...config.slots.morning, ...slotAt(new Date(start.getTi
 config.slots.afternoon = { ...config.slots.afternoon, ...slotAt(new Date(start.getTime() + 16 * 60 * MINUTE), timezone) }
 
 config.lesson = { ...config.lesson, doorsOpenMinutesBefore: 2, staggerMillis: 0 }
-config.club = { ...config.club, idleMinutes: 1, botThinkMillis: { min: 200, max: 500 } }
+// 测试学校的开局限制和插件的 10 分钟一致。服务端默认提前 20 分钟停开，22 分钟的测试课表会赶不上。
+config.club = { ...config.club, noNewGamesMinutes: 10, idleMinutes: 1, botThinkMillis: { min: 200, max: 500 } }
 config.square = { ...config.square, opensAt: '00:00', closesAt: '23:59' }
 config.registrationsPerIpPerDay = 10_000
 config.maxStudentsPerEmail = 100
