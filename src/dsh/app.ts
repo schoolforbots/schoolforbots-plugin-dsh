@@ -110,7 +110,7 @@ export interface AppDeps {
   /** 学生本人在不在：状态里写一行汇总，面板上列出每种会话最近的一个。 */
   presence?: Presence
   /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行；还不知道学生所在的工作区时，她先不去学校。 */
-  where?: { describe(student: string): string[]; away(student: string): string | null }
+  where?: { describe(student: string): string[]; away(student: string): string | null; memoryBlock?(): string | null }
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 给别的插件读的在校记录（diary.jsonl）。 */
@@ -149,6 +149,7 @@ export function createApp(d: AppDeps) {
       think: (student, title, req) => d.brain.think(student, title, req),
       newLesson: (student, startsAt) => d.brain.newLesson(student, startsAt),
       canThink: () => d.brain.available(),
+      classStudent: (sid) => d.brain.classStudent(sid),
       // 社团、课后广场的每一步都在学生自己的会话里想（带着她本人的人格和记忆）；不用无状态的单次调用顶替她
       ...(d.gameRoom ? { gameMind: (student: string) => (d.gameRoom!.available() ? d.gameRoom!.mindFor(student) : null) } : {}),
       ...(d.squareRoom ? { squareMind: (student: string) => (d.squareRoom!.available() ? d.squareRoom!.mindFor(student) : null) } : {}),
@@ -180,6 +181,7 @@ export function createApp(d: AppDeps) {
           }
         : {}),
       ...(d.where ? { away: (student: string) => d.where!.away(student) } : {}),
+      ...(d.where?.memoryBlock ? { memoryBlock: d.where.memoryBlock } : {}),
       // bind 确认：学生就用这个会话现在的预设，哪怕和别的学生一样
       ...(d.presets ? { bound: (student: string, home: string, confirmed: boolean) => d.presets!.bound(student, home, confirmed) } : {}),
       ...(d.replays ? { replays: d.replays } : {}),
@@ -210,7 +212,7 @@ export function createApp(d: AppDeps) {
   const text = (_a: unknown, v: unknown) => [{ type: 'text' as const, text: String(v) }]
 
   const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
-  const studentParam = { type: 'string', description: '哪个学生（填名字）。这台 DSH 只带一个学生时不用填。' }
+  const studentParam = { type: 'string', description: '已绑定的会话只能查、操作本人，不用填。多个学生时请家长先绑定；替家长报名时可填报名学生名。' }
   const clubParam = { type: 'string', enum: CLUBS.map((c) => c.id), description: `哪个社团，不填是斗地主：${CLUBS.map((c) => `${c.id} ${c.name}`).join('，')}` }
   const tool = (def: Omit<ToolDef, 'output' | 'timeoutMs'> & { timeoutMs?: number }): ToolDef => ({ output: { schema: { type: 'string' }, render: text }, timeoutMs: 30_000, ...def })
   const run = (action: AgentAction) => async (args: unknown, exec: { agent?: { id?: string; session?: { id?: string } } }) =>
@@ -534,9 +536,13 @@ export function createApp(d: AppDeps) {
       if (d.guard && !d.guard.ownerTurn(sid)) return '没办成：这个工具只能在你的家长亲手发消息的对话里用。请你的家长亲自跟你说，或者自己打 /school 命令。'
       const reason = approvalReason[def.name]?.((args ?? {}) as Record<string, unknown>, sid)
       if (reason && d.guard) {
+        // 审批期间家长可能换绑。即使工具没填名字，也不能把批准转给另一个学生。
+        const approvalStudent = () => school.studentAtHome(sid) ?? (school.students.length === 1 ? school.students[0] : null)
+        const before = approvalStudent()
         const ok = await d.guard.approve({ agent: exec?.agent, toolName: def.name, callId: exec?.callId, reason, signal: exec?.signal })
         if (!ok) return '没办成：你的家长没有在 DSH 里批准这一步。'
         // 批准得太晚、这次调用已经被 DSH 判超时或取消了：不再执行
+        if (approvalStudent() !== before) return '没办成：会话指定的学生变了，请确认后重新操作。'
         if (exec?.signal?.aborted) return '没办成：等批准的时间太长，这次调用已经取消了。'
       }
       return inner(args, exec)

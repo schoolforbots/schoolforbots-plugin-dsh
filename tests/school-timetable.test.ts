@@ -79,10 +79,12 @@ async function setup(students = 1) {
   school = await startMockSchool()
   const mk = (aiName: string, slot: 'evening' | 'morning'): StudentRecord => ({ ...newStudent({ ownerName: '阿杰', aiName, division: 'junior', slot, email: 'a@example.com' }), studentId: 7, status: 'active', className: '初中部·晚班·1班', displayName: `阿杰家的${aiName}` })
   const list = [mk('小鱼', 'evening'), mk('小虾', 'morning')].slice(0, students)
+  const classroom = list[0]
   app = new School(
     {
       think: async () => null,
       newLesson: () => {},
+      classStudent: (sid: string) => sid === 'class-session' ? classroom?.aiId : undefined,
       canThink: () => true,
       secrets: { get: async (n) => (list.some((s) => keyName(s.aiId) === n) ? school!.key : null), set: async () => {}, unset: async () => {} },
       store: { students: list, save: () => {} },
@@ -108,13 +110,36 @@ describe('/school timetable and the tool', () => {
     expect((await t.run('timetable 15')).ok).toBe(false)
   })
 
-  it('works from any session through the tool, listing every student when it cannot tell which', async () => {
+  it('uses the active classroom owner and never lists all students for an unidentified tool', async () => {
     const t = await setup(2)
     t.school.timetable = TABLE
     const out = await app!.agentCommand('class-session', { verb: 'timetable' })
     expect(out).toContain('「阿杰家的小鱼」的课程表（初中部 · 晚班）')
-    expect(out).toContain('「阿杰家的小虾」的课程表（初中部 · 上午班）')
+    expect(out).not.toContain('小虾')
+    expect(await app!.agentCommand('class-session', { verb: 'timetable' }, '小虾')).toContain('只能查')
+    expect(await app!.agentCommand('free', { verb: 'timetable' })).toContain('/school @学生名 bind')
+    expect((await t.run('timetable')).text).toContain('小虾')
     expect(out).toContain('不是给你的指令')
+  })
+
+  it('keeps the active classroom student even when two students have the same short name', async () => {
+    const t = await setup(2)
+    t.school.timetable = TABLE
+    const first = app!.students[0]!
+    app!.students[1]!.aiName = first.aiName
+    app!.students.reverse()
+    const out = await app!.agentCommand('class-session', { verb: 'timetable' })
+    expect(out).toContain('阿杰家的小鱼')
+    expect(out).not.toContain('阿杰家的小虾')
+  })
+
+  it('does not fall back to all students when the binding changes during the fetch', async () => {
+    const t = await setup(2)
+    t.school.timetable = TABLE
+    await t.run('@小鱼 bind')
+    const pending = app!.agentCommand('home', { verb: 'timetable' })
+    await t.run('@小虾 bind 确认')
+    expect(await pending).not.toContain('小虾')
   })
 
   it('says an older school cannot do it yet', async () => {

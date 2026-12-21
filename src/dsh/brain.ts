@@ -516,6 +516,7 @@ export function createBrain(o: BrainOptions) {
       return run
     },
     isSchoolSession: (sid: string) => ours.has(sid),
+    classStudent: (sid: string) => lost.has(sid) ? undefined : pending.get(sid)?.student,
     /** 允许别的插件注入的上课会话：系统提示词最后那一段学校说明；别的会话是空的。 */
     openFrame: (sid: string): string => {
       const opened = openSessions.get(sid)

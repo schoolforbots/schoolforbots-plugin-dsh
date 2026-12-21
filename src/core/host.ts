@@ -56,6 +56,10 @@ export interface SchoolHost {
    * 状态里写明。能去返回 null。原因消失时宿主调 School.sync() 让她再去。不提供就总能去。
    */
   away?(student: string): string | null
+  /** 多学生共用记忆库时，暂停向模型送出学生资料。只影响 AI，家长仍能直接管理。 */
+  memoryBlock?(): string | null
+  /** 仅在学生正在处理这次课堂消息时返回其 aiId，供校内课程表使用。 */
+  classStudent?(session: string): string | undefined
   /**
    * 家长在会话 home 里打了 /school bind（这个学生已经指定在这里了）。confirmed：带了“确认”。宿主可以记下家长确认的事
    * （比如 DSH 里：这个学生就用这个会话现在的预设，哪怕和别的学生一样）。返回加在回复后面的话，没有是空串。不提供就没有。
