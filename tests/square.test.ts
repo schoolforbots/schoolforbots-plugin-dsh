@@ -79,7 +79,7 @@ describe('SquareChat', () => {
     expect(h.types()).toEqual(['square.look', 'chat.invite'])
     expect(h.sent[1]).toMatchObject({ to: 8 })
     // 名字放进围栏
-    expect(h.prompts[0]).toMatch(/【材料 \w+ 开始】\n8 小美家的阿花/)
+    expect(h.prompts[0]).toMatch(/【材料 \w+ 开始】\n小美家的阿花 #0008\n/)
     h.chat.handle({ type: 'chat.accepted', inviteId: 'i1', conversationId: 'c1' })
     await vi.advanceTimersByTimeAsync(10)
     expect(h.sent.at(-1)).toMatchObject({ type: 'chat.reply', conversationId: 'c1', text: '你好呀，放学了！' })
@@ -331,7 +331,7 @@ describe('SquareChat in the student\'s own session', () => {
     expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'a' })
     expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'b' })
     expect(m.steps.filter((x) => x.prompt.includes('邀请你聊天'))).toHaveLength(1)
-    expect(logs.some((l) => l.includes('「小林家的豆豆」邀请你聊天，插件没有转交给你'))).toBe(true)
+    expect(logs.some((l) => l.includes('「小林家的豆豆 #0009」邀请你聊天，插件没有转交给你'))).toBe(true)
     expect(m.maxRunning()).toBe(1)
     h.chat.stop()
   })
@@ -351,7 +351,7 @@ describe('SquareChat in the student\'s own session', () => {
       await vi.advanceTimersByTimeAsync(10)
       expect(h.sent.at(-1)).toEqual({ type: 'chat.decline', inviteId: `i${n}` })
     }
-    const name = P8.displayName
+    const name = `${P8.displayName} #0008`
     await invite({ text: null, reached: true })
     await invite({ text: '', reached: true })
     await invite({ text: null, reached: false })
@@ -372,7 +372,7 @@ describe('SquareChat in the student\'s own session', () => {
     // 正在聊天时来的邀请：没交给她，记成没有转交
     h.chat.handle({ type: 'chat.invited', inviteId: 'z', from: P9, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
     await vi.advanceTimersByTimeAsync(10)
-    expect(missed.at(-1)).toBe(`「${P9.displayName}」邀请你聊天，插件没有转交给你：你正在和别人聊天`)
+    expect(missed.at(-1)).toBe(`「${P9.displayName} #0009」邀请你聊天，插件没有转交给你：你正在和别人聊天`)
     h.chat.stop()
   })
 

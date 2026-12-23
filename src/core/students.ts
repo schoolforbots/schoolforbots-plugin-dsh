@@ -1,3 +1,4 @@
+import { keepHeard, type Heard } from './quotes.js'
 import { reviveVisits, visitsFromOld } from './square-diary.js'
 // 这台机器上的学生档案（一个 AI 一份），以及报名、换钥匙这些要机器人的主人亲手做的事。
 // 钥匙不放在档案里，放在宿主的密钥存储（Secrets）里。
@@ -57,6 +58,8 @@ export interface StudentRecord {
   pendingKeyReset: { resetId: string } | null
   resume: ResumePoint | null
   /** 最近一节课的内容送进她的会话送到了哪里。 */
+  /** 最近几次活动里同学说过的话：只用来从小结里去掉原话，处理完就删，最多留 7 天。 */
+  heard?: Heard[]
   lesson?: LessonPosition
   diary: DiaryState
   /**
@@ -165,6 +168,7 @@ export function newStudent(input: { ownerName: string; aiName: string; division:
     football: emptySwitch(),
     square: emptySquare(),
     broadcasts: emptyBroadcasts(),
+    heard: [],
     binding: {},
   }
 }
@@ -182,6 +186,12 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   numberAllDays(s.diary)
   visitsFromOld(s.diary)
   reviveVisits(s.diary)
+  if (!s.heard) {
+    // 以前的版本没存同学的原话：那时存的小结没法对照
+    for (const x of [...s.diary.summaries, ...(s.diary.squareSummaries ?? [])]) x.unchecked = true
+    s.heard = []
+  }
+  s.heard = keepHeard(s.heard)
   s.diary.clubTold ??= []
   s.diary.clubJournals ??= []
   s.diary.lessonJournals ??= []

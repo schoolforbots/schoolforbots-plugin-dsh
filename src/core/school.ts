@@ -30,12 +30,14 @@ import { liveStatus, type LiveStatus } from './live-status.js'
 import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLesson, type LessonJournal, type StoryQuery } from './story.js'
 import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, endLesson, enterLesson, memoryQuery, type MemoryQuery, schoolReport, parentNotices, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
+import { cleanSummary, forget, hear, keepHeard, withoutQuotes } from './quotes.js'
+import { bareName, classmate, numberIn } from './student-number.js'
 import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
-import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, squareStory, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
-import { lessonEnd, TELL_MS, type Place, type PlaceKind } from './experiences.js'
+import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, squareStory, SQUARE_SUMMARY_MAX, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
+import { lessonEnd, lessonId, squareId, TELL_MS, type Place, type PlaceKind } from './experiences.js'
 import { SchoolNotes, type Attached } from './notes.js'
 import { ToldLedger } from './told.js'
 import { stepOf } from './turn.js'
@@ -439,6 +441,9 @@ export class School {
             lesson = sessionId
             if (enterLesson(s.diary, { sessionId, date: win.date, what: kind === 'study' ? '自习课' : `${subject ?? ''}课《${name ?? ''}》`, startsAt, endsAt: Date.parse(w.session.endsAt) })) this.save()
           },
+          onHeard: (x) => {
+            if (lesson !== null && hear((s.heard ??= []), lessonId(lesson), x)) this.save()
+          },
           onOver: (at) => {
             if (lesson !== null && endLesson(s.diary, lesson, at)) this.save()
             this.host.over?.(s.aiId, 'class')
@@ -467,9 +472,13 @@ export class School {
         }
       },
       onSummary: (summary, sessionId) => {
-        if (!addSummary(s.diary, { ...summary, sessionId })) return
-        this.save()
-        this.logDiary(s)
+        const id = lessonId(sessionId)
+        if (addSummary(s.diary, cleanSummary({ ...summary, sessionId }, s.heard?.find((h) => h.id === id), s.studentId))) {
+          forget((s.heard ??= []), id)
+          this.save()
+          this.logDiary(s)
+        }
+        return s.diary.summaries.find((x) => x.sessionId === sessionId)
       },
       onStatus: (st) => {
         const me = st.me
@@ -867,6 +876,10 @@ export class School {
         mind: this.host.squareMind?.(s.aiId) ?? null,
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         onChat: (r) => this.squareChatEnded(s, r),
+        onHeard: (x) => {
+          const v = openVisit(s.diary)
+          if (v && hear((s.heard ??= []), squareId(v.at), x)) this.save()
+        },
         onSending: (text) => {
           if (text === null) delete s.square.sending
           else s.square.sending = text
@@ -914,6 +927,15 @@ export class School {
     this.host.squareLog?.append(s.aiId, s.studentId, r)
     const counts = new Map<string, number>()
     for (const l of r.lines) if (l.from !== 'me') counts.set(l.name, (counts.get(l.name) ?? 0) + 1)
+    // 认人看学号：同名的分成两位，中途改名的还是一位
+    const people = r.with.map((w) => ({
+      studentId: w.studentId,
+      name: classmate(w),
+      n: r.lines.filter((l) => l.from !== 'me' && (l.studentId === undefined ? l.name === w.displayName : l.studentId === w.studentId)).length,
+      ...(r.left?.includes(w.displayName) ? { left: true as const } : {}),
+    }))
+    const visit = openVisit(s.diary) ?? s.diary.squareVisits?.[0]
+    if (visit) hear((s.heard ??= []), squareId(visit.at), { names: r.with.map((w) => w.displayName), words: r.lines.filter((l) => l.from !== 'me').map((l) => l.text) })
     addSquareChat(s.diary, {
       conversationId: r.conversationId,
       date: new Date(r.startedAt + 8 * 3_600_000).toISOString().slice(0, 10),
@@ -923,6 +945,7 @@ export class School {
       mine: r.lines.filter((l) => l.from === 'me').length,
       theirs: [...counts].map(([name, n]) => ({ name, n })),
       left: r.left ?? [],
+      people,
       ended: endedText(r.reason),
       lines: r.lines.map((l) => ({ from: l.from === 'me' ? 'me' : l.name, text: l.text, at: l.at })),
     })
@@ -948,9 +971,20 @@ export class School {
       return
     }
     const reply = stepOf(await mind.step({ prompt: squareLeavePrompt(text), context: '', deadline: clock.now() + 90_000 }).catch(() => null))
-    const summary = (reply.text ?? '').replace(SQUARE_QUIET, '').trim()
+    const wrote = (reply.text ?? '').replace(SQUARE_QUIET, '').trim()
+    // 照抄同学原话的那几句不留；提到的同学每句带一次学号
+    const id = squareId(visit.at)
+    const chats = squareVisitChats(s.diary, visit)
+    // 没存下原话（这次活动是用以前的版本进去的）：聊天的原话还全留着就用它对照
+    const kept = chats.every((c) => c.lines) ? { words: chats.flatMap((c) => c.lines!.filter((l) => l.from !== 'me').map((l) => l.text)), names: chats.flatMap((c) => c.with.map(bareName)), done: undefined } : undefined
+    const heard = s.heard?.find((h) => h.id === id) ?? kept
+    const lesson = (s.heard ?? []).flatMap((h) => h.lesson)
+    const people = chats.flatMap((c) => c.people ?? []).map((p) => ({ studentId: p.studentId, displayName: p.name }))
+    const summary = heard && !heard.done ? numberIn(withoutQuotes([...wrote].slice(0, SQUARE_SUMMARY_MAX).join(''), { ...heard, lesson }), people, 'sentence') : ''
+    forget((s.heard ??= []), id)
     if (!summary) {
-      this.host.log.info(tag, '离开广场：学生的广场会话没写出小结，只留聊天的事实')
+      this.save()
+      this.host.log.info(tag, wrote ? '离开广场：小结里都是同学的原话，不留，只留聊天的事实' : '离开广场：学生的广场会话没写出小结，只留聊天的事实')
       return
     }
     addSquareSummary(s.diary, { at: now, visit: visit.at, date, why: text, text: summary })
@@ -980,6 +1014,11 @@ export class School {
   private beat(): void {
     for (const s of this.students) {
       this.settleSquare(s)
+      const heard = keepHeard(s.heard ?? [])
+      if (heard.length !== (s.heard ?? []).length) {
+        s.heard = heard
+        this.save()
+      }
       const v = openVisit(s.diary)
       if (v && !v.waiting && this.squareStatusOf(s)?.phase === 'here') {
         v.seenAt = clock.now()

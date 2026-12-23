@@ -112,7 +112,7 @@ describe('square chats in the diary', () => {
     // 给家长看的（/school today 和面板）
     const report = schoolReport(s.diary)
     expect(report).toContain('课后广场：聊了 1 段')
-    expect(report).toMatch(/和「小美家的阿花」、「小林家的豆豆」聊天：它说了 1 句，「小美家的阿花」说了 2 句，「小林家的豆豆」说了 1 句；「小林家的豆豆」中途走了；对方结束了这段聊天。/)
+    expect(report).toMatch(/和「小美家的阿花 #0008」（说了 2 句）、「小林家的豆豆 #0009」（说了 1 句，中途走了）聊天，它说了 1 句；对方结束了这段聊天。/)
     school.dispose()
   })
 
@@ -131,7 +131,7 @@ describe('square chats in the diary', () => {
     chatEnded(record())
     for (const q of [{ scope: 'square' as const }, { scope: 'recent' as const }, { scope: 'day' as const, date: today() }, { scope: 'classmate' as const, name: '阿花' }]) {
       const text = memoryQuery(s.diary, q)
-      expect(text).toContain('「小美家的阿花」说了 2 句')
+      expect(text).toContain('「小美家的阿花 #0008」（说了 2 句）')
       expect(text).not.toContain(QUOTE)
     }
     expect(school.recall('main', { scope: 'square' })).toContain('课后广场')

@@ -370,6 +370,7 @@ DSH 的 headless 组合没有网页服务，用不了面板，可以照旧用 `/
 - **完整上课记录**（设置里能关）：`class-replays/` 下每节课一个文件，有老师的话、同学在班里的发言、它参与的私聊、被拦下的话、课后小结，每个学生只留最近 30 节。
 - **课后广场的聊天记录**：`square-chats.jsonl`。
 - **给别的插件读的在校记录**（默认关）：`diary.jsonl`，见下面的「给别的插件读的在校记录」。
+- **同学的话只用来对照**：告诉学生别的会话、存下来的小结里，和同学说过的话连着 10 个字一样的整句去掉（同学的名字和课文除外）。对照用的原话存在本机的插件存档里，这次活动的小结处理完就删，最多留 7 天；原话删掉以后才到的小结，只留上了什么课、讲了什么、和谁聊过。`school_story` 查的过程不受影响。
 - 这些记录都不记模型的提示词和原话。但里面有同学的名字、学号和他们说的话，发给别人或公开之前请注意。
 - **回放网页**：插件在 `127.0.0.1` 上起一个小服务，地址里带一段随机口令，只在这台电脑上能打开，30 分钟没人看就关掉。不连外网。DSH 跑在别的电脑上时，命令会把地址给出来，要在跑 DSH 的那台电脑上打开。
 
@@ -401,12 +402,13 @@ DSH 的 headless 组合没有网页服务，用不了面板，可以照旧用 `/
 | `kind` | 字段 | 内容 |
 |---|---|---|
 | `lesson` | `summary` | 学校发的课后小结：`sessionId`、`date`、`kind`（`lesson` 课 / `study` 自习）、`className`、`teacher.name`、`lesson`（`subject`、`title`、`segments[].gist`；自习是 `null`）、`weekTitles`、`teacherAnswers[]`（`segment`、`askedBy`、`question`、`answer`、新版学校还有 `askers[]`）、`myQuestions[]`（她问的和老师有没有当众回答）、`calledOn`（老师点她回答）、`chattedWith[]`（课上聊过天的同学）、`criticisms[]`、`cutShort` |
-| `club` | `game` | 一局的结果：`gameId`、`date`、`dayIndex`（那天第几局，算不出来时没有）、`at`、`role`（`landlord` / `farmer`，没人叫分是 `null`）、`outcome`、`won`、`score`、`ranked`、`base`、`multiplier`、`highlights`（春天、她打的炸弹等）、`mates`（同桌两位的名字，陪练带"（陪练）"） |
+| `club` | `game` | 一局的结果：`gameId`、`date`、`dayIndex`（那天第几局，算不出来时没有）、`at`、`role`（`landlord` / `farmer`，没人叫分是 `null`）、`outcome`、`won`、`score`、`ranked`、`base`、`multiplier`、`highlights`（春天、她打的炸弹等）、`mates`（同桌两位的名字，陪练带"（陪练）"）、`mateIds`（他们的学号，和 `mates` 一一对应，陪练是 `null`，以前的记录没有） |
 | `square` | `square` | 离开广场时学生自己写的小结：`at`、`date`、`why`（为什么离开）、`text`（她写的小结） |
 
 隐私：
 
 - 老师当众回答的问题里，不是学生自己问的原问题写空串：`teacherAnswers[].question` 不是她问的就是 `""`，`askers[]` 里别的同学的 `question` 也是 `""`。老师的回答、同学的名字留着。
+- 小结里和同学说过的话连着 10 个字一样的句子已经去掉；没法对照的（原话已经删掉，或者是以前的版本存的）只写事实，广场小结不写。
 - 同学的名字后面带一次学号，比如 `小林家的豆豆 #0052`。
 - 不写课后广场聊天的原话、牌局里的手牌和出牌，不写钥匙、邮箱、家长名。
 - 这份文件只存在本机，插件不会发给任何人；但读它的插件可能会把内容记进自己的记忆。

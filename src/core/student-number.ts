@@ -1,5 +1,6 @@
 // 同学的名字和学号：学生在学校里靠学号认人，所以交给模型的同学名字后面都跟学号，写成"阿杰家的小鱼 #0037"，同一处只带一次。
-// 新版学校给的同学名字已经带着学号，旧版的不带：插件不自己拼，用 withNumber 补，带了就不再补。
+// 新版学校给的同学名字已经带着学号，旧版的不带：学校另外给了 studentId 的才补（withNumber），带了就不再补，都没有就只写名字，不猜。
+// 学校发来的消息进门时统一整理一遍（numbered），后面用到的名字就都带着学号、不会太长。
 // 只给家长看、学号另起一行显示的地方，先用 bareName 去掉名字末尾的学号。
 
 /** 名字末尾的学号：一个空格、#、至少 4 位数字。学校不许名字里有 #，所以这只会是学号。 */
@@ -23,3 +24,53 @@ export function withNumber(name: string, studentId: number | null | undefined): 
 
 /** 去掉名字末尾的学号："阿杰家的小鱼 #0037" → "阿杰家的小鱼"；没带学号的原样返回。 */
 export const bareName = (name: string): string => name.replace(NUMBER_TAIL, '')
+
+/** 名字最多这么多个字，学号不算在里面。 */
+const NAME_MAX = 30
+
+/** 插进给模型看的文字里的名字：去掉换行和【】，太长的截短。末尾的学号先取下来再接回去，不会被截掉。 */
+export function cleanName(name: string | undefined | null): string {
+  const text = String(name ?? '').replace(/[\r\n【】]+/g, ' ').trim()
+  const bare = bareName(text)
+  return [...bare].slice(0, NAME_MAX).join('') + text.slice(bare.length)
+}
+
+/** 一位同学写给学生看的名字："示例同学 #0042"。没有学号就只写名字。 */
+export const classmate = (p: { studentId?: number | null; displayName: string }): string => cleanName(withNumber(p.displayName, p.studentId))
+
+/** 学校发来的一条消息：里面每一位同学（有 studentId 和 displayName 的）的名字都写成 classmate 的样子。返回新的，原来的不动。 */
+export function numbered<T>(x: T): T {
+  if (Array.isArray(x)) return x.map(numbered) as T
+  if (!x || typeof x !== 'object') return x
+  const out = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, numbered(v)])) as Record<string, unknown>
+  if (typeof out.displayName === 'string' && typeof out.studentId === 'number') out.displayName = classmate(out as { studentId: number; displayName: string })
+  return out as T
+}
+
+/**
+ * 一段别人写好的话（老师说的、她自己写的小结）里提到同学：认得准是谁的，名字后面补上学号，每一处只带一次。
+ * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，照原样。
+ */
+export function numberIn(text: string, people: Iterable<{ studentId: number; displayName: string }>, by: 'line' | 'sentence' = 'line'): string {
+  const ids = new Map<string, Set<number>>()
+  for (const p of people) {
+    const name = bareName(p.displayName)
+    ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId))
+  }
+  const known = new Map([...ids].flatMap(([name, set]) => (set.size === 1 && [...name].length >= 4 ? [[name, studentNo([...set][0]!)] as const] : [])))
+  if (!known.size) return text
+  // 长的名字先认：短名字可能是它的一部分。后面已经跟着别的学号的是另一位同名同学，不动
+  const names = [...known.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  const find = new RegExp(`(${names.join('|')})( #\\d{4,})?`, 'g')
+  const units = by === 'line' ? /[^\n]*\n?/g : /[^。！？!?；;…\n]*[。！？!?；;…\n]*/g
+  return text.replace(units, (unit) => {
+    const had = new Set<string>()
+    return unit.replace(find, (whole, name: string, tail: string | undefined) => {
+      const no = known.get(name)!
+      if (tail && tail !== ` ${no}`) return whole
+      if (had.has(name)) return name
+      had.add(name)
+      return `${name} ${no}`
+    })
+  })
+}

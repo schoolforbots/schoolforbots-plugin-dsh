@@ -17,6 +17,7 @@
 //   deadline 以后才到的回答作废，不用在后面的手上。
 // - 读不出回答：再问一次；交了不合规则的（illegal_move）：带上 reason 再问一次；还不行交保底动作。
 // - stale_turn、not_your_turn：丢掉，等下一个 your_turn。同一个 turn 又来一条 your_turn：用新的 deadline，不重复交。
+import { numbered } from './student-number.js'
 import { clock } from './clock.js'
 import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessage, ClubWelcome, DoudizhuRules, IllegalMove, RoomEvent, RoomState, YourTurn } from './club-protocol.js'
 
@@ -221,8 +222,9 @@ export class ClubTable {
     return { at: this.phase, myTurn, ...(role ? { role } : {}) }
   }
 
-  handle(msg: ClubServerMessage): void {
+  handle(raw: ClubServerMessage): void {
     if (this.stopped) return
+    const msg = numbered(raw)
     switch (msg.type) {
       case 'welcome':
         return this.onWelcome(msg)
@@ -313,7 +315,7 @@ export class ClubTable {
         : { type: 'room.quick' }
       const ack = await this.d.send(msg)
       if (ack.ok) {
-        const room = ack.result?.room
+        const room = numbered(ack.result?.room)
         if (room) {
           this.seatIn(room)
           const how =

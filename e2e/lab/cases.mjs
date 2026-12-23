@@ -34,6 +34,10 @@ const steps = ({ post, get, until, say }) => {
   }
 }
 
+/** 两位同名的同学，学校给的名字不带学号；还有一位名字很长。 */
+const TWINS = [{ studentId: 42, displayName: '示例同学' }, { studentId: 77, displayName: '示例同学' }]
+const LONG = { studentId: 300, displayName: '很'.repeat(40) }
+
 /** 学校收下下一个动作，但不给确认：drop 是马上断线，hold 是不断线（接着由场景重启插件）。 */
 const once = (mode, where) => ({ [`${mode}Acks`]: { class: 0, club: 0, square: 0, [where]: 1 } })
 /** 让她做一个动作，在没等到确认时断线或重启，等她重新连上。 */
@@ -531,6 +535,91 @@ export const cases = [
       await s.lesson(2)
       c.ok((await spots()).at(-1) === '/work/a', '找到以后改回她的工作区', await spots())
       unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'C03、C04',
+    title: '同学在课上、悄悄话、广场说的话不带到别的会话；小结里照抄、截取的删掉，改写的留着',
+    async run(c) {
+      const s = steps(c)
+      const { chats } = await c.reset({ students: ['A'], config: { square: true, squareLinesPerDay: 2, diaryLog: true }, lesson: { title: '灯塔的故事' } })
+      const SAID = { answer: '我外婆家门口有一座会唱歌的白色灯塔', ask: '守塔人为什么半夜还要爬九十九级台阶', whisper: '放学以后我们去看海边那艘生锈的大船吧', square: '蓝色灯塔在第七个雨夜忽然唱起了歌谣' }
+      await s.entered('class')
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      await c.post('/school/event', { event: { kind: 'answer', callId: 90, ...TWINS[0], text: SAID.answer } })
+      await c.post('/school/event', { event: { kind: 'qa', segment: 0, ...TWINS[0], question: `${SAID.ask}？`, answer: `有同学问${SAID.ask}。因为要点灯。` } })
+      const n = (await s.actions('class', 'whisper-reply')).length
+      await c.post('/school/whisper', { to: 11, from: TWINS[1], text: SAID.whisper })
+      await c.until('回悄悄话', async () => (await s.actions('class', 'whisper-reply')).length > n, 30_000)
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      await s.chat('A', 1)
+      await c.post('/knobs', { summary: `今天和示例同学聊了会儿。她说：“${SAID.square}。”还说第七个雨夜，忽然唱起了歌。她讲了一个灯塔的故事，我挺喜欢。` })
+      await c.post('/time', { minutes: 35 })
+      await s.entered('square', 1, 60_000)
+      await c.sleep(500)
+      await c.post('/school/invite', { to: 11, from: TWINS[0] })
+      await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > 0, 60_000)
+      for (let i = 0; i < 2; i++) {
+        const before = (await s.actions('square', 'say')).length
+        await c.post('/school/say', { conversationId: (await c.get('/school')).conversations[0]?.conversationId, text: i ? '再见啦' : SAID.square })
+        await c.until('回话', async () => (await s.actions('square', 'say')).length > before, 60_000)
+      }
+      await c.until('写了小结', async () => (await c.get('/state')).students[0].diary.squareSummaries?.length, 60_000)
+      await s.chat('A', 2)
+      const rows = await c.get('/records')
+      c.ok(rows.filter((r) => r.type === 'model_request').every((r) => r.quoteHits === 0), '告知的内容里没有同学原话', rows.filter((r) => r.quoteHits).map((r) => [r.sessionKind, r.turn, r.quoteHits]))
+      const main = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.session === chats.A.session).at(-1)
+      const seen = main.messages.filter((m) => m.role === 'user').flatMap((m) => m.content.map((x) => x.text)).join('\n')
+      for (const [k, t] of Object.entries(SAID)) c.ok(!seen.includes(t.slice(0, 10)), `主会话里没有原话（${k}）`)
+      c.ok(seen.includes('她讲了一个灯塔的故事，我挺喜欢') && seen.includes('因为要点灯'), '改写的、老师自己的话还在', seen.slice(-1_500))
+      c.ok(seen.includes('和示例同学 #0042（说了 2 句）聊天'), '和谁聊过、说了几句都在')
+      const kept = JSON.stringify((await c.get('/state')).students[0].heard)
+      c.ok(Object.values(SAID).every((t) => !kept.includes(t)), '处理完小结，对照用的原话已经删掉', kept)
+    },
+  },
+  {
+    id: 'C05、C07',
+    title: '两位同名的同学、很长的名字：每一处带一次学号，都配对人',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], ...ALL })
+      await c.post('/school/set', { tableMates: [TWINS[0], LONG], squareMates: [...TWINS, LONG] })
+      await s.entered('class')
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      await c.post('/school/event', { event: { kind: 'called_on', callId: 90, ...TWINS[0] } })
+      await c.post('/school/event', { event: { kind: 'answer', callId: 90, ...TWINS[0], text: '四十二号答的' } })
+      await c.post('/school/event', { event: { kind: 'rename', studentId: 300, oldName: LONG.displayName, newName: '改名以后的同学' } })
+      for (const from of TWINS) {
+        const n = (await s.actions('class', 'whisper-reply')).length
+        const id = await c.post('/school/whisper', { to: 11, from, text: `悄悄话来自${from.studentId}` })
+        await c.until('回悄悄话', async () => (await s.actions('class', 'whisper-reply')).length > n, 30_000)
+        await c.post('/school/chatEnd', { to: 11, conversationId: typeof id === 'string' ? id : id?.conversationId })
+        await c.sleep(300)
+      }
+      await s.lesson()
+      await c.post('/time', { minutes: 35 })
+      await s.games(1, 60_000)
+      await c.until('在广场上', async () => (await c.get('/school')).connected.square.length > 0, 60_000)
+      await c.sleep(1_000)
+      const n = (await s.actions('square', 'accept')).length
+      await c.post('/school/invite', { to: 11, from: TWINS[1] })
+      await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > n, 60_000)
+      const say = (await s.actions('square', 'say')).length
+      await c.post('/school/say', { conversationId: (await c.get('/school')).conversations[0]?.conversationId, text: '广场来自77' })
+      await c.until('回话', async () => (await s.actions('square', 'say')).length > say, 60_000)
+      await s.chat('A', 1)
+      const lines = (await c.get('/raw')).filter((r) => r.type === 'raw').flatMap((r) => r.fresh.join('\n').split('\n'))
+      const count = (l, x) => l.split(x).length - 1
+      c.ok(lines.every((l) => ['#0042', '#0077', '#0300'].every((no) => count(l, no) <= 1)), '一行里同一个学号不重复', lines.filter((l) => ['#0042', '#0077', '#0300'].some((no) => count(l, no) > 1)))
+      const named = lines.filter((l) => l.includes('示例同学'))
+      c.ok(named.length > 5 && named.every((l) => /示例同学 #00(42|77)/.test(l)), '写到名字的每一行都带学号', named.filter((l) => !/示例同学 #00(42|77)/.test(l)))
+      c.ok(lines.some((l) => l.includes(`${'很'.repeat(30)} #0300`)) && !lines.some((l) => l.includes('很'.repeat(31))), '名字缩短了，学号完整', lines.filter((l) => l.includes('很很')).slice(0, 5))
+      c.ok(lines.some((l) => l.includes('改名叫「改名以后的同学 #0300」')), '改名提示带一次学号')
+      for (const [text, no] of [['四十二号答的', '#0042'], ['悄悄对你说：悄悄话来自42', '#0042'], ['悄悄对你说：悄悄话来自77', '#0077'], ['：广场来自77', '#0077']]) {
+        const hit = lines.filter((l) => l.includes(text))
+        c.ok(hit.length > 0 && hit.every((l) => l.includes(no)), `「${text}」配对了人`, hit)
+      }
     },
   },
   {

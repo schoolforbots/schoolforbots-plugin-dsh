@@ -10,7 +10,8 @@ import type { ClubGameRecord } from './doudizhu.js'
 import { DOUDIZHU } from './clubs.js'
 import { clubOf, myAsks, type DiaryState, type StoredSummary } from './diary.js'
 import type { SquareSummaryEntry } from './square-diary.js'
-import { withNumber } from './student-number.js'
+import { tellableSummary } from './quotes.js'
+import { classmate } from './student-number.js'
 
 /** 格式版本。字段只加不改；要改已有字段的意思就升这个数。 */
 export const DIARY_LOG_VERSION = 1
@@ -47,8 +48,10 @@ export const squareLineId = (studentId: number, at: number): string => `square:$
  *   认"是不是她问的"和 renderSummary 一样（myAsks：有 askers 看学号，没有就拿原文和她问过的比）。
  * - 同学的名字（提问的、课上聊过天的）带一次学号。
  */
-export function redactSummary(s: StoredSummary, me: number | null): StoredSummary {
+export function redactSummary(stored: StoredSummary, me: number | null): StoredSummary {
+  const s = tellableSummary(stored)
   const copy = structuredClone(s)
+  delete copy.unchecked
   copy.teacherAnswers = s.teacherAnswers.map((a) => {
     const mine = myAsks(a, s, me)
     const hasAskers = me !== null && Array.isArray(a.askers) && a.askers.length > 0
@@ -56,20 +59,20 @@ export function redactSummary(s: StoredSummary, me: number | null): StoredSummar
     const firstMine = hasAskers ? a.askedBy.studentId === me : mine.includes(a.question)
     return {
       ...structuredClone(a),
-      askedBy: { ...a.askedBy, displayName: withNumber(a.askedBy.displayName, a.askedBy.studentId) },
+      askedBy: { ...a.askedBy, displayName: classmate(a.askedBy) },
       question: firstMine ? a.question : '',
       ...(Array.isArray(a.askers)
         ? {
             askers: a.askers.map((x) => ({
               ...x,
-              displayName: withNumber(x.displayName, x.studentId),
+              displayName: classmate(x),
               question: isMine(x, s, me) ? x.question : '',
             })),
           }
         : {}),
     }
   })
-  copy.chattedWith = s.chattedWith.map((p) => ({ ...p, displayName: withNumber(p.displayName, p.studentId) }))
+  copy.chattedWith = s.chattedWith.map((p) => ({ ...p, displayName: classmate(p) }))
   return copy
 }
 
@@ -109,7 +112,8 @@ export function diaryItems(d: DiaryState, who: { studentId: number | null; aiNam
     const id = clubLineId(studentId, g.gameId)
     items.push({ id, sortAt: g.at, line: (at, ws) => ({ ...base(id, at, ws), kind: 'club', game: structuredClone(g) }) })
   }
-  for (const e of d.squareSummaries ?? []) {
+  for (const { unchecked, ...e } of d.squareSummaries ?? []) {
+    if (unchecked) continue
     const id = squareLineId(studentId, e.at)
     items.push({ id, sortAt: e.at, line: (at, ws) => ({ ...base(id, at, ws), kind: 'square', square: { ...e } }) })
   }

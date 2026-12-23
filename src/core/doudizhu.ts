@@ -1,7 +1,7 @@
 // 斗地主的"手"：把 your_turn 写成给模型的提示词、从回答里读出动作、来不及时交保底动作、把一局的结果写成日记。
 // 不写规则引擎：能叫的分、能出的牌都是服务器给的清单（接口文档"打社团的牌局"），插件只在清单里挑。
 import { clock } from './clock.js'
-import { withNumber } from './student-number.js'
+import { classmate, cleanName } from './student-number.js'
 import { RANKS, type DoudizhuResult, type DoudizhuRules, type Move, type Rank, type Role, type TableAction, type YourTurn } from './club-protocol.js'
 
 export type TurnAction = { kind: 'bid'; bid: number } | { kind: 'play'; moveId: number } | { kind: 'pass' }
@@ -73,8 +73,9 @@ export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReaso
   const t = yt.table
   const seatName = new Map<number, string>([
     [yt.me.seat, '你'],
-    [yt.left.seat, `上家「${yt.left.player.displayName}」`],
-    [yt.right.seat, `下家「${yt.right.player.displayName}」`],
+    // 名字在下面各写一次，叫分、出牌里只说上家、下家，免得一行里把同一个学号写好几遍
+    [yt.left.seat, '上家'],
+    [yt.right.seat, '下家'],
   ])
   const name = (seat: number) => seatName.get(seat) ?? `${seat} 号座位`
   const lines: string[] = o.noRules ? [] : ['【斗地主社 · 规则】', rulesText(rules), '']
@@ -177,6 +178,8 @@ export interface ClubGameRecord {
   highlights: string[]
   /** 同桌另外两位的显示名（真人同学带一次学号，陪练带"（陪练）"）。 */
   mates: string[]
+  /** 他们的学号，和 mates 一一对应；陪练是 null。 */
+  mateIds?: (number | null)[]
   /** 打到一半插件停了，后来也没查到结果。 */
   unknown?: true
 }
@@ -187,6 +190,7 @@ export function gameRecord(result: DoudizhuResult, mySeat: number, seats: { stud
   const won =
     result.outcome === 'landlord_won' ? role === 'landlord' : result.outcome === 'farmers_won' ? role === 'farmer' : false
   const highlights: string[] = []
+  const mates = seats.filter((_, i) => i !== mySeat)
   for (const d of result.doublings) {
     if (d.kind === 'spring') highlights.push(result.outcome === 'landlord_won' ? '地主打了春天' : '春天')
     else if (d.kind === 'anti_spring') highlights.push('反春')
@@ -205,7 +209,8 @@ export function gameRecord(result: DoudizhuResult, mySeat: number, seats: { stud
     multiplier: result.multiplier,
     highlights,
     // 真人同学的名字带一次学号（新版学校给的已经带着就不再补）
-    mates: seats.filter((_, i) => i !== mySeat).map((p) => `${p.bot ? p.displayName : withNumber(p.displayName, p.studentId)}${p.bot ? '（陪练）' : ''}`),
+    mates: mates.map((p) => (p.bot ? `${cleanName(p.displayName)}（陪练）` : classmate(p))),
+    mateIds: mates.map((p) => (p.bot ? null : p.studentId ?? null)),
   }
 }
 
