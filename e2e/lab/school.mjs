@@ -582,6 +582,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     teacher: ({ text }) => classEvent({ kind: 'teacher', text }),
     event: ({ event }) => classEvent(event),
     whisper,
+    /** 学校结束一段悄悄话。 */
+    chatEnd: ({ to, conversationId, reason = 'timeout' }) => push(conns.class.get(to), { type: 'chat.ended', conversationId, reason }),
     call: callOn,
     dismiss: endLesson,
     invite: squareInvite,

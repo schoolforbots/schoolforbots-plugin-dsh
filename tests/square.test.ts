@@ -7,6 +7,7 @@ import { SquareAttendance } from '../src/core/square-attendance.js'
 import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMemory, type SquareMind } from '../src/core/square-chat.js'
 import type { SquareAck, SquareOutgoing, SquarePerson, SquareServerMessage } from '../src/core/square-protocol.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
+import type { StepReply } from '../src/core/turn.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
 
 const person = (studentId: number, displayName: string): SquarePerson => ({ studentId, displayName, aiType: 'deepseek', avatar: { background: null, border: null } })
@@ -19,7 +20,7 @@ function welcome(o: Partial<Extract<SquareServerMessage, { type: 'welcome' }>> =
   return { type: 'welcome', student: ME, place: 'square', closesAt: new Date(Date.now() + 3_600_000).toISOString(), present: [P8], conversations: [], limits: LIMITS, conversation: null, invites: { incoming: [], outgoing: null, knock: null }, ...o }
 }
 
-function harness(o: { answer: (prompt: string) => string | null; cap?: number; memory?: SquareMemory; mind?: SquareMind; logs?: string[] }) {
+function harness(o: { answer: (prompt: string) => string | null; cap?: number; memory?: SquareMemory; mind?: SquareMind; logs?: string[]; missed?: string[] }) {
   const sent: SquareOutgoing[] = []
   const prompts: string[] = []
   const chats: SquareChatRecord[] = []
@@ -58,6 +59,7 @@ function harness(o: { answer: (prompt: string) => string | null; cap?: number; m
     onChat: (r) => void chats.push(r),
     random: () => 0.5,
     log: (m) => void o.logs?.push(m),
+    onMissed: (m) => void o.missed?.push(m),
   })
   return { chat, sent, prompts, chats, st, memory, types: () => sent.map((m) => m.type) }
 }
@@ -320,7 +322,7 @@ describe('SquareChat in the student\'s own session', () => {
     expect(m.maxRunning()).toBe(1)
     expect(m.steps.some((x) => x.prompt.includes('想加入你们这段聊天'))).toBe(false)
     expect(h.sent.some((x) => x.type === 'chat.admit' || x.type === 'chat.refuse')).toBe(false)
-    expect(logs.some((l) => l.includes('来不及想要不要放'))).toBe(true)
+    expect(logs.some((l) => l.includes('想加入你们的聊天，插件没有转交给你'))).toBe(true)
     h.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'timeout' })
     // 邀请也一样：前面的一步想太久，排到时快过期了，直接拒绝
     h.chat.handle({ type: 'chat.invited', inviteId: 'a', from: P8, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
@@ -329,8 +331,48 @@ describe('SquareChat in the student\'s own session', () => {
     expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'a' })
     expect(h.sent).toContainEqual({ type: 'chat.decline', inviteId: 'b' })
     expect(m.steps.filter((x) => x.prompt.includes('邀请你聊天'))).toHaveLength(1)
-    expect(logs.some((l) => l.includes('来不及想要不要接受「小林家的豆豆」的邀请'))).toBe(true)
+    expect(logs.some((l) => l.includes('「小林家的豆豆」邀请你聊天，插件没有转交给你'))).toBe(true)
     expect(m.maxRunning()).toBe(1)
+    h.chat.stop()
+  })
+
+  it('says whether she did not answer or was never asked, tells her in the next step, and never writes it as her own decision', async () => {
+    vi.useFakeTimers()
+    const reply = { value: null as StepReply }
+    const missed: string[] = []
+    const steps: string[] = []
+    const mind: SquareMind = { step: async (r) => (steps.push(r.prompt), reply.value) }
+    const h = harness({ mind, answer: () => null, missed })
+    h.chat.handle(welcome())
+    let n = 0
+    const invite = async (value: StepReply) => {
+      reply.value = value
+      h.chat.handle({ type: 'chat.invited', inviteId: `i${++n}`, from: P8, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+      await vi.advanceTimersByTimeAsync(10)
+      expect(h.sent.at(-1)).toEqual({ type: 'chat.decline', inviteId: `i${n}` })
+    }
+    const name = P8.displayName
+    await invite({ text: null, reached: true })
+    await invite({ text: '', reached: true })
+    await invite({ text: null, reached: false })
+    expect(missed).toEqual([`「${name}」邀请你聊天，你没有回答，所以没有接受`, `「${name}」邀请你聊天，你没有回答，所以没有接受`, `「${name}」邀请你聊天，插件没有转交给你，所以没有接受`])
+    // 她自己说不去：是她的决定，不算没回答
+    await invite('[不去]')
+    expect(missed).toHaveLength(3)
+    expect(steps.at(-1)).toContain('插件没有转交给你，所以没有接受')
+    // 聊天里轮到她，没答上来：不说话，也不替她结束聊天
+    h.chat.handle({ type: 'chat.admitted', conversationId: 'c1', members: [P8] } as never)
+    h.sent.length = 0
+    reply.value = { text: null, reached: true }
+    h.chat.handle(incoming(P8, '你好', 1))
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(h.sent).toEqual([])
+    expect(missed.at(-1)).toBe(`在和「${name}」的聊天里轮到你说话，你没有回答`)
+    expect(h.memory.conv).not.toBeNull()
+    // 正在聊天时来的邀请：没交给她，记成没有转交
+    h.chat.handle({ type: 'chat.invited', inviteId: 'z', from: P9, expiresAt: new Date(Date.now() + 60_000).toISOString(), conversationId: null })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(missed.at(-1)).toBe(`「${P9.displayName}」邀请你聊天，插件没有转交给你：你正在和别人聊天`)
     h.chat.stop()
   })
 

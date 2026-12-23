@@ -28,7 +28,9 @@ afterAll(() => {
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const game = (gameId: number, date: string, o: Partial<ClubGameRecord> = {}): ClubGameRecord => ({ ...gameRecord(result({ gameId }), 2, [P52, P61, ME], date, 1_000), ...o })
 /** 文字里出现的学校编号都在"牌局编号"后面。 */
-const onlyAsRef = (text: string, ids: number[]) => {
+const onlyAsRef = (raw: string, ids: number[]) => {
+  // 围栏的随机标记是六位十六进制，偶尔会碰巧含着编号的四位数字：先去掉标记再数
+  const text = raw.replace(/【材料 [0-9a-f]{6} (开始|结束)】/g, '')
   for (const id of ids) {
     const all = text.split(String(id)).length - 1
     const refs = text.split(`牌局编号 ${id}`).length - 1

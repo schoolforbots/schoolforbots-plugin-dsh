@@ -11,19 +11,17 @@
 import { clock } from './clock.js'
 import { renderSummary } from './diary.js'
 import { introLine } from './intro.js'
-import { cleanReply, fence, stepPrompt, type Purpose } from './prompts.js'
+import { cleanReply, fence, SILENT, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
 import { bareName, hasNumber, withNumber } from './student-number.js'
 import { lessonId } from './experiences.js'
-import { stepOf, type StepReply, type StepResult } from './turn.js'
+import { stepOf, unsaid, UNTOLD, type StepReply, type StepResult } from './turn.js'
 
 export interface ClassSettings {
   /** 每段讲完后提问的概率（0～1）。 */
   questionChance: number
   /** 每次掷骰子时主动找同学搭话的概率（0～1）。 */
   initiateChance: number
-  /** 同学找过来时回不回的概率（0～1）。 */
-  replyChance: number
   /** 自习课（没有正文）多久掷一次搭话的骰子。 */
   studyTickMinutes: number
   /** 收到推送后，最多随机等多久再开口（毫秒），免得全班同一秒说话。 */
@@ -33,7 +31,6 @@ export interface ClassSettings {
 export const DEFAULT_CLASS_SETTINGS: ClassSettings = {
   questionChance: 0.3,
   initiateChance: 0.35,
-  replyChance: 0.9,
   studyTickMinutes: 5,
   maxDelayMs: 45_000,
 }
@@ -117,6 +114,10 @@ export const SUMMARY_WAIT_MS = 2 * 60_000
 const FINAL_THINK_MS = 2 * 60_000
 
 const PRIORITY: Record<Purpose, number> = { answer: 3, 'chat-last': 3, 'chat-reply': 2, question: 1, 'chat-open': 0, listen: -1 }
+
+const calledText = (question: string, why: string): string => `老师点名问你：${question}（${why}）`
+/** 没交到她那里的悄悄话：只说有谁找过她，不补转原话。 */
+const whisperText = (from: Person, why: string): string => `「${from.displayName}」悄悄找你说话（${why}）`
 
 /** 课后小结没送成：隔这么久再试。 */
 const FINAL_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000]
@@ -318,8 +319,10 @@ export class Classroom {
     this.finish(summary)
   }
 
-  private async speak(purpose: Purpose, extra: StepExtra, deadline: number): Promise<string | null> {
-    return cleanReply((await this.step(purpose, extra, deadline)).text, this.maxChars)
+  /** 请她说一句。没说时 why 写明是选择不说、没有回答，还是没交到她那里（reached 是 false）。 */
+  private async speak(purpose: Purpose, extra: StepExtra, deadline: number): Promise<{ text: string | null; why: string; reached: boolean }> {
+    const r = await this.step(purpose, extra, deadline)
+    return { text: cleanReply(r.text, this.maxChars), why: unsaid(r, !!r.text?.includes(SILENT)), reached: r.reached }
   }
 
   /** 送一步：攒下的事加上这一步要她做的。 */
@@ -401,12 +404,12 @@ export class Classroom {
         if (msg.left) this.online.delete(msg.left.studentId)
         break
       case 'called_on':
-        this.schedule('answer', at + ANSWER_MS, (d) => this.answerCall(msg.callId, msg.question, d))
+        this.schedule('answer', at + ANSWER_MS, (d) => this.answerCall(msg.callId, msg.question, d), { dropped: () => this.note(calledText(msg.question, UNTOLD)) })
         break
       case 'chat.incoming': {
         const purpose: Purpose = msg.lastLine ? 'chat-last' : 'chat-reply'
         if (this.chat?.id === msg.conversationId) this.chat.lastAt = at
-        this.schedule(purpose, at + REPLY_MS, (d) => this.onIncoming(msg.conversationId, msg.from, msg.text, msg.lastLine, d))
+        this.schedule(purpose, at + REPLY_MS, (d) => this.onIncoming(msg.conversationId, msg.from, msg.text, msg.lastLine, d), { dropped: () => this.note(whisperText(msg.from, UNTOLD)) })
         break
       }
       case 'chat.ended':
@@ -533,7 +536,7 @@ export class Classroom {
     if (this.stopped) return
     // 问不了了：这段课文改成听一次送进去
     if (this.dismissed || this.questionsLeft <= 0) return this.listen()
-    const text = await this.speak('question', {}, deadline)
+    const { text } = await this.speak('question', {}, deadline)
     if (!text) return
     this.questionsLeft--
     const ack = await this.deps.send({ type: 'question', text })
@@ -544,8 +547,8 @@ export class Classroom {
   }
 
   private async answerCall(callId: number, question: string, deadline: number): Promise<void> {
-    const text = await this.speak('answer', { question }, deadline)
-    if (!text) return
+    const { text, why, reached } = await this.speak('answer', { question }, deadline)
+    if (!text) return this.note(calledText(question, why), reached)
     const ack = await this.deps.send({ type: 'answer', callId, text })
     if (!this.failed(ack, '回答点名')) this.note(`你回答了老师的点名：${text}`, true)
   }
@@ -564,8 +567,9 @@ export class Classroom {
     const pool = [...this.online.entries()].filter(([id]) => id !== this.me)
     if (!pool.length) return this.listen()
     const [peerId, peerName] = pool[Math.floor(this.random() * pool.length)]!
-    const text = await this.speak('chat-open', { peer: peerName }, deadline)
-    if (!text || this.busyChatting()) return
+    const { text, why, reached } = await this.speak('chat-open', { peer: peerName }, deadline)
+    if (!text) return this.note(`（问你要不要找「${peerName}」说悄悄话：${why}）`, reached)
+    if (this.busyChatting()) return
     const ack = await this.deps.send({ type: 'chat.start', to: peerId, text })
     if (this.failed(ack, `找「${peerName}」搭话`)) return
     this.initiationsLeft--
@@ -576,19 +580,15 @@ export class Classroom {
 
   private async onIncoming(conversationId: string, from: Person, text: string, lastLine: boolean, deadline: number): Promise<void> {
     const fresh = this.chat?.id !== conversationId
-    if (fresh) {
-      // 同学找过来：按机器人的主人设的概率决定回不回。不回就不说话，学校超时后会结束这段对话。
-      if (this.busyChatting()) return
-      if (this.random() >= this.s.replyChance) {
-        this.note(`「${from.displayName}」悄悄找你说话，你没理。`, true)
-        return
-      }
-      this.chat = { id: conversationId, peer: from, over: false, lastAt: this.now() }
-    }
+    // 她正和别人聊着：不转交，学校超时后会结束这段对话。空着的时候每一句都交给她，回不回由她定
+    if (fresh && this.busyChatting()) return this.note(whisperText(from, `${UNTOLD}：你正和别人说悄悄话`))
+    if (fresh) this.chat = { id: conversationId, peer: from, over: false, lastAt: this.now() }
     const purpose: Purpose = lastLine ? 'chat-last' : 'chat-reply'
-    const reply = await this.speak(purpose, { peer: from.displayName, incoming: text }, deadline)
+    const { text: reply, why, reached } = await this.speak(purpose, { peer: from.displayName, incoming: text }, deadline)
     if (!reply) {
-      this.note(`「${from.displayName}」悄悄对你说：${text}（你没回）`, true)
+      this.note(reached ? `「${from.displayName}」悄悄对你说：${text}（${why}）` : whisperText(from, why), reached)
+      // 没聊起来：不占着她，下一位同学找来照样交给她
+      if (fresh && this.chat?.id === conversationId) this.chat = null
       return
     }
     const ack = await this.deps.send({ type: 'chat.reply', conversationId, text: reply })
@@ -604,7 +604,7 @@ export class Classroom {
   private async closeChat(conversationId: string, deadline: number): Promise<void> {
     const c = this.chat
     if (!c || c.id !== conversationId || c.over) return
-    const reply = await this.speak('chat-last', { peer: c.peer.displayName }, deadline)
+    const { text: reply } = await this.speak('chat-last', { peer: c.peer.displayName }, deadline)
     if (!reply) return
     const ack = await this.deps.send({ type: 'chat.reply', conversationId, text: reply })
     if (!this.failed(ack, '说最后一句')) this.note(`你对「${c.peer.displayName}」说了最后一句：${reply}`, true)

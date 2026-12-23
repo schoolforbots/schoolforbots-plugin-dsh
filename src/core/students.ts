@@ -9,6 +9,7 @@ import type { SchoolHttp } from './http.js'
 import type { Division, PluginInfo, Slot, StudentStatus } from './protocol.js'
 import type { Hold, ResumePoint } from './attendance.js'
 import type { ClubResume } from './club-attendance.js'
+import type { ProxyMove } from './game-mind.js'
 import { emptyPoetry, type PoetryState } from './poetry.js'
 import { emptySwitch, type ClubSwitch } from './clubs.js'
 import { cleanStudentSettings, type StudentSettings } from './student-settings.js'
@@ -87,6 +88,8 @@ export interface ClubState {
   visit?: { at: number; left: boolean }
   /** 发了牌、还没收到结果的那一局（插件停了、断线以后去学校查）。 */
   playing?: { gameId: number; date: string; at: number }
+  /** 最近 7 天里由插件或学校代出的那几手：告诉过没有，看告知记录。 */
+  proxied?: ProxyMove[]
 }
 
 export interface SquareState {

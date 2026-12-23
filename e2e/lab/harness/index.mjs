@@ -106,6 +106,7 @@ const wait = (ms, signal) =>
 /** 每个会话：这一轮的编号、这一轮的用户消息、这一轮第几次请求。 */
 const turns = new Map()
 const sessions = new Map()
+let moves = 0
 const write = (row) => appendFileSync(`${DIR}/raw.jsonl`, `${JSON.stringify(row)}\n`)
 
 class LabAdapter extends LlmAdapter {
@@ -128,12 +129,15 @@ class LabAdapter extends LlmAdapter {
     const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1 }
     if (typeof o.system === 'string') row.messages.unshift({ role: 'system', content: [{ type: 'text', text: o.system }] })
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
-    const rule = k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
+    // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
+    const move = scene === 'club' && k.moves && /【赛后】|【现在】/.exec([...messages].reverse().map((m) => (m.role === 'user' ? textOf(m) : '')).find((t) => /【赛后】|【现在】/.test(t)) ?? '')?.[0] === '【现在】' ? k.moves[moves++] ?? k.movesRest ?? 'ok' : null
+    const rule = move ?? k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
     const mode = typeof rule === 'string' ? rule : rule.mode ?? 'ok'
     const done = (ok, finish, reply = '') => write({ ...row, ok, finish, reply, doneAt: LabDate.now() })
     try {
       const delay = typeof rule === 'object' ? rule.delayMs : k.delayMs
-      if (delay) await wait(delay, o.signal)
+      // deaf：不理会取消，迟到也照样答完
+      if (delay) await wait(delay, rule.deaf ? undefined : o.signal)
       if (mode === 'hang') await wait(3_600_000, o.signal)
     } catch (error) {
       done(false, 'aborted')

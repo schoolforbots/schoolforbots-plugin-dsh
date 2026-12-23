@@ -35,7 +35,7 @@ import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
 import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, squareStory, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
-import { lessonEnd, type Place, type PlaceKind } from './experiences.js'
+import { lessonEnd, TELL_MS, type Place, type PlaceKind } from './experiences.js'
 import { SchoolNotes, type Attached } from './notes.js'
 import { ToldLedger } from './told.js'
 import { stepOf } from './turn.js'
@@ -105,7 +105,6 @@ export interface SchoolConfig {
   maxRounds: number
   questionChance: number
   initiateChance: number
-  replyChance: number
   /** 校历没给作息时的退路，"HH:MM-HH:MM"。 */
   /** 社团：学校时区的一天里最多打几局。 */
   clubGamesPerDay: number
@@ -146,7 +145,6 @@ export const DEFAULT_SCHOOL_CONFIG: SchoolConfig = {
   maxRounds: 5,
   questionChance: DEFAULT_CLASS_SETTINGS.questionChance,
   initiateChance: DEFAULT_CLASS_SETTINGS.initiateChance,
-  replyChance: DEFAULT_CLASS_SETTINGS.replyChance,
   // 一局要调用模型十几到几十次：默认只打一局，想多打的自己调高
   clubGamesPerDay: 1,
   // 下午下课以后、晚饭以前：大家都在这段时间去，更容易碰上真人同学
@@ -457,9 +455,6 @@ export class School {
               get initiateChance() {
                 return cfg.initiateChance
               },
-              get replyChance() {
-                return cfg.replyChance
-              },
             }
           })(),
           onNotice: (n) => (n.kind === 'blocked' ? this.alert(s, `课上有一句话被老师拦下了：${n.text}`) : this.alert(s, n.text)),
@@ -628,11 +623,17 @@ export class School {
       table: () => ({
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         // 每一步都在学生自己的牌局会话里想（带着她本人的人格和记忆）；会话答不上不找别的模型顶替：
-        // 出牌交保底动作，表情不发
+        // 出牌按规则代出（告诉她是哪一手），表情不发
         ask: () => Promise.resolve(null),
         mind: this.host.gameMind?.(s.aiId) ?? null,
         settings: () => ({ humansOnly: this.cfg.clubHumansOnly === true, invites: this.cfg.clubInvites, reactChance: this.cfg.clubReactChance }),
         dayIndex: (gameId, date) => dayIndexIn(s.diary, gameId, date, true),
+        onProxy: (m) => {
+          const kept = (s.club.proxied ?? []).filter((x) => clock.now() - x.at <= TELL_MS)
+          if (kept.some((x) => x.gameId === m.gameId && x.turn === m.turn)) return
+          s.club.proxied = [...kept, m]
+          this.save()
+        },
         onJournal: (j) => {
           addJournal(s.diary, j)
           this.save()
@@ -853,6 +854,12 @@ export class School {
         mind: this.host.squareMind?.(s.aiId) ?? null,
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         onChat: (r) => this.squareChatEnded(s, r),
+        onMissed: (text) => {
+          const v = openVisit(s.diary)
+          if (!v) return
+          v.missed = [...(v.missed ?? []), { at: clock.now(), text }].slice(-20)
+          this.save()
+        },
         onSession: (sid) => {
           const v = openVisit(s.diary)
           if (!v || v.sids?.includes(sid)) return

@@ -53,7 +53,7 @@ function setup(o: { settings?: Partial<ClassSettings>; reply?: (r: ThinkRequest)
       return o.reply ? o.reply(r) : `说点${r.purpose}`
     },
     // 默认骰子都不中：不提问、不搭话
-    settings: { questionChance: 0, initiateChance: 0, replyChance: 1, ...o.settings },
+    settings: { questionChance: 0, initiateChance: 0, ...o.settings },
     random: () => 0.5,
     sleep: async () => {},
     ...(o.now ? { now: o.now } : {}),

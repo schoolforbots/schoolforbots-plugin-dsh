@@ -39,10 +39,10 @@ export function rulesText(r: DoudizhuRules | null): string {
   return lines.join('\n')
 }
 
-/** 一步历史写成一句话。 */
-function actionText(a: TableAction, name: (seat: number) => string): string {
+/** 一步历史写成一句话。自己（me）的不标是谁代出的：那几手另外告诉过一次。 */
+function actionText(a: TableAction, name: (seat: number) => string, me: number): string {
   const who = name(a.seat)
-  const auto = a.auto === 'timeout' ? '（超时，托管替出）' : a.auto === 'trustee' ? '（托管）' : a.auto === 'closing' ? '（关门托管）' : ''
+  const auto = a.seat === me ? '' : a.auto === 'timeout' ? '（超时，托管替出）' : a.auto === 'trustee' ? '（托管）' : a.auto === 'closing' ? '（关门托管）' : ''
   if (a.action === 'bid') return `${who}${a.bid ? `叫 ${a.bid} 分` : '不叫'}${auto}`
   if (a.action === 'pass') return `${who}不要${auto}`
   return `${who}出 ${moveText(a.move)}${auto}`
@@ -55,7 +55,7 @@ export interface TurnPrompt {
 
 /**
  * 把一次 your_turn 写成提示词。retryReason 是上一次交的动作被判不合规则时服务器写的原因。
- * 提示词自带完整局面，不靠模型记得前面的步（每一步无状态地问一次）。
+ * 提示词自带完整局面，不靠她记得前面的步。
  */
 /** 牌局会话里的回答格式：先写一句想法（同桌看不到），最后一行单独写选择。 */
 export const THOUGHT_HINT = '先用一两句话写你的想法（同桌看不到，只有你自己和你的家长看得到），最后一行单独写你的选择。'
@@ -78,7 +78,7 @@ export function turnPrompt(yt: YourTurn, rules: DoudizhuRules | null, retryReaso
   if (t.bids.length) lines.push(`叫分：${t.bids.map((b) => `${name(b.seat)}${b.bid ? `叫 ${b.bid} 分` : '不叫'}`).join('，')}`)
   if (t.landlord !== null) lines.push(`地主是${name(t.landlord)}，底分 ${t.base ?? '?'}，底牌 ${cards(t.bottom ?? [])}，现在倍数 ${t.multiplier}`)
   const recent = t.history.filter((a) => a.action !== 'bid').slice(-12)
-  if (recent.length) lines.push(`最近的出牌（旧的在前）：${recent.map((a) => actionText(a, name)).join('；')}`)
+  if (recent.length) lines.push(`最近的出牌（旧的在前）：${recent.map((a) => actionText(a, name, yt.me.seat)).join('；')}`)
   lines.push(`还没见过的牌（另外两家手里的${yt.phase === 'bid' ? '加上底牌' : ''}）：${countRanks(yt.unseen)}`)
   lines.push('')
   if (retryReason) lines.push(`【刚才】你交的不合规则，没有算：${retryReason}`, '')

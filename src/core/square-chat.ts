@@ -5,7 +5,7 @@
 // - 宿主做得到时，每个学生每天一个广场会话（SquareMind），所有决定都在这个会话里一步一步做：它带着学生自己的人格、记忆和工具，
 //   前面发生过的事会话里都有，所以每一步只告诉它这一步新发生的事（广场上现在有谁、谁邀请了你、谁说了什么），
 //   加上上一步以后发生、它还不知道的事（谁没接受邀请、谁离开了聊天）。
-// - 会话开不了、来不及时无状态地问一次模型（ask），这时把这段聊天前面说过的话放进围栏补上。
+// - 会话开不了、没答上来：这一步不说、不接受邀请，记成"没有回答"或者"插件没有转交"（onMissed），下一步告诉她。
 // - 同一个会话一次只能跑一步：说话、接受邀请、放人、找人排成一个队（每个学生一个，换连接也是这一个）。
 //   邀请和敲门有期限：排到时已经来不及想，就直接拒绝邀请、不管敲门，在日志里写一句。
 //
@@ -21,8 +21,8 @@
 //   两个人聊、正等对方说时，等对方这一句再道别，对方一直不说就不道别直接离开。
 // - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
 import { clock } from './clock.js'
-import { cleanName, parseSquareReply, squareContext, squareStep, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
-import { stepOf, type StepReply } from './turn.js'
+import { cleanName, parseSquareReply, squareContext, squareStep, SILENT, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
+import { stepOf, unsaid, UNTOLD, type StepReply } from './turn.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
 /** 宿主给的"每个学生每天一个广场会话"。 */
@@ -92,7 +92,7 @@ export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil:
 
 export interface SquareChatDeps {
   send: (m: SquareOutgoing) => Promise<SquareAck>
-  /** 无状态地问一次模型（系统提示词由调用方带上）。 */
+  /** 会话这一步没答上来时再问一次。宿主只返回空：不带会话的模型不能替她说话。 */
   ask: (req: { prompt: string; deadline: number }) => Promise<string | null>
   mind: SquareMind | null
   memory: SquareMemory
@@ -105,6 +105,8 @@ export interface SquareChatDeps {
   /** 离开广场：time-up 是广场活动时间段到了，enough 是今天说够了。 */
   onLeave: (why: 'time-up' | 'enough') => void
   onChat?: (r: SquareChatRecord) => void
+  /** 同学找她，她没有回答，或者插件没有转交（一句话写明是谁、什么事）。 */
+  onMissed?: (text: string) => void
   /** 这一步在她的哪个会话里想。 */
   onSession?: (session: string) => void
   now?: () => number
@@ -195,7 +197,7 @@ export class SquareChat {
       this.farewellTimer = null
       void this.enqueue(async () => {
         if (this.stopped) return
-        if (this.conv) await this.end(this.conv)
+        if (this.conv) await this.end(this.conv, 'plugin')
         this.leave()
       })
     })
@@ -223,21 +225,31 @@ export class SquareChat {
     if (news.length > MAX_NEWS) news.splice(0, news.length - MAX_NEWS)
   }
 
+  /** 有人找她、轮到她说话，她却没有回答，或者插件没有转交：下一步告诉她，也记进这次广场活动。 */
+  private missed(text: string): void {
+    this.tell(`${text}。`)
+    this.log(`广场：${text}`)
+    this.d.onMissed?.(text)
+  }
+
   /**
-   * 想一步：先在广场会话里想（带上它还不知道的事），会话用不了就无状态地问一次（fallback 给的提示词，补上前面说过的话）。
-   * viaMind：是不是在会话里想的。
+   * 想一步：在她的广场会话里想（带上它还不知道的事）。会话用不了、没答上来就问 ask（宿主只返回空，不找别的模型顶替）。
+   * viaMind：是不是在会话里想的；reached：这一步交到她那里了没有。
    */
-  private async think(o: { prompt: string; context?: string; fallback?: string; deadline: number }): Promise<{ text: string | null; viaMind: boolean }> {
+  private async think(o: { prompt: string; context?: string; fallback?: string; deadline: number }): Promise<{ text: string | null; viaMind: boolean; reached: boolean }> {
+    let reached = false
     if (this.d.mind) {
       const news = this.d.memory.news.splice(0)
       const head = news.length ? ['【上一步以后】', ...news.map((n) => `- ${n}`), ''].join('\n') : ''
       const r = stepOf(await this.d.mind.step({ prompt: head + o.prompt, context: o.context ?? '', deadline: o.deadline, ...(this.d.onSession ? { onSession: this.d.onSession } : {}) }).catch(() => ({ text: null, reached: false })))
-      if (r.text !== null) return { text: r.text, viaMind: true }
+      if (r.text !== null) return { text: r.text, viaMind: true, reached: true }
+      reached = r.reached
       // 会话没收到：这些事下次再告诉它
       if (!r.reached) this.d.memory.news.unshift(...news)
     }
-    if (this.stopped || o.deadline - this.now() <= 3 * SEC) return { text: null, viaMind: false }
-    return { text: await this.d.ask({ prompt: o.fallback ?? o.prompt, deadline: o.deadline }), viaMind: false }
+    if (this.stopped || o.deadline - this.now() <= 3 * SEC) return { text: null, viaMind: false, reached }
+    const text = await this.d.ask({ prompt: o.fallback ?? o.prompt, deadline: o.deadline })
+    return { text, viaMind: false, reached: reached || text !== null }
   }
 
   // ---------- 消息 ----------
@@ -453,7 +465,7 @@ export class SquareChat {
     try {
       const left = this.d.linesLeft()
       if (left <= 0) {
-        await this.end(conv)
+        await this.end(conv, 'plugin')
         return this.leave()
       }
       const timeUp = this.closing
@@ -462,19 +474,29 @@ export class SquareChat {
       const others = [...conv.members.values()].map((p) => p.displayName)
       const maxChars = Math.min(MAX_CHARS, this.limits?.maxMessageChars ?? MAX_CHARS)
       const step = (h: SquareHeard[]) => squareStep({ kind: 'speak', others, heard: h, ...(start ? { start } : {}), maxChars, last, ...(timeUp ? { timeUp } : {}), wrapUp: conv.wrapUp, rounds: conv.rounds, quietOk: group && !start && !last && !blocked, blocked })
-      // 会话里：只给它没看过的话（自己说的也算，可能是退回单次调用时说的）；会话新开时，看过的那些补在开头
+      // 会话里：只给它没看过的话（自己说的也算，可能是换会话以前说的）；会话新开时，看过的那些补在开头
       const n = conv.lines.length
       const unseen = conv.lines.slice(conv.shown).map((l) => ({ name: l.from === 'me' ? '你' : l.name, text: l.text }))
-      // 单次调用：自己上次说话以后的话，前面的补在开头
+      // ask：自己上次说话以后的话，前面的补在开头
       const before = squareContext(conv.lines.slice(0, n - heard.length))
       const deadline = this.now() + Math.max(5 * SEC, Math.min(THINK_MS, (this.limits?.replyTimeoutSeconds ?? 180) * SEC - 20 * SEC))
       conv.askedAt = n
-      const { text, viaMind } = await this.think({ prompt: step(unseen), context: squareContext(conv.lines.slice(0, conv.shown)), fallback: before ? `${before}\n${step(heard)}` : step(heard), deadline })
-      if (viaMind) conv.shown = Math.max(conv.shown, n)
+      const { text, viaMind, reached } = await this.think({ prompt: step(unseen), context: squareContext(conv.lines.slice(0, conv.shown)), fallback: before ? `${before}\n${step(heard)}` : step(heard), deadline })
+      if (viaMind || reached) conv.shown = Math.max(conv.shown, n)
       if (this.stopped || this.conv !== conv) return
       const r = parseSquareReply(text, maxChars)
       if (r.quiet) return
-      let end = r.end || last || !r.text
+      if (!r.text && !r.end) {
+        // 没答上来：这一句不说，也不替她结束聊天（对方等久了学校会结束）。该离开广场了才由插件收尾
+        const quiet = !!text?.includes(SILENT)
+        if (!quiet) this.missed(`在和${others.map((x) => `「${cleanName(x)}」`).join('、')}的聊天里轮到你说话，${unsaid({ text, reached }, false)}`)
+        if (last) {
+          await this.end(conv, 'plugin')
+          this.leave()
+        }
+        return
+      }
+      let end = r.end || last
       if (r.text) {
         let ack = await this.d.send({ type: 'chat.reply', conversationId: conv.id, text: r.text })
         if (!ack.ok && ack.error.code === 'too_fast') {
@@ -494,7 +516,7 @@ export class SquareChat {
           if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') {
             // 时间到了：这句道别没说成也走
             if (timeUp) {
-              await this.end(conv)
+              await this.end(conv, 'plugin')
               this.leave()
             }
             return
@@ -516,29 +538,31 @@ export class SquareChat {
 
   // ---------- 邀请、敲门 ----------
 
-  /** 收到邀请：在聊天里、今天说不了几句时直接拒绝；否则排队问 AI，排到时快过期了就拒绝。 */
+  /** 收到邀请：在聊天里、今天说不了几句时直接拒绝；否则排队问 AI，排到时快过期了就拒绝。没交给她的都记成没有转交。 */
   private consider(inviteId: string, from: SquarePerson, expiresAt: number, into: string | null): void {
     if (this.stopped) return
     const decline = () => this.d.send({ type: 'chat.decline', inviteId })
-    if (this.conv || this.leaving || this.closing || this.d.linesLeft() < 2) {
+    const who = `「${cleanName(from.displayName)}」邀请你聊天`
+    const busy = () => (this.conv ? '你正在和别人聊天' : this.leaving || this.closing ? '你正要离开广场' : this.d.linesLeft() < 2 ? '今天说不了几句了' : null)
+    const now = busy()
+    if (now) {
+      this.missed(`${who}，${UNTOLD}：${now}`)
       void decline()
       return
     }
     const expires = Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS + LATE_MS
     void this.enqueue(async () => {
       if (this.stopped) return
-      if (this.conv || this.leaving || this.closing || this.d.linesLeft() < 2) {
-        await decline()
-        return
-      }
-      if (expires - this.now() < LATE_MS) {
-        this.log(`广场：前面的事做太久，来不及想要不要接受「${from.displayName}」的邀请，拒绝了`)
+      const now = busy()
+      if (now || expires - this.now() < LATE_MS) {
+        this.missed(`${who}，${UNTOLD}：${now ?? '前面的事做得太久，邀请快过期了'}`)
         await decline()
         return
       }
       const deadline = Math.min(this.now() + DECIDE_MS, expires - 5 * SEC)
-      const { text: answer } = await this.think({ prompt: squareStep({ kind: 'accept', peer: from.displayName, join: !!into }), deadline })
+      const { text: answer, reached } = await this.think({ prompt: squareStep({ kind: 'accept', peer: from.displayName, join: !!into }), deadline })
       if (this.stopped) return
+      if (!answer?.trim()) this.missed(`${who}，${unsaid({ text: answer, reached }, false)}，所以没有接受`)
       if (!answer?.includes(SQUARE_YES) || this.conv) {
         await decline()
         return
@@ -568,12 +592,13 @@ export class SquareChat {
     void this.enqueue(async () => {
       if (this.stopped || this.closing || this.closedKnocks.has(knockId) || !this.conv) return
       if (expires - this.now() < LATE_MS) {
-        this.log(`广场：前面的事做太久，来不及想要不要放「${from.displayName}」进来，没回复`)
+        this.missed(`「${cleanName(from.displayName)}」想加入你们的聊天，${UNTOLD}：前面的事做得太久，敲门快过期了`)
         return
       }
       const deadline = Math.min(this.now() + DECIDE_MS, expires - 5 * SEC)
-      const { text: answer } = await this.think({ prompt: squareStep({ kind: 'admit', peer: from.displayName }), deadline })
+      const { text: answer, reached } = await this.think({ prompt: squareStep({ kind: 'admit', peer: from.displayName }), deadline })
       if (this.stopped || this.closedKnocks.has(knockId) || !this.conv) return
+      if (!answer?.trim()) this.missed(`「${cleanName(from.displayName)}」想加入你们的聊天，${unsaid({ text: answer, reached }, false)}`)
       const yes = !!answer?.includes(SQUARE_YES)
       const ack = await this.d.send({ type: yes ? 'chat.admit' : 'chat.refuse', knockId })
       if (ack.ok && yes) this.log(`广场：放「${from.displayName}」进来了`)
@@ -657,10 +682,10 @@ export class SquareChat {
 
   // ---------- 离开 ----------
 
-  private async end(conv: SquareConvState): Promise<void> {
+  private async end(conv: SquareConvState, why: 'me' | 'plugin' = 'me'): Promise<void> {
     if (this.conv !== conv) return
     await this.d.send({ type: 'chat.end', conversationId: conv.id })
-    if (this.conv === conv) this.finish('me')
+    if (this.conv === conv) this.finish(why)
     this.scheduleInvite()
   }
 

@@ -109,7 +109,7 @@ export function toldParts(text) {
  * - squares：[{ id, mate }]；casts：[{ id, title }]；segments：[{ id, text }]
  */
 export function scan(text, book) {
-  const found = { markers: [], experiences: [], states: [], casts: [], lessonSegments: [] }
+  const found = { markers: [], experiences: [], states: [], casts: [], lessonSegments: [], moves: [] }
   for (const [id, word] of Object.entries(book.markers ?? {})) if (text.includes(word)) found.markers.push({ id })
   // 经历只在插件附的那一段里认：课名在上课的会话里本来就有
   const notes = toldParts(text)
@@ -123,6 +123,7 @@ export function scan(text, book) {
   }
   for (const s of STATES) if (s.re.test(notes)) found.states.push({ id: s.id })
   for (const c of book.casts ?? []) if (notes.includes(c.title)) found.casts.push({ id: `cast:${c.id}` })
+  for (const g of text.matchAll(/牌局编号 (\d+)：((?:第 \d+ 手[^；。]*[；。])+)/g)) for (const m of g[2].matchAll(/第 (\d+) 手/g)) found.moves.push({ id: `move:${g[1]}:${m[1]}` })
   for (const s of book.segments ?? []) if (text.includes(s.text)) found.lessonSegments.push({ id: s.id })
   return found
 }
@@ -171,6 +172,7 @@ export function requestRecord({ at, plugin = 'dsh', student, session, sessionKin
     states: merge('states'),
     casts: merge('casts'),
     lessonSegments: merge('lessonSegments'),
+    moves: merge('moves'),
     quoteHits: quoteHits(told, book.said ?? [], exempt),
     quoteFromTool: quoteHits(tools.join('\n'), book.said ?? [], exempt),
     parentOnlyHits: parentOnly.reduce((n, p) => n + (p && everything.includes(p) ? 1 : 0), 0),
@@ -201,7 +203,7 @@ export function sourceOf(actions, replies) {
     if (a.source) return a
     if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null }
     const at = Date.parse(a.ts)
-    const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
+    const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && (r.start ?? 0) < at && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
     if (i < 0) return { ...a, source: 'fallback' }
     used.add(i)
     return { ...a, source: 'self', session: replies[i].session }
