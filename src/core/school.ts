@@ -14,7 +14,7 @@ import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { SquareAttendance, type SquareStatus } from './square-attendance.js'
 import { ART, CLUB_CLOSED, CLUBS, DOUDIZHU, FOOTBALL, NOT_MEMBER, clubList, findClub, type ClubInfo } from './clubs.js'
 import { chainTitle, notePoemle, POETRY, poetryAct, renderChainForOwner, renderMyPoemsForOwner, renderPoemleDayForOwner, renderPoemleForOwner, watchingPoemle, yesterday, type ChainSeen, type ChainSeenStore, type PoemleProgress, type PoemleSeenStore, type PoetryRequest } from './poetry.js'
-import { DEFAULT_CLUB_SETTINGS, type InvitePolicy } from './club-table.js'
+import { actionText, DEFAULT_CLUB_SETTINGS, type InvitePolicy } from './club-table.js'
 import { expired, mergeBroadcasts, renderBroadcast, untoldBroadcasts } from './broadcasts.js'
 import type { ClassTool } from './class-tools.js'
 import { INTRO_CLEAR, INTRO_MAX, introLength, normalizeIntro } from './intro.js'
@@ -23,7 +23,7 @@ import { renderAll, renderMine, TIMETABLE_MAX_DAYS, type TimetableResult } from 
 import { clubLogRow, renderLogRow, type GameDetail } from './club-log.js'
 import { ClubRecorder, LessonRecorder, REPLAY_FORMAT, type ReplayLine } from './replay.js'
 import { dayText, gameBody, gameName, renderGame, type ClubGameRecord } from './doudizhu.js'
-import { AFTER_MS } from './game-mind.js'
+import { AFTER_MS, type ProxyMove } from './game-mind.js'
 import type { GameJournal } from './game-journal.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveStatus, type LiveStatus } from './live-status.js'
@@ -33,7 +33,8 @@ import type { SchoolHost } from './host.js'
 import { cleanSummary, forget, hear, keepHeard, withoutQuotes } from './quotes.js'
 import { bareName, calledAs, classmate, cutText, numberIn } from './student-number.js'
 import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
-import type { LeaderboardEntry } from './club-protocol.js'
+import type { LeaderboardEntry, TableAction } from './club-protocol.js'
+import { bySchool, SentMoves } from './sent-moves.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
 import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, SQUARE_GRACE_MS, squareStory, SQUARE_SUMMARY_MAX, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
@@ -78,6 +79,8 @@ const CAST_EVERY_MS = 30 * 60_000
 const CAST_MAX_PAGES = 5
 /** 课程表在本地留多久：上课、打牌时 AI 可能一轮里查好几次，不每次都问学校。 */
 const TIMETABLE_CACHE_MS = 10 * 60_000
+/** 没收到结果、等着去学校查的牌局最多留几局。 */
+const KEEP_AWAITING = 5
 /** 发了牌以后这么久，学校的战绩里还查不到这一局：算没收到结果。 */
 const GAME_LOST_MS = 60 * 60_000
 /** 断着线的那节课，过了下课时间这么久还没连回来就算结束。 */
@@ -661,23 +664,29 @@ export class School {
         mind: this.host.gameMind?.(s.aiId) ?? null,
         settings: () => ({ humansOnly: this.cfg.clubHumansOnly === true, invites: this.cfg.clubInvites, reactChance: this.cfg.clubReactChance }),
         dayIndex: (gameId, date) => dayIndexIn(s.diary, gameId, date, true),
-        onProxy: (m) => {
-          const kept = (s.club.proxied ?? []).filter((x) => clock.now() - x.at <= TELL_MS)
-          if (kept.some((x) => x.gameId === m.gameId && x.turn === m.turn)) return
-          s.club.proxied = [...kept, m]
-          this.save()
+        onProxy: (m) => this.addProxied(s, [m]),
+        playing: () => s.club.playing ?? null,
+        sent: {
+          load: () => s.club.sent,
+          save: (games) => {
+            s.club.sent = games
+            this.save()
+          },
         },
         onJournal: (j) => {
           addJournal(s.diary, j)
           this.save()
         },
         onDealt: (gameId) => {
-          if (s.club.playing?.gameId === gameId || s.diary.clubGames.some((g) => g.gameId === gameId)) return
+          const was = s.club.playing
+          if (was?.gameId === gameId || s.club.awaiting?.some((g) => g.gameId === gameId) || s.diary.clubGames.some((g) => g.gameId === gameId)) return
+          // 上一局的结果没收到（断线时打完的）：留着，去学校查
+          if (was) s.club.awaiting = [...(s.club.awaiting ?? []), was].slice(-KEEP_AWAITING)
           s.club.playing = { gameId, date: this.clubToday(s), at: clock.now() }
           this.save()
         },
         onGame: (g, detail) => {
-          if (s.club.playing?.gameId === g.gameId) delete s.club.playing
+          this.gameFound(s, g.gameId)
           // 重连以后学校会再发一遍打完的事件：日记里有了就不再记
           if (!addClubGame(s.diary, g)) return false
           this.save()
@@ -796,7 +805,7 @@ export class School {
       if (!v || v.checked) return
       done = () => void (v.checked = true)
     } else if (kind === 'club') {
-      if (s.club.playing) void this.findGame(s)
+      this.findGames(s, true)
       const v = s.club.visit
       if (!v || v.left) return
       done = () => void (v.left = true)
@@ -856,22 +865,68 @@ export class School {
     if (v && !v.left && v.awayAt !== undefined && clock.now() - v.awayAt >= SQUARE_GRACE_MS) this.finishActivity(s, 'club')
   }
 
-  /** 正在查结果的学生。 */
+  /** 不是她自己出的（或者分不出的）那几手：记下来，等她下一次行动或者送回结果时说。同一手只记一次。 */
+  private addProxied(s: StudentRecord, moves: ProxyMove[]): void {
+    const kept = (s.club.proxied ?? []).filter((x) => clock.now() - x.at <= TELL_MS)
+    const fresh = moves.filter((m) => !kept.some((x) => x.gameId === m.gameId && x.turn === m.turn))
+    if (!fresh.length) return
+    s.club.proxied = [...kept, ...fresh]
+    this.save()
+  }
+
+  /** 她不在的时候打完的那一局：从学校的完整牌谱里看哪几手是代出的。取不到就算了，结果照样告诉她。 */
+  private async proxiedIn(s: StudentRecord, key: string, gameId: number): Promise<ProxyMove[]> {
+    try {
+      const r = (await this.http.clubGame(key, gameId)) as { seats?: { studentId: number | null }[]; actions?: (TableAction & { at?: string | null })[] } | null
+      const seat = r?.seats?.findIndex((p) => p?.studentId === s.studentId) ?? -1
+      const sent = new SentMoves({ load: () => s.club.sent, save: () => {} })
+      return (seat < 0 ? [] : r?.actions ?? []).flatMap((a): ProxyMove[] => {
+        if (a.seat !== seat) return []
+        const who = a.auto === null ? sent.who(gameId, a.turn) : bySchool(a.auto) ? ('school' as const) : null
+        if (who === null || who === 'self') return []
+        const at = Date.parse(a.at ?? '')
+        return [{ gameId, turn: a.turn, by: who, text: actionText(a), at: Number.isFinite(at) ? at : clock.now() }]
+      })
+    } catch (error) {
+      this.host.log.info(`[${s.aiName} · 社团] 牌谱没取到，这一局哪几手是代出的看不出来：${(error as Error)?.message ?? error}`)
+      return []
+    }
+  }
+
+  /** 正在查结果的牌局（学生、牌局编号）。 */
   private readonly finding = new Set<string>()
 
+  /** 这一局有结果了，不用再查。 */
+  private gameFound(s: StudentRecord, gameId: number): void {
+    if (s.club.playing?.gameId === gameId) delete s.club.playing
+    const rest = (s.club.awaiting ?? []).filter((g) => g.gameId !== gameId)
+    if (rest.length) s.club.awaiting = rest
+    else delete s.club.awaiting
+  }
+
+  /** 没等到结果的牌局都去学校查一遍。playing：现在这一局也查（她没在打了）。 */
+  private findGames(s: StudentRecord, playing: boolean): void {
+    for (const p of [...(s.club.awaiting ?? []), ...(playing && s.club.playing ? [s.club.playing] : [])]) void this.findGame(s, p)
+  }
+
   /** 打到一半插件停了、断了线的那一局：结果从学校的战绩里补，过了很久还查不到就写明没收到。 */
-  private async findGame(s: StudentRecord): Promise<void> {
-    const p = s.club.playing
-    if (!p || this.finding.has(s.aiId)) return
-    this.finding.add(s.aiId)
+  private async findGame(s: StudentRecord, p = s.club.playing): Promise<void> {
+    if (!p) return
+    const mark = `${s.aiId}:${p.gameId}`
+    if (this.finding.has(mark)) return
+    this.finding.add(mark)
+    const open = () => s.club.playing?.gameId === p.gameId || !!s.club.awaiting?.some((g) => g.gameId === p.gameId)
     try {
       const key = await this.host.secrets.get(keyName(s.aiId))
       if (!key || this.disposed) return
       const { games } = await this.http.clubGames(key)
-      if (this.disposed || s.club.playing?.gameId !== p.gameId) return
+      if (this.disposed || !open()) return
       const g = games.find((x) => x.gameId === p.gameId)
       if (!g && clock.now() - p.at < GAME_LOST_MS) return
-      delete s.club.playing
+      const moves = g ? await this.proxiedIn(s, key, p.gameId) : []
+      if (this.disposed || !open()) return
+      this.addProxied(s, moves)
+      this.gameFound(s, p.gameId)
       const record: ClubGameRecord = g
         ? { gameId: g.gameId, date: p.date, at: Date.parse(g.endedAt), role: g.role, outcome: g.outcome, won: g.outcome === (g.role === 'landlord' ? 'landlord_won' : 'farmers_won') && g.role !== null, score: g.score, ranked: g.ranked, base: null, multiplier: g.multiplier, highlights: [], mates: [] }
         : { gameId: p.gameId, date: p.date, at: p.at, role: null, outcome: 'no_landlord', won: false, score: 0, ranked: false, base: null, multiplier: 1, highlights: [], mates: [], unknown: true }
@@ -883,7 +938,7 @@ export class School {
     } catch (error) {
       this.host.log.info(`[${s.aiName} · 社团] 牌局结果没查到，过一会儿再查：${(error as Error)?.message ?? error}`)
     } finally {
-      this.finding.delete(s.aiId)
+      this.finding.delete(mark)
     }
   }
 
@@ -1161,7 +1216,9 @@ export class School {
         s.club.visit.seenAt = clock.now()
         this.save()
       }
-      if (s.club.playing && !this.clubRunners.get(s.aiId)?.where()) void this.findGame(s)
+      // 正在牌桌上打的那一局不查
+      const at = this.clubRunners.get(s.aiId)?.where()?.at
+      this.findGames(s, at !== 'bidding' && at !== 'playing')
     }
   }
 

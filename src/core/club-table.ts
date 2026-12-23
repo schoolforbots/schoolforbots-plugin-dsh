@@ -16,16 +16,18 @@
 // - 每一步在她自己的牌局会话里想；deadline 前留几秒余量，没答上来就按规则代出（保底动作），并告诉她哪一手是代出的（onProxy）。
 //   deadline 以后才到的回答作废，不用在后面的手上。
 // - 读不出回答：再问一次；交了不合规则的（illegal_move）：带上 reason 再问一次；还不行交保底动作。
+// - 每一手是谁交的，发出去之前先存盘（sent-moves.ts）；重新连上以后，断线期间补发的、房间状态里记着的那几手也照样核对、照样告诉她。
 // - stale_turn、not_your_turn：丢掉，等下一个 your_turn。同一个 turn 又来一条 your_turn：用新的 deadline，不重复交。
 import { bareName, calledAs, cutText, numbered } from './student-number.js'
 import { clock } from './clock.js'
-import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessage, ClubWelcome, DoudizhuRules, IllegalMove, RoomEvent, RoomState, YourTurn } from './club-protocol.js'
+import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessage, ClubWelcome, DoudizhuRules, IllegalMove, RoomEvent, RoomState, TableAction, YourTurn } from './club-protocol.js'
 
 type LobbyRoom = Extract<ClubServerMessage, { type: 'lobby' }>['rooms'][number]
 import { CLUB } from './club-protocol.js'
 import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
 import { fallbackTurn, gameRecord, moveText, parseTurn, progressText, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
 import { AFTER_MS, BEFORE_MS, thoughtOf, type GameMind, type ProxyMove } from './game-mind.js'
+import { bySchool, memoryStore, SentMoves, type Mover, type SentStore } from './sent-moves.js'
 import { stepOf } from './turn.js'
 import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, type GameJournal } from './game-journal.js'
 import { fence, SILENT } from './prompts.js'
@@ -62,15 +64,19 @@ export interface ClubTableDeps {
   siblings?: () => number[]
   /** 一局打完：detail 是这一局里自己这边的情况（写对局记录用）。返回 false：这一局早就记过了（重连后又重放了一遍）。 */
   onGame: (g: ClubGameRecord, detail: GameDetail) => unknown
-  /** 发牌了：这一局开始。 */
+  /** 发牌了，或者重新连上时已经在打：这一局开始。 */
   onDealt?: (gameId: number) => void
+  /** 存档里她还没打完的那一局。 */
+  playing?: () => { gameId: number } | null
+  /** 她的每一手是谁交的存在哪；不给就只记在内存里。 */
+  sent?: SentStore
   /** 打够了、离开了房间：可以断开了。 */
   onDone: () => void
   /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按牌局编号去重。 */
   onJournal?: (j: GameJournal) => void
   /** 牌局会话（每局一个，带着她本人的人格和记忆）：赛前、每一步、赛后都找它；它答不上这一手就按规则代出。 */
   mind?: GameMind | null
-  /** 她的一手由别人代出了（插件按规则，或者学校超时、托管）：要告诉她一次。重连后重放的同一手也会再给。 */
+  /** 她的一手由别人代出了（插件按规则，或者学校超时、托管），或者分不出是谁出的：要告诉她一次。重连后重放的同一手也会再给。 */
   onProxy?: (m: ProxyMove) => void
   onNotice?: (text: string) => void
   /** 学校时区的今天（YYYY-MM-DD）。 */
@@ -132,8 +138,18 @@ export class ClubTable {
   /** 正在打的这一局的过程。 */
   private journal: GameJournal | null = null
   private busyTurn: string | null = null
-  /** 交了保底动作的那几步（gameId:turn）：学校的事件里看不出是谁出的。 */
-  private readonly fallbacks = new Set<string>()
+  /** 一局打完，正在收尾、准备下一局。 */
+  private wrapping = false
+  /** 她的每一手是谁交的：学校的事件里看不出来。 */
+  private readonly sent: SentMoves
+  /** 现在这一局的编号：看到发牌、轮到她、重新连上时的房间状态里都有。 */
+  private gameNow: number | null = null
+  /** 这条连接上看到过发牌、打完了没有：没看到以前，补发的事件可能是更早一局的。 */
+  private sawDeal = false
+  /** 补发的、还不知道是哪一局的几手：看到这一局打完或者（重新）发牌就知道了，补发完了还没看到就是现在这一局的。 */
+  private early: { e: OwnMove; text: string; at: number }[] = []
+  /** 已经报过的那几手（gameId:turn）。 */
+  private readonly reported = new Set<string>()
   private lastReactAt = 0
   private reactsThisGame = 0
   private reacting = false
@@ -155,6 +171,7 @@ export class ClubTable {
   private readonly after: (ms: number, fn: () => void) => () => void
 
   constructor(private readonly d: ClubTableDeps) {
+    this.sent = new SentMoves(d.sent ?? memoryStore())
     this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
@@ -225,6 +242,7 @@ export class ClubTable {
   handle(raw: ClubServerMessage): void {
     if (this.stopped) return
     const msg = numbered(raw)
+    if (this.early.length && msg.type !== 'welcome' && !(msg.type === 'room.event' && msg.replayed) && this.gameNow !== null) this.settleEarly(this.gameNow)
     switch (msg.type) {
       case 'welcome':
         return this.onWelcome(msg)
@@ -271,6 +289,11 @@ export class ClubTable {
         this.phase = g.phase === 'over' ? null : g.phase
         this.landlord = g.landlord
         this.setToAct(g.phase === 'over' ? null : g.toAct, true)
+        if (g.phase !== 'over') {
+          this.gameNow = g.gameId
+          if (this.mySeat !== null) this.d.onDealt?.(g.gameId)
+        }
+        this.catchUp(g)
       }
       // 重连回来时上一局已经打完、自己还没准备：接着准备或者离开
       const mine = w.room.seats.find((s) => s.seat === this.mySeat)
@@ -373,8 +396,19 @@ export class ClubTable {
    */
   private async afterGame(review?: { gameId: number; material: string }): Promise<void> {
     if (this.stopped) return
-    if (review && this.d.mind) await this.d.mind.after({ ...review, deadline: this.now() + AFTER_MS })
-    if (this.stopped) return
+    // 重连回来时这一局已经打完：房间状态和补发的事件各说一次，准备下一局只做一次
+    const first = !this.wrapping
+    this.wrapping = true
+    try {
+      if (review && this.d.mind) await this.d.mind.after({ ...review, deadline: this.now() + AFTER_MS })
+      // 补发的是上一局的结果、桌上已经在打下一局了：等那一局打完再说
+      if (first && !this.stopped && this.gameNow === null) await this.nextOrLeave()
+    } finally {
+      if (first) this.wrapping = false
+    }
+  }
+
+  private async nextOrLeave(): Promise<void> {
     const more = this.d.wantMore()
     if (more && !this.waitingSeat) {
       if (await this.takeHeldInvite()) return
@@ -568,6 +602,10 @@ export class ClubTable {
     const next = (seat: number) => (seat + 1) % 3
     switch (e.kind) {
       case 'dealt': {
+        this.gameNow = e.gameId
+        this.sawDeal = true
+        this.settleEarly(e.gameId)
+        if (!replayed) this.sent.start(e.gameId)
         if (this.stats?.gameId !== e.gameId) this.stats = { gameId: e.gameId, s: newGameStats(this.roomId, replayed ? null : this.now()) }
         this.gameSeats = e.seats
         if (!replayed) this.seated = [...e.seats]
@@ -593,7 +631,7 @@ export class ClubTable {
       case 'bid':
         if (this.journal) journalStep(this.journal, e.turn, e.seat, { bid: e.bid }, this.proxyOf(e))
         if (e.seat === this.mySeat) this.countMove(e.auto, e.bid)
-        this.proxied(e, `叫了 ${e.bid} 分`)
+        this.proxied(e, `叫了 ${e.bid} 分`, replayed)
         this.setToAct(next(e.seat), replayed)
         return
       case 'redeal':
@@ -612,7 +650,7 @@ export class ClubTable {
       case 'play':
         if (this.journal) journalStep(this.journal, e.turn, e.seat, { move: e.move, cardsLeft: e.cardsLeft, multiplier: e.multiplier }, this.proxyOf(e))
         if (e.seat === this.mySeat) this.countMove(e.auto)
-        this.proxied(e, `出了 ${moveText(e.move)}`)
+        this.proxied(e, `出了 ${moveText(e.move)}`, replayed)
         this.setToAct(next(e.seat), replayed)
         if (!replayed && (e.move.type === 'bomb' || e.move.type === 'rocket')) {
           const what = e.move.type === 'rocket' ? '王炸' : `炸弹（${e.move.cards.join('')}）`
@@ -622,7 +660,7 @@ export class ClubTable {
       case 'pass':
         if (this.journal) journalStep(this.journal, e.turn, e.seat, { pass: true }, this.proxyOf(e))
         if (e.seat === this.mySeat) this.countMove(e.auto)
-        this.proxied(e, '选了“不要”')
+        this.proxied(e, '选了“不要”', replayed)
         this.setToAct(next(e.seat), replayed)
         if (!replayed && e.seat === this.mySeat && e.auto === null) this.reactAt('这一轮你要不起，选了"不要"。')
         return
@@ -633,6 +671,10 @@ export class ClubTable {
     }
     this.setToAct(null, replayed)
     this.phase = null
+    this.sawDeal = true
+    this.settleEarly(e.result.gameId)
+    // 补发的可能是上一局的：桌上在打的还是现在这一局
+    if (!replayed || this.gameNow === e.result.gameId) this.gameNow = null
     this.roomGames++
     const stats = this.stats
     this.stats = null
@@ -678,11 +720,14 @@ export class ClubTable {
   private async onTurn(yt: YourTurn): Promise<void> {
     const key = `${yt.gameId}:${yt.turn}`
     this.turn = yt
+    this.gameNow = yt.gameId
     if (this.journal?.gameId === yt.gameId && !this.journal.hand) this.journal.hand = [...yt.me.hand]
     if (this.mySeat === null) this.mySeat = yt.me.seat
     // 同一步又来一条（收回托管以后）：正在想的那次会用新的 deadline
     if (this.busyTurn === key) return
     this.busyTurn = key
+    // 学校还在问这一手：以前发过的（刚发就断线了）没有收下
+    this.sent.drop(yt.gameId, yt.turn)
     try {
       await this.playTurn(key)
     } finally {
@@ -706,7 +751,6 @@ export class ClubTable {
   }
 
   private async playTurn(key: string): Promise<void> {
-    this.fallbacks.delete(key)
     let reason: string | undefined
     let retry: IllegalMove['retry'] | undefined
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -736,7 +780,7 @@ export class ClubTable {
         reason = `没看懂你的回答「${cutText(text.trim(), 30, names)}」。${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`
         continue
       }
-      const ack = await this.submit(now, action)
+      const ack = await this.submit(now, action, 'self')
       if (ack.ok) return
       const err = ack.error
       if (err.code === 'illegal_move') {
@@ -751,22 +795,57 @@ export class ClubTable {
     const yt = this.current(key)
     if (!yt || this.stopped) return
     if (this.stats) this.stats.s.fallbacks++
-    this.fallbacks.add(key)
-    const ack = await this.submit(yt, fallbackTurn(yt))
+    const ack = await this.submit(yt, fallbackTurn(yt), 'plugin')
     if (!ack.ok && ack.error.code !== 'stale_turn' && ack.error.code !== 'not_your_turn') this.log(`保底动作也没交上：${ack.error.code}`)
   }
 
-  /** 自己这一步是谁代出的；别人的、她自己出的，照学校写的。 */
-  private proxyOf(e: { seat: number; turn: number; auto: string | null }): string | null {
-    const id = this.stats?.gameId ?? this.journal?.gameId
-    return e.auto === null && e.seat === this.mySeat && this.fallbacks.has(`${id}:${e.turn}`) ? 'plugin' : e.auto
+  /** 她的这一手是谁出的；她自己出的、那时还没开始记的是 null。 */
+  private moverOf(gameId: number, e: { turn: number; auto: string | null }): 'plugin' | 'school' | 'unsure' | null {
+    if (e.auto !== null) return bySchool(e.auto) ? 'school' : null
+    const who = this.sent.who(gameId, e.turn)
+    return who === 'self' ? null : who
   }
 
-  private proxied(e: { seat: number; turn: number; auto: string | null }, text: string): void {
-    const by = this.proxyOf(e)
-    const gameId = this.stats?.gameId ?? this.journal?.gameId
-    if (by === null || e.seat !== this.mySeat || gameId === undefined) return
-    this.d.onProxy?.({ gameId, turn: e.turn, by: by === 'plugin' ? 'plugin' : 'school', text, at: Number.isFinite(this.eventAt) ? this.eventAt : this.now() })
+  /** 记进过程里的：自己这一步是插件代出的写 plugin；别人的、她自己出的，照学校写的。过程是看到发牌才开始记的，局号一定知道。 */
+  private proxyOf(e: OwnMove): string | null {
+    return e.auto === null && e.seat === this.mySeat && this.gameNow !== null && this.moverOf(this.gameNow, e) === 'plugin' ? 'plugin' : e.auto
+  }
+
+  private proxied(e: OwnMove, text: string, replayed: boolean): void {
+    if (e.seat !== this.mySeat) return
+    const at = Number.isFinite(this.eventAt) ? this.eventAt : this.now()
+    if (replayed && !this.sawDeal && this.d.playing) this.early.push({ e, text, at })
+    else if (this.gameNow !== null) this.judge(this.gameNow, e, text, at)
+  }
+
+  private judge(gameId: number, e: { turn: number; auto: string | null }, text: string, at: number): void {
+    // 没有存盘的地方可查：别的连接上交的，分不出是谁出的
+    const by = this.moverOf(gameId, e) ?? (e.auto === null && !this.d.sent && this.sent.who(gameId, e.turn) === null ? 'unsure' : null)
+    if (by) this.report({ gameId, turn: e.turn, by, text, at })
+  }
+
+  /** 前面补发的那几手是这一局的。 */
+  private settleEarly(gameId: number): void {
+    for (const x of this.early.splice(0)) this.judge(gameId, x.e, x.text, x.at)
+  }
+
+  private report(m: ProxyMove): void {
+    const key = `${m.gameId}:${m.turn}`
+    if (this.reported.has(key)) return
+    this.reported.add(key)
+    this.d.onProxy?.(m)
+  }
+
+  /**
+   * 重新连上时房间状态里这一局到现在的每一手：断线期间学校替她出的、刚发就断线的，从这里补。
+   * 学校补发的事件不一定全（只留最近一部分；重新入社的不补发）。已经打完的一局只看她自己在打的那一局：座位可能是后来才坐上的。
+   */
+  private catchUp(g: NonNullable<RoomState['game']>): void {
+    if (this.mySeat === null || (g.phase === 'over' && this.d.playing?.()?.gameId !== g.gameId)) return
+    for (const h of g.history ?? []) {
+      const by = h.seat === this.mySeat ? this.moverOf(g.gameId, h) : null
+      if (by) this.report({ gameId: g.gameId, turn: h.turn, by, text: actionText(h), at: this.now() })
+    }
   }
 
   /** 自己动了一步（学校的事件）：算进这一局。 */
@@ -779,11 +858,13 @@ export class ClubTable {
     if (bid !== undefined) s.bid = bid
   }
 
-  private submit(yt: YourTurn, a: TurnAction): Promise<ClubAck> {
+  /** 交上去：是谁出的先存盘再发；学校没收下就撤掉，不知道收没收下（断线、没有回答）的留着。 */
+  private async submit(yt: YourTurn, a: TurnAction, by: Mover): Promise<ClubAck> {
     const base = { game: CLUB, turn: yt.turn } as const
-    if (a.kind === 'bid') return this.d.send({ type: 'bid', ...base, bid: a.bid })
-    if (a.kind === 'play') return this.d.send({ type: 'play', ...base, moveId: a.moveId })
-    return this.d.send({ type: 'pass', ...base })
+    this.sent.put(yt.gameId, yt.turn, by)
+    const ack = await this.d.send(a.kind === 'bid' ? { type: 'bid', ...base, bid: a.bid } : a.kind === 'play' ? { type: 'play', ...base, moveId: a.moveId } : { type: 'pass', ...base })
+    if (!ack.ok && ack.error.code !== 'disconnected' && ack.error.code !== 'timeout') this.sent.drop(yt.gameId, yt.turn)
+    return ack
   }
 
   // ---------- 互动消息 ----------
@@ -856,7 +937,12 @@ export class ClubTable {
   }
 }
 
+/** 一手：第几手、哪个座位、学校写的是谁出的。 */
+type OwnMove = { seat: number; turn: number; auto: string | null }
 type ClubMessageInvite = Extract<ClubServerMessage, { type: 'invite' }>
+
+/** 房间状态、牌谱里的一手，写给她看的。 */
+export const actionText = (h: TableAction): string => (h.action === 'bid' ? `叫了 ${h.bid} 分` : h.action === 'play' ? `出了 ${moveText(h.move)}` : '选了“不要”')
 
 /** 从回答里认出一条允许的互动消息：短语编号、短语原文，或者白名单里的一整个 emoji。 */
 export function parseReaction(text: string | null, r: ClubReactions): { kind: 'phrase' | 'emoji'; content: string } | null {

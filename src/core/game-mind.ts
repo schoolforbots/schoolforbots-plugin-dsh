@@ -11,8 +11,8 @@ export interface ProxyMove {
   gameId: number
   /** 这一局里的第几手（学校数的，重新发牌也接着数）。 */
   turn: number
-  /** plugin：她没答上来，插件按规则出的；school：超时或托管，学校出的。 */
-  by: 'plugin' | 'school'
+  /** plugin：她没答上来，插件按规则出的；school：超时或托管，学校出的；unsure：分不出是她自己出的还是插件替她出的。 */
+  by: 'plugin' | 'school' | 'unsure'
   /** 叫了 0 分 / 出了 对牌（3 3）/ 选了“不要”。 */
   text: string
   at: number

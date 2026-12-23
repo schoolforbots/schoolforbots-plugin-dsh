@@ -328,8 +328,9 @@ export class ClubAttendance {
         ...this.d.table(today),
         send: (m) => link.send(m),
         onRoom: (roomId, lastSeq) => {
-          link.enterRoom(roomId, lastSeq)
-          this.d.saveResume({ roomId, lastSeq })
+          // 重新连上回到原来的房间：学校正要补发断线期间的事件，不能当成已经收到了
+          if (link.roomId !== roomId) link.enterRoom(roomId, lastSeq)
+          this.d.saveResume({ roomId, lastSeq: link.lastSeq })
         },
         onDone: () => {
           done = true
