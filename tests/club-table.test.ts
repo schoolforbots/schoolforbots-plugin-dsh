@@ -149,7 +149,7 @@ describe('ClubTable', () => {
   })
 
   it('reports each of its moves someone else made once a time, saying who made it and what it was', async () => {
-    const t = setup({ answers: [], now: () => 5_000 })
+    const t = setup({ answers: [null, '不要'], now: () => 5_000 })
     t.table.handle(clubWelcome({ room: room() }))
     t.table.handle(dealt)
     t.table.handle(bidTurn())
@@ -160,6 +160,9 @@ describe('ClubTable', () => {
     t.table.handle(ge({ kind: 'play', turn: 6, seat: 2, move: bomb, cardsLeft: 10, multiplier: 2, auto: 'timeout' }))
     t.table.handle(ge({ kind: 'pass', turn: 9, seat: 2, auto: 'trustee' }))
     // 她自己出的、同桌托管的都不算
+    t.table.handle(playTurn({ turn: 12, canPass: true }))
+    await t.settle()
+    expect(t.sent.at(-1)).toMatchObject({ type: 'pass', turn: 12 })
     t.table.handle(ge({ kind: 'pass', turn: 12, seat: 2, auto: null }))
     t.table.handle(ge({ kind: 'pass', turn: 10, seat: 0, auto: 'timeout' }))
     expect(t.proxied).toEqual([

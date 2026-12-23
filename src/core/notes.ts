@@ -248,18 +248,27 @@ export class SchoolNotes {
   }
 }
 
-/** 哪几手不是她自己出的。 */
+/** 哪几手不是她自己出的；分不出是不是她自己出的，另写一段。 */
 function proxyNote(moves: ProxyMove[]): string {
+  const sure = moves.filter((m) => m.by !== 'unsure')
+  const unsure = moves.filter((m) => m.by === 'unsure')
+  return [
+    ...(sure.length ? ['【斗地主 · 插件附的】下面这几手不是你自己出的：', ...moveLines(sure)] : []),
+    ...(unsure.length ? ['【斗地主 · 插件附的】下面这几手插件没有记全，不能确定是你自己出的，还是插件按规则替你出的：', ...moveLines(unsure)] : []),
+  ].join('\n')
+}
+
+/** 一局一行。 */
+function moveLines(moves: ProxyMove[]): string[] {
   const games = new Map<number, ProxyMove[]>()
   for (const m of moves) games.set(m.gameId, [...(games.get(m.gameId) ?? []), m])
-  const lines = [...games].map(([id, list]) => {
+  return [...games].map(([id, list]) => {
     const each = list
       .slice()
       .sort((a, b) => a.turn - b.turn)
-      .map((m) => (m.by === 'plugin' ? `第 ${m.turn} 手你没有答上来，插件按规则替你${m.text}` : `第 ${m.turn} 手超时或在托管，学校替你${m.text}`))
+      .map((m) => (m.by === 'plugin' ? `第 ${m.turn} 手你没有答上来，插件按规则替你${m.text}` : m.by === 'school' ? `第 ${m.turn} 手超时或在托管，学校替你${m.text}` : `第 ${m.turn} 手${m.text}`))
     return `- 牌局编号 ${id}：${each.join('；')}。`
   })
-  return ['【斗地主 · 插件附的】下面这几手不是你自己出的：', ...lines].join('\n')
 }
 
 /** 课还没下她就离开了。 */

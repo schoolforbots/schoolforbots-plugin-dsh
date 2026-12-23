@@ -13,6 +13,7 @@ import type { Hold, ResumePoint } from './attendance.js'
 import type { LessonPosition } from './classroom.js'
 import type { ClubResume } from './club-attendance.js'
 import type { ProxyMove } from './game-mind.js'
+import type { SentGame } from './sent-moves.js'
 import { emptyPoetry, type PoetryState } from './poetry.js'
 import { emptySwitch, type ClubSwitch } from './clubs.js'
 import { cleanStudentSettings, type StudentSettings } from './student-settings.js'
@@ -95,8 +96,12 @@ export interface ClubState {
   visit?: { at: number; left: boolean; seenAt?: number; awayAt?: number }
   /** 发了牌、还没收到结果的那一局（插件停了、断线以后去学校查）。 */
   playing?: { gameId: number; date: string; at: number }
+  /** 没等到结果、她已经在打下一局了的那几局：也去学校查。 */
+  awaiting?: { gameId: number; date: string; at: number }[]
   /** 最近 7 天里由插件或学校代出的那几手：告诉过没有，看告知记录。 */
   proxied?: ProxyMove[]
+  /** 最近几局她的每一手是谁交的（她自己，还是插件替她出的）：发出去之前先记（sent-moves.ts）。 */
+  sent?: SentGame[]
 }
 
 export interface SquareState {
