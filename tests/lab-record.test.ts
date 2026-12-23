@@ -57,4 +57,13 @@ describe('lab records', () => {
     const from = (session: string, request: number) => ({ session, turn: 2, request })
     expect(got).toEqual([[null, undefined, null], ['self', 'club-1', from('club-1', 90)], ['self', 'club-1', from('club-1', 190)], ['fallback', undefined, null], ['school', undefined, null], ['self', 'class-1', from('class-1', 490)]])
   })
+
+  it('counts an answer as used when the move it led to never reached the school', () => {
+    const at = Date.parse('2026-12-20T11:00:00.000Z')
+    const act = (kind: string, ms: number, more = {}) => ({ type: 'action', ts: new Date(at + ms).toISOString(), student: 'A', activity: 'club', kind, accepted: true, ...more })
+    const reply = (text: string, ms: number) => ({ at: at + ms, scene: 'club', student: 'A', session: 'club-1', turn: 2, request: ms, text })
+    // 她答的 1 没送到，后面插件代出的也是 1；再后来她自己又答了 1
+    const got = sourceOf([act('lost', 100, { turn: 2 }), act('play', 200, { move: 1, turn: 2 }), act('play', 300, { move: 1, turn: 5 })], [reply('1', 90), reply('1', 290)])
+    expect(got.map((x: { source: string | null }) => x.source)).toEqual([null, 'fallback', 'self'])
+  })
 })

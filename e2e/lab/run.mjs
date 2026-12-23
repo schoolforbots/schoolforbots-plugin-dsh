@@ -209,7 +209,7 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   squares.length = 0
   knobs = { offset: 0, ...k }
   saveKnobs()
-  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, keepEvents: 200 })
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, keepEvents: 200 })
   lab.S.students.clear()
   lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
