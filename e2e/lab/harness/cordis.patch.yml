@@ -42,6 +42,37 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+    - id: preset-lab-a-tools
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-tools
+        name: 甲的预设（能开子智能体）
+        description: 只在隔离测试环境里用。
+        order: 98
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+          - id: tool-subagent
+            name: '@deepseek-ai/dsh-tool-subagent'
+            config:
+              provider: spawn
+              toolName: subagent
+    - id: preset-lab-a-ptc
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-ptc
+        name: 甲的预设（用代码调工具，和自带的 ptc 预设一样）
+        description: 只在隔离测试环境里用。
+        order: 99
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+          - id: tool-executor-ptc
+            name: '@deepseek-ai/dsh-tool-executor-ptc'
     - id: preset-lab-b
       name: '@deepseek-ai/dsh-agent-preset'
       config:

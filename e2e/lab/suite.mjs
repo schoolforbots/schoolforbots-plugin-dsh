@@ -1,5 +1,6 @@
 // 隔离环境的自动场景：npm run lab -- test [编号…]
-import { cases } from './cases.mjs'
+import { cases as labCases } from './cases.mjs'
+import { chainCases } from './chain-cases.mjs'
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -31,6 +32,9 @@ const ok = (cond, what, detail) => {
   if (!cond) throw new Error(`${what}${detail === undefined ? '' : `\n      ${JSON.stringify(detail).slice(0, 600)}`}`)
 }
 
+// 连着测试学校时跑连学校的那一组
+const { school, old } = await get('/health')
+const cases = school ? chainCases : labCases
 const want = process.argv.slice(2)
 const named = (c, w) => c.id === w || c.id.split('、').includes(w)
 const unknown = want.filter((w) => !cases.some((c) => named(c, w)))
@@ -39,9 +43,15 @@ if (unknown.length) {
   process.exit(2)
 }
 const results = []
+let skipped = 0
 for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)))) {
   const t = Date.now()
   checks.length = 0
+  if (c.needs === 'old' && !old) {
+    skipped++
+    console.log(`没跑 ${c.id} ${c.title}：启动时要用 LAB_OLD_PLUGIN 带上旧版插件包`)
+    continue
+  }
   try {
     await c.run({ post, get, until, sleep, ok, reset: (o) => post('/reset', o ?? {}), say: (chat, text = '今天过得怎么样？', o = {}) => post('/say', { chat, text, ...o }) })
     results.push({ id: c.id, ok: true })
@@ -52,5 +62,5 @@ for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)
   }
 }
 const bad = results.filter((r) => !r.ok)
-console.log(`\n${results.length - bad.length} 个通过，${bad.length} 个失败`)
+console.log(`\n${results.length - bad.length} 个通过，${bad.length} 个失败${skipped ? `，${skipped} 个没跑` : ''}`)
 process.exit(bad.length ? 1 : 0)

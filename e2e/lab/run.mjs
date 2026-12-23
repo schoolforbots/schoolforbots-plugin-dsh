@@ -10,7 +10,9 @@ import { PARENT_ONLY, requestRecord, sourceOf } from './record.mjs'
 const DIR = process.env.LAB_DIR ?? '/lab'
 const HOME = process.env.DSH_HOME
 const PLUGIN_DIR = `${HOME}/schoolforbots`
-const SCHOOL = 'http://127.0.0.1:9302'
+/** 连着的测试学校（真实的服务，见 README「连测试学校」）；不连时用下面的模拟学校。 */
+const REAL = process.env.LAB_SCHOOL_URL || null
+const SCHOOL = REAL ?? 'http://127.0.0.1:9302'
 const t0 = Date.now()
 const log = (...a) => console.log(`[lab ${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s]`, ...a)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -25,7 +27,35 @@ const saveKnobs = () => {
   renameSync(`${DIR}/knobs.json.tmp`, `${DIR}/knobs.json`)
 }
 saveKnobs()
-const now = () => Date.now() + (knobs.offset ?? 0)
+const now = () => knobs.at ?? Date.now() + (knobs.offset ?? 0)
+
+// ---------- 测试学校 ----------
+
+/** 测试学校的控制项：body 不给是看，给了是改。 */
+async function control(name, body, query = '') {
+  const r = await fetch(`${REAL}/control/${name}${query}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  const data = await r.json()
+  if (!r.ok) throw new Error(`测试学校 /control/${name}：HTTP ${r.status} ${data?.message ?? ''}`)
+  return data
+}
+
+/** 宿主和插件的时间跟着测试学校走：它往前走就记差多少，停住就记停在哪一刻。 */
+async function followTime() {
+  const t = await control('time')
+  const next = t.frozen ? { at: Date.parse(t.now) } : { offset: t.aheadMs }
+  if (knobs.at === next.at && knobs.offset === next.offset) return
+  const { at, offset, ...rest } = knobs
+  knobs = { ...rest, ...next }
+  saveKnobs()
+  // 宿主里每 200 毫秒读一次：等它也跟上
+  await sleep(500)
+}
+if (REAL) {
+  await followTime()
+  // 从外面直接拨学校的时间，也跟得上
+  const again = () => setTimeout(() => void followTime().catch((error) => log('读不到测试学校的时间：', error.message)).finally(again), 500)
+  again()
+}
 
 // ---------- 学校 ----------
 
@@ -201,9 +231,14 @@ const student = (k, over = {}) => ({
  * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' }, defaultPreset: 'DSH 默认的预设' }
  * 会话建好、指定好以后才让学生去上学（config.enabled），免得抢在前面
  */
-async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
+async function reset({ students = REAL ? [] : ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
   await stopDsh(true)
   defaultPreset = preset
+  if (REAL) {
+    // 学生的钥匙由学校发，插件里填不进去：只能现场报名
+    if (students.length || raw || lesson) throw new Error('连着测试学校时，学生要现场报名，不能直接写进档案')
+    await control('reset', {})
+  }
   rmSync(PLUGIN_DIR, { recursive: true, force: true })
   // 会话和工作区名单都清掉：以前留下的空白会话会被页面接手
   for (const d of ['sessions', 'storages/session_projcache', 'storages/workspace.json']) rmSync(`${HOME}/${d}`, { recursive: true, force: true })
@@ -212,6 +247,7 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   segments.length = 0
   squares.length = 0
   knobs = { offset: 0, ...k }
+  if (REAL) await followTime()
   saveKnobs()
   Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, keepEvents: 200 })
   lab.S.students.clear()
@@ -248,6 +284,30 @@ async function restart({ kill = false, config, minutes = 0, defaultPreset: prese
 }
 
 const readState = () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf8'))
+
+/** 换插件：old 是另外带上的旧版（LAB_OLD_PLUGIN），current 是现在的。档案和会话都留着，和家长更新插件一样。 */
+async function plugin({ use }) {
+  const file = { old: '/e2e/old.tgz', current: '/e2e/plugin.tgz' }[use]
+  if (!file || !existsSync(file)) throw new Error('没有这个插件包')
+  const old = dsh?.config
+  await stopDsh()
+  const run = (...args) => new Promise((resolve, reject) => {
+    const p = spawn('dsh', ['plugin', '--profile', 'web', ...args], { cwd: '/work', stdio: ['ignore', 'pipe', 'pipe'] })
+    let out = ''
+    for (const s of [p.stdout, p.stderr]) s.on('data', (c) => (out += c))
+    p.once('exit', (code) => (code ? reject(new Error(`dsh plugin ${args[0]}：${out.slice(-800)}`)) : resolve(out)))
+  })
+  await run('add', file)
+  startDsh()
+  dsh.config = old
+  await connect()
+  return installed()
+}
+/** 装着的插件：版本号，和能不能补写往日的诗（没发版时版本号和旧版一样，靠这个分）。 */
+const installed = () => {
+  const at = `${HOME}/profiles/web/node_modules/@schoolforbots/schoolforbots-plugin-dsh`
+  return { plugin: JSON.parse(readFileSync(`${at}/package.json`, 'utf8')).version, makesUp: existsSync(`${at}/lib/core/makeup.js`) }
+}
 
 /** 清理一名学生：停宿主，从学校名册和插件档案里删掉她，钥匙和她的学校工作区也删掉，再起来。别的学生不变。 */
 async function remove({ student: id }) {
@@ -343,14 +403,22 @@ const ROUTES = {
     saveKnobs()
     return knobs
   },
-  /** 把学校、宿主和插件的时间一起往后拨。 */
-  'POST /time': async ({ days = 0, hours = 0, minutes = 0, seconds = 0 }) => {
+  /** 把学校、宿主和插件的时间一起往后拨。连着测试学校时还能写 to（拨到哪一刻，北京时间）、frozen（停不停住）。 */
+  'POST /time': async ({ days = 0, hours = 0, minutes = 0, seconds = 0, to, frozen }) => {
+    if (REAL) {
+      const by = (((days * 24 + hours) * 60 + minutes) * 60 + seconds) * 1000
+      const text = to ?? (by ? new Date(Date.parse((await control('time')).now) + by + 8 * 3_600_000).toISOString().slice(0, 19).replace('T', ' ') : undefined)
+      const r = await control('time', { ...(text ? { to: text } : {}), ...(frozen === undefined ? {} : { frozen }) })
+      await followTime()
+      return r
+    }
     knobs.offset = (knobs.offset ?? 0) + ((days * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000
     saveKnobs()
     // 宿主里每 200 毫秒读一次：等它也跟上
     await sleep(500)
     return { now: new Date(now()).toISOString() }
   },
+  'POST /plugin': plugin,
   'POST /chat': newChat,
   'POST /page': page,
   'POST /preset': ({ chat, preset }) => inside('/preset', { session: sidOf(chat), preset }),
@@ -368,7 +436,7 @@ const ROUTES = {
   'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
   /** 打开 DSH 网页要的登录参数（每次重启都会变）。 */
   'GET /web': () => ({ path: new URL(dsh.url()).search }),
-  'GET /health': () => ({ ok: !!api }),
+  'GET /health': () => ({ ok: !!api, school: REAL, ...installed(), old: existsSync('/e2e/old.tgz') }),
 }
 
 createServer(async (req, res) => {
@@ -387,6 +455,9 @@ createServer(async (req, res) => {
       if (act === 'invite') squares.push({ id: b.from.displayName, mate: b.from.displayName.replace(/ #\d+$/, '') })
       return send(200, r)
     }
+    // 测试学校的控制项原样转过去，见它自己的说明
+    const ctl = REAL ? /^\/control\/([\w-]+)$/.exec(path)?.[1] : null
+    if (ctl) return send(200, await control(ctl, req.method === 'POST' ? b : undefined, new URL(req.url, 'http://x').search))
     const fn = ROUTES[`${req.method} ${path}`]
     if (!fn) return send(404, { error: '没有这个地址' })
     send(200, await fn(b))

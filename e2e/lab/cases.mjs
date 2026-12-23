@@ -2010,5 +2010,29 @@ export const cases = [
       unseen(c, await c.get('/records'))
     },
   },
+  {
+    id: 'C-补写',
+    title: '在别的会话里补写过一句诗：主会话、上课、斗地主、课后广场的会话各说一次',
+    async run(c) {
+      const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)
+      const LINE = '踏雪归来鬓未霜'
+      const makeups = [{ poemId: 24, index: 4, text: LINE, date: '2026-01-05', title: '《秋夜》', madeUpOn: day, writtenAt: Date.now() - 60_000, sid: 'session-elsewhere' }]
+      const { chats } = await c.reset({ students: ['A'], ...ALL, overrides: { A: { ...CLUB, diary: { summaries: [], notices: [], told: [], clubGames: [], clubTold: [], makeups } } } })
+      await steps(c).chat('A', 2)
+      await everywhere(c)
+      await steps(c).chat('A', 2)
+      const rows = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.ok)
+      const turns = new Map()
+      for (const r of rows) if (r.fresh.some((t) => t.includes('补写了第 4 句') && t.includes(LINE))) turns.set(`${r.session}:${r.turn}`, r)
+      const by = (kind, sid) => [...turns.values()].filter((r) => (sid ? r.session === sid : r.scene === kind && r.session !== chats.A.session))
+      c.ok(by('main', chats.A.session).length === 1, '主会话说一次')
+      for (const kind of ['class', 'club', 'square']) {
+        const each = Map.groupBy(by(kind), (r) => r.session)
+        const all = new Set(rows.filter((r) => r.scene === kind).map((r) => r.session))
+        c.ok(all.size > 0 && each.size === all.size && [...each.values()].every((x) => x.length === 1), `${kind}：每个会话说一次`, [[...all], [...each].map(([sid, x]) => [sid, x.length])])
+      }
+      unseen(c, await c.get('/records'))
+    },
+  },
   ...CUT,
 ]
