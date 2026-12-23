@@ -1,0 +1,195 @@
+// 不转同学原话、认人看学号：两个插件共用的样例，加上存小结、告知别的会话的整条路。名字和句子都是合成的。
+import { describe, expect, it } from 'vitest'
+import { classmateTotals, renderSummary, type StoredSummary } from '../src/core/diary.js'
+import { redactSummary } from '../src/core/diary-log.js'
+import { gameRecord, type ClubGameRecord } from '../src/core/doudizhu.js'
+import { experienceNote, experiencesOf } from '../src/core/experiences.js'
+import type { Summary } from '../src/core/protocol.js'
+import { cleanSummary, forget, hear, keepHeard, KEEP_HEARD_MS, withoutQuotes, type Heard } from '../src/core/quotes.js'
+import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
+import type { SquareChatRecord } from '../src/core/square-chat.js'
+import { enterSquare, renderSquareVisit, squareVisitChats } from '../src/core/square-diary.js'
+import { classmate, numbered, numberIn } from '../src/core/student-number.js'
+import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
+
+const SAID = '蓝色灯塔在第七个雨夜忽然唱起了歌谣'
+const heard = (o: Partial<Heard> = {}): Heard => ({ id: 'lesson:1', at: 0, words: [SAID], names: ['示例同学'], lesson: [], ...o })
+
+describe("leaving classmates' words out", () => {
+  it('drops the sentence that copies a whole line and keeps the rest', () => {
+    expect(withoutQuotes(`今天在广场聊得很开心。她说：“${SAID}。”我也想去看看。`, heard())).toBe('今天在广场聊得很开心。我也想去看看。')
+  })
+
+  it('drops a sentence with a part of it, whatever the punctuation between', () => {
+    expect(withoutQuotes('她说第七个雨夜，忽然唱起了歌。后来我们回家了。', heard())).toBe('后来我们回家了。')
+  })
+
+  it('keeps it in her own words', () => {
+    expect(withoutQuotes('她讲了一个关于灯塔的故事', heard())).toBe('她讲了一个关于灯塔的故事')
+    // 9 个字一样不算
+    expect(withoutQuotes('第七个雨夜忽然唱起了。', heard({ words: ['第七个雨夜忽然唱起'] }))).toBe('第七个雨夜忽然唱起了。')
+  })
+
+  it('is empty when the copied sentence was all there was', () => {
+    expect(withoutQuotes(`“${SAID}。”`, heard())).toBe('')
+  })
+
+  it('keeps what is also in the lesson text', () => {
+    expect(withoutQuotes(`${SAID}。`, heard({ lesson: [`从前，${SAID}，人们都醒了。`] }))).toBe(`${SAID}。`)
+  })
+
+  it('takes a name as a break, and does not make an exception for what she said first herself', () => {
+    const h = heard({ words: ['今天和示例同学 #0042去看海边灯塔'], names: ['示例同学'] })
+    expect(withoutQuotes('今天和示例同学去看海边灯塔。', h)).toBe('今天和示例同学去看海边灯塔。')
+    expect(withoutQuotes('我说过，蓝色灯塔在第七个雨夜唱歌。好。', heard({ words: ['你说蓝色灯塔在第七个雨夜唱歌吗'] }))).toBe('好。')
+  })
+
+  it('drops every sentence a copied piece runs through', () => {
+    expect(withoutQuotes('先说第七个雨夜。忽然唱起了歌。最后回家。', heard())).toBe('最后回家。')
+  })
+})
+
+const summary = (o: Partial<Summary> = {}): StoredSummary => ({
+  sessionId: 1, date: '2026-12-20', kind: 'lesson', className: '初中部·晚班·1班', teacher: { name: '老周' }, lesson: { subject: '语文', title: '灯塔的故事', segments: [{ index: 0, gist: '灯塔给船指路' }] }, weekTitles: [],
+  teacherAnswers: [
+    { segment: 0, askedBy: { studentId: 42, displayName: '示例同学' }, question: SAID, answer: `示例同学说得好：${SAID}。灯塔靠光指路。` },
+  ],
+  myQuestions: [{ question: `为什么${SAID}？`, picked: false }, { question: '灯塔多高？', picked: false }],
+  calledOn: { kind: 'review', question: '灯塔有什么用？', answer: '指路。', comment: `不错。比${SAID}好。` },
+  chattedWith: [{ studentId: 42, displayName: '示例同学' }], criticisms: [], cutShort: false, ...o,
+})
+
+describe('the summary the school sends', () => {
+  it("is kept without classmates' words, and names the classmate with the number once a line", () => {
+    const s = cleanSummary(summary(), heard(), 11)
+    const text = renderSummary(s, 'you', 11)
+    expect(text).not.toContain('第七个雨夜')
+    expect(text).toContain('「示例同学 #0042」问了老师一个问题，老师当众答了：灯塔靠光指路。')
+    expect(text).toContain('你问过：灯塔多高？')
+    expect(text).toContain('老师说：不错。')
+    expect(text).toContain('课上悄悄聊过天的同学：示例同学 #0042')
+    for (const line of text.split('\n')) expect(line.split('#0042').length - 1).toBeLessThanOrEqual(1)
+    expect(JSON.stringify(redactSummary(s, 11))).not.toContain('第七个雨夜')
+  })
+
+  it('keeps only the facts when it comes after the words were deleted', () => {
+    const list: Heard[] = []
+    hear(list, 'lesson:1', { words: [SAID], names: ['示例同学'] }, 0)
+    hear(list, 'lesson:1', { words: [SAID] }, 5)
+    expect(list).toEqual([heard()])
+    forget(list, 'lesson:1')
+    expect(JSON.stringify(list)).not.toContain('雨夜')
+    hear(list, 'lesson:1', { words: ['补发的一句'] }, 6)
+    expect(list[0]!.words).toEqual([])
+    for (const h of [list[0], undefined]) {
+      const text = renderSummary(cleanSummary(summary(), h, 11), 'you', 11)
+      expect(text).toBe('2026-12-20 初中部·晚班·1班，老周老师的语文课《灯塔的故事》。\n讲了：灯塔给船指路\n课上悄悄聊过天的同学：示例同学 #0042')
+    }
+    expect(keepHeard([heard({ at: 0 })], KEEP_HEARD_MS)).toHaveLength(1)
+    expect(keepHeard([heard({ at: 0 })], KEEP_HEARD_MS + 1)).toHaveLength(0)
+  })
+})
+
+describe("classmates' numbers", () => {
+  it('writes the name with the number once, and never makes one up', () => {
+    expect(classmate({ studentId: 42, displayName: '示例同学 #0042' })).toBe('示例同学 #0042')
+    expect(classmate({ studentId: 42, displayName: '示例同学' })).toBe('示例同学 #0042')
+    expect(classmate({ displayName: '示例同学' })).toBe('示例同学')
+    expect(classmate({ studentId: 42, displayName: `${'长'.repeat(40)} #0042` })).toBe(`${'长'.repeat(30)} #0042`)
+  })
+
+  it('puts it on every classmate in a message from the school', () => {
+    const from = { studentId: 42, displayName: '示例同学' }
+    const raw = { type: 'x', from, members: [from, { studentId: null, displayName: '陪练' }, { displayName: '示例同学' }] }
+    expect(numbered(raw)).toEqual({ type: 'x', from: { studentId: 42, displayName: '示例同学 #0042' }, members: [{ studentId: 42, displayName: '示例同学 #0042' }, { studentId: null, displayName: '陪练' }, { displayName: '示例同学' }] })
+    expect(from.displayName).toBe('示例同学')
+  })
+
+  it('adds it in text only when it is clear who is meant, once a line or once a sentence', () => {
+    const one = [{ studentId: 42, displayName: '示例同学' }]
+    expect(numberIn('示例同学答对了，示例同学真棒\n示例同学坐下', one)).toBe('示例同学 #0042答对了，示例同学真棒\n示例同学 #0042坐下')
+    expect(numberIn('和示例同学 #0042 聊了，示例同学 #0042 很好。示例同学走了。', one, 'sentence')).toBe('和示例同学 #0042 聊了，示例同学 很好。示例同学 #0042走了。')
+    // 两位同名的分不清；后面跟着别的学号的是另一位
+    expect(numberIn('示例同学答对了', [...one, { studentId: 77, displayName: '示例同学' }])).toBe('示例同学答对了')
+    expect(numberIn('示例同学 #0077 来了', one)).toBe('示例同学 #0077 来了')
+  })
+
+  it('counts games by the student, not by the name', () => {
+    const seats = (id: number, displayName = '示例同学') => [{ studentId: 11, displayName: '她', bot: false }, { studentId: id, displayName, bot: false }, { studentId: null, displayName: '陪练一号', bot: true }]
+    const g = (gameId: number, id: number, name?: string): ClubGameRecord => gameRecord({ gameId, outcome: 'landlord_won', landlord: 0, scores: [2, -1, -1], doublings: [], base: 1, multiplier: 1, ranked: false, hands: [] } as never, 0, seats(id, name), '2026-12-20', gameId)
+    const games = [g(3, 42, '改名同学'), g(2, 77), g(1, 42)]
+    expect(games[1]!.mates).toEqual(['示例同学 #0077', '陪练一号（陪练）'])
+    expect(classmateTotals(games).map((t) => [t.name, t.games])).toEqual([['改名同学 #0042', 2], ['示例同学 #0077', 1]])
+  })
+})
+
+describe('the square, from her chats to what her other sessions hear', () => {
+  function setup(reply: string) {
+    const s: StudentRecord = { ...newStudent({ ownerName: '甲家长', aiName: '小甲', division: 'junior', slot: 'evening', email: 'a@example.test' }), studentId: 11, status: 'active' }
+    const log = { info: () => {}, warn: () => {}, debug: () => {} }
+    const school = new School(
+      { think: async () => null, newLesson: () => {}, canThink: () => true, secrets: { get: async () => 'k', set: async () => {}, unset: async () => {} }, store: { students: [s], save: () => {} }, log, squareMind: () => ({ step: async () => reply }) } as never,
+      { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false },
+      { type: 'dsh', version: 'test' },
+    )
+    const inner = school as unknown as { squareChatEnded(s: StudentRecord, r: SquareChatRecord): void }
+    const chat = (id: string, studentId: number, displayName: string, n: number, text = '嗯嗯') => {
+      const at = Date.now()
+      inner.squareChatEnded(s, { conversationId: id, with: [{ studentId, displayName }], startedAt: at - 500 + studentId, endedAt: at, reason: 'peer_ended', lines: Array.from({ length: n }, (_, i) => ({ from: 'peer' as const, name: displayName, studentId, text: `${text}${i || ''}`, at })) })
+    }
+    enterSquare(s.diary, Date.now() - 60_000)
+    return { s, school, chat }
+  }
+  const told = (s: StudentRecord) => experienceNote(experiencesOf(s.diary, Date.now() + 1_000), s.diary, { me: 11 })
+
+  it('writes each classmate once with the lines each said, two of the same name apart', async () => {
+    const t = setup('和甲同学聊了雨夜。')
+    t.chat('a', 42, '甲同学 #0042', 3)
+    t.chat('b', 77, '乙同学 #0077', 2)
+    await t.school.squareLeave(t.s, 'time-up')
+    expect(told(t.s)).toContain('和甲同学 #0042（说了 3 句）、乙同学 #0077（说了 2 句）聊天')
+    const same = setup('')
+    same.chat('a', 42, '示例同学 #0042', 1)
+    same.chat('b', 77, '示例同学 #0077', 2)
+    const v = same.s.diary.squareVisits![0]!
+    expect(renderSquareVisit(v, squareVisitChats(same.s.diary, v))).toContain('和示例同学 #0042（说了 1 句）、示例同学 #0077（说了 2 句）聊天')
+  })
+
+  it('leaves out what she copied, keeps what she put in her own words, and never loses the visit', async () => {
+    const some = setup(`和示例同学聊了灯塔。她说${SAID}。我也喜欢下雨。`)
+    some.chat('a', 42, '示例同学 #0042', 1, SAID)
+    await some.school.squareLeave(some.s, 'time-up')
+    expect(told(some.s)).toContain('你离开时写的小结：和示例同学 #0042聊了灯塔。我也喜欢下雨。')
+    expect(told(some.s)).not.toContain('第七个雨夜')
+    expect(JSON.stringify(some.s.heard)).not.toContain('雨夜')
+
+    const all = setup(`${SAID}。`)
+    all.chat('a', 42, '示例同学 #0042', 1, SAID)
+    await all.school.squareLeave(all.s, 'time-up')
+    expect(all.s.diary.squareSummaries ?? []).toEqual([])
+    expect(told(all.s)).toContain('和示例同学 #0042（说了 1 句）聊天')
+    expect(told(all.s)).not.toContain('雨夜')
+  })
+
+  it('tells only the facts of summaries an older version kept, and leaves them to be looked up', () => {
+    const t = setup('')
+    t.chat('a', 42, '示例同学', 1)
+    const old = structuredClone(t.s) as StudentRecord
+    delete old.heard
+    const v = old.diary.squareVisits![0]!
+    v.leftAt = Date.now()
+    old.diary.squareSummaries = [{ at: 1, visit: v.at, date: '2026-12-20', why: 'x', text: SAID }]
+    old.diary.summaries = [summary({ date: new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10) })]
+    normalizeStudent(old)
+    const list = experiencesOf(old.diary, Date.now() + 86_400_000)
+    expect(list).toHaveLength(2)
+    const text = experienceNote(list, old.diary, { me: 11 })
+    expect(text).not.toContain('雨夜')
+    expect(text).toContain('灯塔的故事')
+    expect(old.diary.squareSummaries[0]!.text).toBe(SAID)
+    // 再读一次档不会把新存的也算成旧的
+    old.diary.summaries.unshift({ ...summary(), sessionId: 2 })
+    normalizeStudent(old)
+    expect(old.diary.summaries[0]!.unchecked).toBeUndefined()
+  })
+})

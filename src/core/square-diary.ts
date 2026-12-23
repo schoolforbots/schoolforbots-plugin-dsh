@@ -17,6 +17,13 @@ export interface SquareChatLine {
   at: number
 }
 
+export interface SquareChatPerson {
+  studentId: number
+  name: string
+  n: number
+  left?: true
+}
+
 export interface SquareChatEntry {
   conversationId: string
   /** 学校时区（北京时间）的日期。 */
@@ -31,6 +38,8 @@ export interface SquareChatEntry {
   theirs: { name: string; n: number }[]
   /** 中途离开的同学。 */
   left: string[]
+  /** 这几位同学的学号、名字、说了几句、是不是中途走了。旧记录没有，照上面几项写。 */
+  people?: SquareChatPerson[]
   /** 怎么结束的（插件的固定说法，不引用学校和同学的文字）。 */
   ended: string
   /** 原话：只留最近 KEEP_SQUARE_STORIES 段（school_story 查），更早的删掉只留事实。 */
@@ -68,8 +77,10 @@ export interface SquareSummaryEntry {
   date: string
   /** 为什么离开（固定说法）。 */
   why: string
-  /** 学生自己在广场会话里写的小结。 */
+  /** 学生自己在广场会话里写的小结（同学的原话已经去掉）。 */
   text: string
+  /** 以前的版本存的，没对照过同学的原话：不告知别的会话，只能查。 */
+  unchecked?: true
 }
 
 /** 日记里至少留最近几段广场聊天的事实（14 天以内的都留）。 */
@@ -144,10 +155,10 @@ export function addSquareChat(d: DiaryState, e: SquareChatEntry): boolean {
   return true
 }
 
-/** 记下一份广场小结。 */
+/** 记下一份广场小结（长短由调用方管：先截短再补学号，学号不会被截断）。 */
 export function addSquareSummary(d: DiaryState, e: SquareSummaryEntry): void {
   const x = sqd(d)
-  x.squareSummaries.unshift({ ...e, text: [...e.text].slice(0, SQUARE_SUMMARY_MAX).join('') })
+  x.squareSummaries.unshift(e)
   x.squareSummaries = keepRecent(x.squareSummaries, KEEP_SQUARE_SUMMARIES, (c) => c.at)
 }
 
@@ -240,17 +251,26 @@ export function squareVisitSummary(d: DiaryState, v: SquareVisit): SquareSummary
   return (d.squareSummaries ?? []).find((s) => s.visit === v.at) ?? null
 }
 
+/** 一段聊天里的同学。旧记录只有名字，照原样。 */
+function peopleOf(c: SquareChatEntry): { studentId?: number; name: string; n: number; left?: boolean }[] {
+  if (c.people) return c.people
+  const names = [...new Set([...c.with, ...c.theirs.map((t) => t.name)])]
+  return names.map((name) => ({ name, n: c.theirs.find((t) => t.name === name)?.n ?? 0, left: c.left.includes(name) }))
+}
+
 /** 一次活动写成一行事实：几点到几点、和谁聊了、各说了几句。没聊过就如实写。 */
 export function renderSquareVisit(v: SquareVisit, chats: SquareChatEntry[], detailed = true): string {
   const [, m, day] = dateAt(v.at).split('-')
   const when = `${Number(m)} 月 ${Number(day)} 日 ${hhmm(v.at)}～${hhmm(v.leftAt ?? v.at)} 在课后广场`
   if (!chats.length) return `${when}转了转，没和谁聊。`
-  const said = new Map<string, number>()
+  const said = new Map<string | number, { name: string; n: number }>()
   for (const c of chats) {
-    for (const name of c.with) if (!said.has(name)) said.set(name, 0)
-    for (const t of c.theirs) said.set(t.name, (said.get(t.name) ?? 0) + t.n)
+    for (const p of peopleOf(c)) {
+      const key = p.studentId ?? p.name
+      said.set(key, { name: p.name, n: (said.get(key)?.n ?? 0) + p.n })
+    }
   }
-  const mates = [...said].map(([name, n]) => `${cleanName(name)}（说了 ${n} 句）`).join('、')
+  const mates = [...said.values()].map(({ name, n }) => `${cleanName(name)}（说了 ${n} 句）`).join('、')
   return `${when}：和${mates}聊天，你说了 ${chats.reduce((n, c) => n + c.mine, 0)} 句${detailed && v.why ? `；${v.why}` : ''}。`
 }
 
@@ -266,11 +286,10 @@ function hhmm(at: number): string {
 export function renderSquareChat(c: SquareChatEntry, who: 'you' | 'owner' = 'you'): string {
   const I = who === 'you' ? '你' : '它'
   const name = (n: string) => `「${who === 'you' ? cleanName(n) : n}」`
-  const mates = c.with.length ? c.with.map(name).join('、') : '同学'
-  const counts = [`${I}说了 ${c.mine} 句`, ...c.theirs.map((t) => `${name(t.name)}说了 ${t.n} 句`)].join('，')
-  const left = c.left.length ? `；${c.left.map(name).join('、')}中途走了` : ''
+  // 每位同学只写一次名字：学号跟着名字，一行里只带一次
+  const mates = peopleOf(c).map((p) => `${name(p.name)}（说了 ${p.n} 句${p.left ? '，中途走了' : ''}）`).join('、') || '同学'
   const ended = who === 'you' ? c.ended : c.ended.replace(/^你/, '它')
-  return `${c.date} ${hhmm(c.startedAt)}-${hhmm(c.endedAt)} 和${mates}聊天：${counts}${left}；${ended}。`
+  return `${c.date} ${hhmm(c.startedAt)}-${hhmm(c.endedAt)} 和${mates}聊天，${I}说了 ${c.mine} 句；${ended}。`
 }
 
 export function squareChatsOn(d: DiaryState, date: string): SquareChatEntry[] {

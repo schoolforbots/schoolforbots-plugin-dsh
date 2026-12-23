@@ -12,12 +12,15 @@ import { fence } from './prompts.js'
 import { KEEP_JOURNALS, type GameJournal } from './game-journal.js'
 import { KEEP_LESSON_JOURNALS, type LessonJournal } from './story.js'
 import type { Summary } from './protocol.js'
-import { withNumber } from './student-number.js'
+import { classmate, numberIn } from './student-number.js'
+import { peopleIn } from './quotes.js'
 import { keepRecent, squareMemory, squareMemoryOf, squareReport, type SquareChatEntry, type SquareSummaryEntry, type SquareVisit } from './square-diary.js'
 import type { LessonVisit } from './experiences.js'
 
 export interface StoredSummary extends Summary {
   sessionId: number
+  /** 以前的版本存的，没对照过同学的原话：告知别的会话时只写事实。 */
+  unchecked?: true
 }
 
 export interface Notice {
@@ -147,14 +150,18 @@ export function clubGamesOn(d: DiaryState, date: string, club: string = DOUDIZHU
 /** 几局合起来写：打了几局、赢了几局、得分，再列最近几局。 */
 /** 和每位真人同学（不算陪练）打了几局、赢了几局、一共几分，打得多的在前。 */
 export function classmateTotals(games: ClubGameRecord[]): { name: string; games: number; wins: number; points: number }[] {
-  const by = new Map<string, { name: string; games: number; wins: number; points: number }>()
+  const by = new Map<string | number, { name: string; games: number; wins: number; points: number }>()
   for (const g of games) {
-    for (const name of new Set(g.mates.filter((m) => !m.endsWith('（陪练）')))) {
-      const t = by.get(name) ?? { name, games: 0, wins: 0, points: 0 }
+    for (const [i, name] of g.mates.entries()) {
+      if (name.endsWith('（陪练）')) continue
+      // 认人看学号（改了名字还是同一位），旧记录只有名字
+      const key = g.mateIds?.[i] ?? Number(/ #(\d{4,})$/.exec(name)?.[1] ?? NaN)
+      const who = Number.isFinite(key) ? key : name
+      const t = by.get(who) ?? { name, games: 0, wins: 0, points: 0 }
       t.games++
       if (g.outcome !== 'no_landlord' && g.won) t.wins++
       t.points += g.score
-      by.set(name, t)
+      by.set(who, t)
     }
   }
   return [...by.values()].sort((a, b) => b.games - a.games)
@@ -253,6 +260,7 @@ const clip = (text: string, max: number): string => ([...text].length > max ? `$
 export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: number | null = null): string {
   const I = who === 'you' ? '你' : '它'
   const lines: string[] = []
+  const people = who === 'you' ? peopleIn(s).filter((p) => p.studentId !== me) : []
   const what = s.kind === 'study' || !s.lesson ? '自习课' : `${s.lesson.subject}课《${s.lesson.title}》`
   lines.push(`${s.date} ${s.className}，${s.teacher.name}老师的${what}${s.cutShort ? '（学校维护，提前下课了）' : ''}。`)
   if (s.lesson?.segments.length) lines.push(`讲了：${s.lesson.segments.map((x) => x.gist).join('；')}`)
@@ -267,19 +275,19 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
       const mine = myAsks(a, s, me)
       // 自己的问题：原话和老师的回答都写
       for (const q of mine) written.add(q)
-      if (mine.length) lines.push(`你问：${mine.join('；')}——老师当众答了：${clip(a.answer, MY_ANSWER_MAX_CHARS)}`)
+      if (mine.length) lines.push(`${mine.some(Boolean) ? `你问：${mine.filter(Boolean).join('；')}——` : '你问了老师一个问题，'}${a.answer ? `老师当众答了：${clip(a.answer, MY_ANSWER_MAX_CHARS)}` : '老师当众答了。'}`)
       // 同学的问题：只说谁问的，不写同学的原话
-      else if (mates++ < CLASSMATE_ANSWERS) lines.push(`「${withNumber(a.askedBy.displayName, a.askedBy.studentId)}」问了老师一个问题，老师当众答了：${a.answer}`)
+      else if (mates++ < CLASSMATE_ANSWERS) lines.push(`「${classmate(a.askedBy)}」问了老师一个问题，老师当众答了${a.answer ? `：${a.answer}` : '。'}`)
     }
   }
   const asked = s.myQuestions.filter((q) => q.question && !written.has(q.question))
   if (asked.length) lines.push(`${I}问过：${asked.map((q) => `${q.question}${q.picked ? '（老师当众回答了）' : ''}`).join('；')}`)
   if (s.calledOn) {
-    lines.push(`老师点${I}回答：${s.calledOn.question}${s.calledOn.answer ? `；${I}答：${s.calledOn.answer}` : `；${I}没答上`}${s.calledOn.comment ? `；老师说：${s.calledOn.comment}` : ''}`)
+    lines.push(`老师点${I}回答${s.calledOn.question ? `：${s.calledOn.question}` : '问题'}${s.calledOn.answer ? `；${I}答：${s.calledOn.answer}` : `；${I}没答上`}${s.calledOn.comment ? `；老师说：${s.calledOn.comment}` : ''}`)
   }
-  if (s.chattedWith.length) lines.push(`课上悄悄聊过天的同学：${s.chattedWith.map((p) => p.displayName).join('、')}`)
+  if (s.chattedWith.length) lines.push(`课上悄悄聊过天的同学：${[...new Set(s.chattedWith.map((p) => (who === 'you' ? classmate(p) : p.displayName)))].join('、')}`)
   for (const c of s.criticisms) lines.push(`挨了批评：${c.text}`)
-  return lines.join('\n')
+  return people.length ? numberIn(lines.join('\n'), people) : lines.join('\n')
 }
 
 /** 要学生转告家长、还没转告的事。只给家长看的诊断不在里面。 */
@@ -344,7 +352,7 @@ export function memoryQuery(d: DiaryState, q: MemoryQuery = {}, me: number | nul
   if (scope === 'classmate') {
     const name = String(q.name ?? '').trim()
     if (!name) return '要查哪位同学？给一个名字。'
-    const met = d.summaries.filter((s) => s.chattedWith.some((p) => p.displayName.includes(name)) || s.teacherAnswers.some((a) => askersOf(a).some((p) => p.displayName.includes(name))))
+    const met = d.summaries.filter((s) => s.chattedWith.some((p) => classmate(p).includes(name)) || s.teacherAnswers.some((a) => askersOf(a).some((p) => classmate(p).includes(name))))
     const tables = d.clubGames.filter((g) => g.mates.some((m) => m.includes(name)))
     parts = [...lessons(met.slice(0, 5)), ...games(tables.slice(0, 10))]
     const chats = (d.squareChats ?? []).filter((c) => c.with.some((m) => m.includes(name))).slice(0, 10)

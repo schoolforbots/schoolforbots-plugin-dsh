@@ -93,7 +93,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     teacher: { name: '老周' },
     lesson: { subject: l.subject, title: l.title, segments: l.events.filter((e) => e.event.kind === 'segment').map((e) => ({ index: e.event.index, gist: e.event.gist ?? `第 ${e.event.index} 段` })) },
     weekTitles: [],
-    teacherAnswers: [],
+    teacherAnswers: l.events.filter((e) => e.event.kind === 'qa').map(({ event: q }) => ({ segment: q.segment, askedBy: { studentId: q.studentId, displayName: q.displayName }, question: q.question, answer: q.answer })),
     myQuestions: l.questions.filter((q) => q.studentId === s.studentId).map((q) => ({ question: q.text, picked: false })),
     calledOn: [...l.calls.values()].find((c) => c.studentId === s.studentId) ? { kind: 'review', question: '点名的问题', answer: null, comment: null } : null,
     chattedWith: [...l.chats.values()].filter((c) => c.with === s.studentId && c.replied).map((c) => c.from),
@@ -584,7 +584,12 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     lesson: openLesson,
     segment: ({ index, text, gist }) => classEvent({ kind: 'segment', index, text, ...(gist ? { gist } : {}) }),
     teacher: ({ text }) => classEvent({ kind: 'teacher', text }),
-    event: ({ event }) => classEvent(event),
+    event: ({ event }) => {
+      if (event.kind === 'answer') S.said.push(event.text)
+      if (event.kind === 'qa') S.said.push(event.question)
+      if (event.displayName) S.names.push(event.displayName)
+      return classEvent(event)
+    },
     whisper,
     /** 学校结束一段悄悄话。 */
     chatEnd: ({ to, conversationId, reason = 'timeout' }) => push(conns.class.get(to), { type: 'chat.ended', conversationId, reason }),

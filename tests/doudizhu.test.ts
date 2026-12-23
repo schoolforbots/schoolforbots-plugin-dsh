@@ -17,12 +17,15 @@ describe('turnPrompt', () => {
 
   it('writes what to beat, who is the landlord, the numbered moves and that passing is allowed', () => {
     const p = turnPrompt(playTurn(), rules)
-    expect(p).toContain('地主是下家「小林家的豆豆 #0052」，底分 3')
-    expect(p).toContain('桌上要压的是下家「小林家的豆豆 #0052」出的 对牌（5 5）')
+    expect(p).toContain('地主是下家，底分 3')
+    expect(p).toContain('桌上要压的是下家出的 对牌（5 5）')
     expect(p).toContain('1. 对牌（7 7）')
     expect(p).toContain('3. 对牌（2 2）')
     expect(p).toContain('也可以"不要"')
-    expect(p).toContain('上家「老王家的阿福 #0061」不要')
+    expect(p).toContain('上家不要')
+    // 名字在局面里各写一次，后面只说上家、下家
+    expect(p.split('#0061').length - 1).toBe(1)
+    expect(p.split('#0052').length - 1).toBe(1)
   })
 
   it('tells the model why its last answer was refused', () => {

@@ -134,9 +134,9 @@ describe('what the model is given names each classmate with the number once', ()
       const said = lines.find((l) => l.includes('改名'))!
       expect(said).toBe('「小林家的豆豆」改名叫「小林家的大豆 #0009」了。')
       expect(count(said, 9)).toBe(1)
-      // 之后找她聊天时用的名字：学校给的名字带着学号就接着带
+      // 之后找她聊天时用的名字也带着学号
       const online = (room as unknown as { online: Map<number, string> }).online
-      expect(online.get(9)).toBe(tagged ? '小林家的大豆 #0009' : '小林家的大豆')
+      expect(online.get(9)).toBe('小林家的大豆 #0009')
       room.stop()
     }
   })

@@ -8,6 +8,7 @@ import { DOUDIZHU } from './clubs.js'
 import { clubOf, renderSummary, type DiaryState, type StoredSummary } from './diary.js'
 import { gameBody, type ClubGameRecord } from './doudizhu.js'
 import { fence } from './prompts.js'
+import { tellableSummary } from './quotes.js'
 import { renderSquareVisit, squareVisitChats, squareVisitSummary, type SquareVisit } from './square-diary.js'
 
 /** 结束以后 168 小时以内的主动告知，更早的只能查。 */
@@ -111,11 +112,11 @@ export function renderExperiences(list: Experience[], d: DiaryState, o: { me: nu
         days.set(day, [...(days.get(day) ?? []), e.game])
       }
     } else if (e.kind === 'lesson') {
-      const more = detailed && e.summary ? `\n${renderSummary(e.summary, 'you', o.me)}` : ''
+      const more = detailed && e.summary ? `\n${renderSummary(tellableSummary(e.summary), 'you', o.me)}` : ''
       lines.push({ at: e.endedAt, text: lessonLine(e) + more })
     } else {
       const summary = detailed ? squareVisitSummary(d, e.visit) : null
-      lines.push({ at: e.endedAt, text: renderSquareVisit(e.visit, squareVisitChats(d, e.visit), detailed) + (summary ? `\n你离开时写的小结：${summary.text}` : '') })
+      lines.push({ at: e.endedAt, text: renderSquareVisit(e.visit, squareVisitChats(d, e.visit), detailed) + (summary && !summary.unchecked ? `\n你离开时写的小结：${summary.text}` : '') })
     }
   })
   for (const [day, games] of days) lines.push({ at: Math.max(...games.map((g) => g.at)), text: `${dailyGames(day, games, !!o.toldGameDays?.has(day))}。` })

@@ -77,8 +77,8 @@ describe('Classroom', () => {
     // An older server's event has no askers: the first asker alone.
     room.handle({ type: 'class.event', seq: 3, replayed: false, at: '', event: { kind: 'qa', segment: 2, studentId: 7, displayName: '阿杰家的小鱼', question: '为什么低头？', answer: '想家了。' } })
     const qa = lines.filter((l) => l.includes('老师答'))
-    expect(qa[0]).toContain('「小美家的阿花」问：作者是谁？')
-    expect(qa[0]).toContain('「阿杰家的小鱼」（你）问：这首诗谁写的？')
+    expect(qa[0]).toContain('「小美家的阿花 #0008」问：作者是谁？')
+    expect(qa[0]).toContain('「阿杰家的小鱼 #0007」（你）问：这首诗谁写的？')
     expect(qa[0]).toContain('老师回答了你的问题，你问的是：这首诗谁写的？')
     expect(qa[1]).not.toContain('老师回答了你的问题')
     expect(qa[2]).toContain('老师回答了你的问题，你问的是：为什么低头？')
@@ -148,7 +148,7 @@ describe('Classroom', () => {
 
   it('hands every first whisper to her while she is free, 50 out of 50, and lets her choose not to answer', async () => {
     // 骰子最不利的时候也一样：回不回由她定
-    const t = setup({ random: 0.999, reply: (r) => (r.purpose === 'chat-reply' ? (Number(/同学「示例同学(\d+)」对你说/.exec(r.text)![1]) % 2 ? '[沉默]' : '在的') : null) })
+    const t = setup({ random: 0.999, reply: (r) => (r.purpose === 'chat-reply' ? (Number(/同学「示例同学(\d+) #\d+」对你说/.exec(r.text)![1]) % 2 ? '[沉默]' : '在的') : null) })
     t.room.handle(welcome())
     for (let i = 1; i <= 50; i++) {
       t.room.handle(whisper(i))
@@ -179,7 +179,7 @@ describe('Classroom', () => {
     t.room.handle(whisper(2, '第二位同学的原话'))
     await tick()
     expect(t.thoughts).toHaveLength(1)
-    expect(t.lines.at(-1)).toBe('「示例同学2」悄悄找你说话（插件没有转交给你：你正和别人说悄悄话）')
+    expect(t.lines.at(-1)).toBe('「示例同学2 #0102」悄悄找你说话（插件没有转交给你：你正和别人说悄悄话）')
     expect(t.lines.join('')).not.toContain('第二位同学的原话')
   })
 
@@ -195,7 +195,7 @@ describe('Classroom', () => {
     }
     await ask()
     expect(t.lines).toContain('老师点名问你：灯塔有什么用？（插件没有转交给你）')
-    expect(t.lines).toContain('「示例同学3」悄悄找你说话（插件没有转交给你）')
+    expect(t.lines).toContain('「示例同学3 #0103」悄悄找你说话（插件没有转交给你）')
     t.lines.length = 0
     // 写进她的会话了，没答完就超时、报错；或者答了空的
     for (const value of [{ text: null, reached: true }, { text: '', reached: true }]) {
@@ -203,11 +203,11 @@ describe('Classroom', () => {
       await ask()
     }
     expect(t.lines.filter((l) => l === '老师点名问你：灯塔有什么用？（你没有回答）')).toHaveLength(2)
-    expect(t.lines.filter((l) => l === '「示例同学3」悄悄对你说：在吗（你没有回答）')).toHaveLength(2)
+    expect(t.lines.filter((l) => l === '「示例同学3 #0103」悄悄对你说：在吗（你没有回答）')).toHaveLength(2)
     expect(t.sent).toEqual([])
     t.room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'segment', index: 1, text: '课文' } })
     await tick()
-    expect(t.lines).toContain('（问你要不要找「小美家的阿花」说悄悄话：你没有回答）')
+    expect(t.lines).toContain('（问你要不要找「小美家的阿花 #0008」说悄悄话：你没有回答）')
     expect(t.sent).toEqual([])
   })
 
@@ -231,7 +231,7 @@ describe('Classroom', () => {
     release('在的')
     await tick()
     expect(lines).toContain('老师点名问你：灯塔有什么用？（插件没有转交给你）')
-    expect(lines).toContain('「示例同学2」悄悄找你说话（插件没有转交给你）')
+    expect(lines).toContain('「示例同学2 #0102」悄悄找你说话（插件没有转交给你）')
   })
 
   it('tells the owner when the teacher blocks a line', async () => {

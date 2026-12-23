@@ -32,8 +32,14 @@ const ok = (cond, what, detail) => {
 }
 
 const want = process.argv.slice(2)
+const named = (c, w) => c.id === w || c.id.split('、').includes(w)
+const unknown = want.filter((w) => !cases.some((c) => named(c, w)))
+if (unknown.length) {
+  console.log(`失败：没有这个场景 ${unknown.join(' ')}`)
+  process.exit(2)
+}
 const results = []
-for (const c of cases.filter((x) => !want.length || want.some((w) => x.id.split('、').includes(w)))) {
+for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)))) {
   const t = Date.now()
   checks.length = 0
   try {

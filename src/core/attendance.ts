@@ -66,7 +66,8 @@ export interface AttendanceDeps {
   getKey: () => Promise<string | null>
   /** 每节课开始时调一次：classroom 用的 think、设置等。 */
   classroom: (lesson: LessonWindow) => Omit<ClassroomDeps, 'send'>
-  onSummary: (summary: Summary, sessionId: number) => void
+  /** 返回存下来的那一份（去掉了同学的原话）。 */
+  onSummary: (summary: Summary, sessionId: number) => Summary | void
   onStatus?: (s: AttendanceStatus) => void
   /** 要告诉机器人的主人的事（被顶替、被停课……）。 */
   onAlert?: (text: string) => void
@@ -451,9 +452,9 @@ export class Attendance {
       const r = await this.d.http.summaries(key, 3)
       for (const s of r.summaries.slice().reverse()) {
         if (known.has(s.sessionId)) continue
-        this.d.onSummary(s, s.sessionId)
+        const kept = this.d.onSummary(s, s.sessionId) ?? s
         // 刚下课的这一节：小结一起送进她的上课会话
-        this.room?.takeSummary(s, s.sessionId)
+        this.room?.takeSummary(kept, s.sessionId)
       }
     } catch (error) {
       this.log(`补拉放学小结失败：${(error as Error).message}`)

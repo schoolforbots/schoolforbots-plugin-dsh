@@ -21,7 +21,9 @@
 //   两个人聊、正等对方说时，等对方这一句再道别，对方一直不说就不道别直接离开。
 // - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
 import { clock } from './clock.js'
-import { cleanName, parseSquareReply, squareContext, squareStep, SILENT, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
+import { parseSquareReply, squareContext, squareStep, SILENT, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
+import type { HeardInput } from './quotes.js'
+import { bareName, cleanName, numbered } from './student-number.js'
 import { stepOf, unsaid, UNTOLD, type StepReply } from './turn.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
@@ -38,6 +40,8 @@ export interface SquareLine {
   from: 'me' | 'peer'
   /** 说话人的显示名（自己的是空串）。 */
   name: string
+  /** 说话的同学的学号。 */
+  studentId?: number
   text: string
   at: number
 }
@@ -111,6 +115,8 @@ export interface SquareChatDeps {
   onMissed?: (text: string) => void
   /** 正要发一句话（有结果了给 null）：存下来，重启后知道有一句不确定发出去没有。 */
   onSending?: (text: string | null) => void
+  /** 同学说过的话、同学的名字：存小结时对照用（见 quotes.ts）。 */
+  onHeard?: (x: HeardInput) => void
   /** 这一步在她的哪个会话里想。 */
   onSession?: (session: string) => void
   now?: () => number
@@ -269,7 +275,8 @@ export class SquareChat {
 
   // ---------- 消息 ----------
 
-  handle(msg: SquareServerMessage): void {
+  handle(raw: SquareServerMessage): void {
+    const msg = numbered(raw)
     if (this.stopped) return
     switch (msg.type) {
       case 'welcome':
@@ -372,7 +379,11 @@ export class SquareChat {
       // 断线时别人说的那句还没收到：补上
       const conv = this.conv!
       const li = c.lastIncoming
-      if (li && !conv.lines.some((l) => l.from === 'peer' && l.text === li.text)) conv.lines.push({ from: 'peer', name: li.from?.displayName ?? c.with.displayName, text: li.text, at: this.now() })
+      if (li && !conv.lines.some((l) => l.from === 'peer' && l.text === li.text)) {
+        const from = li.from ?? c.with
+        this.d.onHeard?.({ names: [from.displayName], words: [li.text] })
+        conv.lines.push({ from: 'peer', name: from.displayName, studentId: from.studentId, text: li.text, at: this.now() })
+      }
       if (conv.unsure !== undefined) {
         // 学校不等她说话了：那句发出去了
         if (!c.yourTurn && conv.lines.at(-1)?.from !== 'me') {
@@ -421,7 +432,8 @@ export class SquareChat {
     if (!conv.members.has(from.studentId)) conv.members.set(from.studentId, from)
     this.d.memory.seen.set(from.studentId, from.displayName)
     conv.rounds = round
-    conv.lines.push({ from: 'peer', name: from.displayName, text, at: this.now() })
+    this.d.onHeard?.({ names: [from.displayName], words: [text] })
+    conv.lines.push({ from: 'peer', name: from.displayName, studentId: from.studentId, text, at: this.now() })
     this.wantToSpeak(text)
   }
 
@@ -430,8 +442,8 @@ export class SquareChat {
     const conv = this.conv
     if (!conv) return
     if (conv.members.size <= 1 || this.closing) return this.speakSoon(0)
-    const names = [this.me?.displayName].filter((x): x is string => !!x)
-    const addressed = names.some((n) => text.includes(n))
+    const name = bareName(this.me?.displayName ?? '')
+    const addressed = !!name && text.includes(name)
     if (addressed || this.fresh(conv) >= GROUP_EVERY) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC + this.random() * 4 * SEC)
   }
 
@@ -657,7 +669,7 @@ export class SquareChat {
     try {
       const look = await this.d.send({ type: 'square.look' })
       if (this.stopped || !look.ok || this.conv) return
-      const r = (look.result ?? {}) as Partial<SquareLookResult>
+      const r = numbered(look.result ?? {}) as Partial<SquareLookResult>
       const now = this.now()
       const siblings = new Set(this.d.siblings?.() ?? [])
       const busy = new Set((r.conversations ?? []).flatMap((c) => c.members.map((m) => m.studentId)))
