@@ -12,6 +12,7 @@ import type { SwitchRecord } from '../core/switches.js'
 import type { ToldStore } from '../core/told.js'
 import type { Credentials, Logger } from './host.js'
 import type { GameSessionRecord } from './game-room.js'
+import type { ModelTrouble } from './models.js'
 import type { SquareSessionRecord } from './square-room.js'
 import type { ActivityPlan, OpenedWith } from './opening.js'
 
@@ -55,6 +56,8 @@ export interface PluginState {
   toldSelfAlways?: boolean
   /** 家长确认过真的关掉的开关（core/switches.ts）；没有这一项是旧版本留下的存档。 */
   switches?: SwitchRecord
+  /** 家长填的模型最近出过的问题：什么时候告诉过家长、到什么时候之前不用它（models.ts）。 */
+  modelTroubles?: ModelTrouble[]
 }
 
 export function dshHome(): string {

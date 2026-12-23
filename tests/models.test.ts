@@ -69,6 +69,69 @@ describe('checking a model before using it', () => {
     expect((await m.choose('a', [['deepseek/deepseek-pro', '上课用的模型']])).custom).toBe(false)
     expect(notices).toHaveLength(1)
   })
+
+  describe('after DSH restarts', () => {
+    const PRO: [string, string][] = [['deepseek/deepseek-pro', '上课用的模型']]
+    const sel = { provider: 'deepseek', model: 'deepseek-pro' }
+    /** 档案存在 disk 里；每次 start 是一次重启。 */
+    function machine() {
+      let disk = '[]'
+      let at = 1_800_000_000_000
+      const notices: string[] = []
+      const ctx: Record<string, unknown> = {}
+      catalog(ctx, { deepseek: ['deepseek-pro'] })
+      const start = () => createModels({ ctx: ctx as unknown as DshContext, log, now: () => at, onNotice: (s, t) => notices.push(`${s}：${t}`), load: () => JSON.parse(disk) as never, save: (l) => (disk = JSON.stringify(l)) })
+      return { start, notices, pass: (min: number) => (at += min * 60_000), write: (s: string) => (disk = s), disk: () => JSON.parse(disk) as unknown[] }
+    }
+
+    it('keeps to the default model for the rest of the half hour, and does not remind the parent again within six hours', async () => {
+      const t = machine()
+      t.start().failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      expect(t.notices).toHaveLength(1)
+      t.pass(20)
+      expect((await t.start().choose('a', PRO)).sel).toEqual(DEFAULT)
+      // 别的学生不受影响
+      expect((await t.start().choose('b', PRO)).custom).toBe(true)
+      t.pass(11)
+      const again = t.start()
+      expect((await again.choose('a', PRO)).custom).toBe(true)
+      again.failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      expect((await t.start().choose('a', PRO)).custom).toBe(false)
+      expect(t.notices).toHaveLength(1)
+      t.pass(5 * 60 + 30)
+      t.start().failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      expect(t.notices).toHaveLength(2)
+    })
+
+    it('does not remind again about a model that is not in DSH', async () => {
+      const t = machine()
+      for (let i = 0; i < 3; i++) expect((await t.start().choose('a', [['nope/x', '上课用的模型']])).sel).toEqual(DEFAULT)
+      expect(t.notices).toHaveLength(1)
+    })
+
+    it('keeps nothing for a passing problem, and nothing that has run out', () => {
+      const t = machine()
+      t.start().failed('a', sel, '上课用的模型', 'RATE_LIMIT')
+      expect(t.disk()).toEqual([])
+      t.start().failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      t.pass(7 * 60)
+      t.start().failed('b', sel, '上课用的模型', 'AUTH_FAILED')
+      expect(t.disk()).toMatchObject([{ student: 'b' }])
+    })
+
+    it('starts over when the record makes no sense, or the clock was set back', async () => {
+      const t = machine()
+      for (const bad of ['{}', 'null', '[null, 3, {"student":"a"}]']) {
+        t.write(bad)
+        expect((await t.start().choose('a', PRO)).custom).toBe(true)
+      }
+      t.start().failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      t.pass(-24 * 60)
+      expect((await t.start().choose('a', PRO)).custom).toBe(true)
+      t.start().failed('a', sel, '上课用的模型', 'AUTH_FAILED')
+      expect(t.notices).toHaveLength(2)
+    })
+  })
 })
 
 describe('the table when the club model fails', () => {
