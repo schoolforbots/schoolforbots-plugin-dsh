@@ -76,8 +76,6 @@ export function createOpener(o: OpenerOptions) {
       return {}
     }
   })()
-  /** 打不开的是哪几种会话（都打开了才算恢复）。 */
-  const failing = new Map<string, Set<OpenKind>>()
   const keyOf = (kind: OpenKind, student: string) => `${student}\n${kind}`
   const nameOf = (student: string) => o.nameOf?.(student) ?? { display: student, aiName: student }
 
@@ -198,16 +196,12 @@ export function createOpener(o: OpenerOptions) {
     async guard<T>(kind: OpenKind, student: string, fn: () => Promise<T>): Promise<T> {
       try {
         const r = await fn()
-        const f = failing.get(student)
-        f?.delete(kind)
-        if (!f?.size) alerts.clear('session', student)
+        // 几种活动里还有别的打不开，就还不算恢复（记在提醒里，重启后接着算）
+        alerts.clear('session', student, kind)
         return r
       } catch (error) {
-        const f = failing.get(student) ?? new Set<OpenKind>()
-        f.add(kind)
-        failing.set(student, f)
         const n = nameOf(student)
-        alerts.raise('session', student, `「${n.display}」自己的会话打不开（${KIND_TEXT[kind]}：${whyOf(error)}），先不去；正在打的这一局按规则保底打完。插件每分钟再试一次，能打开了就自动接着去，不用重新报名。`)
+        alerts.raise('session', student, `「${n.display}」自己的会话打不开（${KIND_TEXT[kind]}：${whyOf(error)}），先不去；正在打的这一局按规则保底打完。插件每分钟再试一次，能打开了就自动接着去，不用重新报名。`, kind)
         throw error
       } finally {
         o.onOpened?.()

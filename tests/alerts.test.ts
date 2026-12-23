@@ -117,6 +117,40 @@ describe('reminders for the parent', () => {
     expect(a.of('b')).toEqual([])
   })
 
+  it('waits for every activity that failed, also after a restart, and not for one she no longer attends', () => {
+    const h = setup()
+    let a = h.open()
+    expect(a.raise('session', 'a', '上课打不开', 'class')).toBe(true)
+    expect(a.raise('session', 'a', '广场打不开', 'square')).toBe(false)
+    a = h.open()
+    a.clear('session', 'a', 'club')
+    a.clear('session', 'a', 'square')
+    // 广场好了，上课还没好：不算恢复，说法换成还没好的那种
+    expect(a.of('a').map((x) => x.text)).toEqual(['上课打不开'])
+    expect(a.raise('session', 'a', '上课打不开', 'class')).toBe(false)
+    a.raise('session', 'a', '广场打不开', 'square')
+    a.raise('session', 'b', '广场打不开', 'square')
+    a.raise('persona', 'a', 'x')
+    a = h.open()
+    a.keepOnly('session', (_, kind) => kind !== 'square')
+    expect(a.of('a').map((x) => x.text)).toEqual(['上课打不开', 'x'])
+    expect(a.of('b')).toEqual([])
+    a.clear('session', 'a', 'class')
+    expect(a.raise('session', 'a', '上课打不开', 'class')).toBe(true)
+    expect(a.raise('session', 'b', '广场打不开', 'square')).toBe(true)
+  })
+
+  it('takes a file from before it said which activity: any one that works again counts as put right', () => {
+    const h = setup()
+    h.open().raise('session', 'a', '上课打不开')
+    const a = h.open()
+    a.keepOnly('session', () => false)
+    expect(a.isOpen('session', 'a')).toBe(true)
+    a.clear('session', 'a', 'square')
+    expect(a.isOpen('session', 'a')).toBe(false)
+    expect(a.raise('session', 'a', '上课打不开', 'class')).toBe(true)
+  })
+
   it('keeps its file across restarts and starts clean when the file is damaged', async () => {
     const { writeFileSync } = await import('node:fs')
     const dir = mkdtempSync(join(tmpdir(), 'sfb-alerts-'))

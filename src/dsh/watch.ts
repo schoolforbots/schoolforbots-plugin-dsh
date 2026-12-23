@@ -6,7 +6,7 @@ import { SETTLE_MS, type Alerts } from '../core/alerts.js'
 import { clock } from '../core/clock.js'
 import type { DshContext, Logger } from './host.js'
 import { memoryCheck, type MemoryFindings } from './memory-guard.js'
-import type { Opener } from './opening.js'
+import type { OpenKind, Opener } from './opening.js'
 import type { SchoolPlaces } from './school-place.js'
 import type { AgentPresets, StudentPresets } from './student-preset.js'
 import { service } from './host.js'
@@ -21,6 +21,8 @@ export interface WatchOptions {
   /** 报好名的学生。 */
   students: () => string[]
   nameOf: (student: string) => { display: string; aiName: string } | null
+  /** 她现在参加不参加这种活动（家长的开关）；不给就当成都参加。 */
+  attends?: (student: string, kind: OpenKind) => boolean
   now?: () => number
 }
 
@@ -66,6 +68,8 @@ export function createWatch(o: WatchOptions) {
     review(): void {
       try {
         const students = o.students()
+        // 会话打不开的活动，家长后来不让去了：不会再打开它，不用等它恢复
+        o.alerts.keepOnly('session', (s, kind) => o.attends?.(s, kind as OpenKind) ?? true)
         const m = memory()
         sharedMemory(students, m)
         o.alerts.share('shared-preset', o.presets.groups(students, defaultPreset()))
