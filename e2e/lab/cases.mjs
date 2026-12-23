@@ -277,11 +277,7 @@ const CUT = [
   cutShort('class', '断线', '上课断线直到下课', down('class', 34)),
   cutShort('class', '钥匙', '上课时学校不认钥匙了', rekey('class'), { late: 35 }),
   cutShort('class', '强制结束', '上课时被强制结束，还没下课就回来：接着上，下课才算结束', (c) => c.post('/restart', { kill: true }), { back: true }),
-  cutShort('class', '回来已下课', '上课时被强制结束，回来时已经下课', async (c) => {
-    await c.post('/school/set', UP({ class: false }))
-    await c.post('/restart', { kill: true })
-    await c.post('/time', { minutes: 40 })
-  }),
+  cutShort('class', '回来已下课', '上课时被强制结束，回来时已经下课', (c) => c.post('/restart', { kill: true, minutes: 40 })),
   cutShort('club', '关掉上学', '打牌时家长关掉上学', (c) => c.post('/config', { enabled: false })),
   cutShort('club', '断线', '打牌时断线超过 10 分钟', down('club', 11)),
   cutShort('club', '强制结束太久', '打牌时被强制结束，11 分钟以后还连不上社团', async (c) => {

@@ -230,9 +230,12 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   return { chats: Object.fromEntries(chats) }
 }
 
-async function restart({ kill = false, config } = {}) {
+async function restart({ kill = false, config, minutes = 0 } = {}) {
   const old = dsh?.config
   await stopDsh(kill)
+  // 停着的时候过了这么久
+  knobs.offset = (knobs.offset ?? 0) + minutes * 60_000
+  saveKnobs()
   startDsh(config)
   dsh.config ??= old
   await connect()
