@@ -560,7 +560,8 @@ export const cases = [
       await s.chat('A', 1)
       await c.post('/knobs', { summary: `今天和示例同学聊了会儿。她说：“${SAID.square}。”还说第七个雨夜，忽然唱起了歌。她讲了一个灯塔的故事，我挺喜欢。` })
       await c.post('/time', { minutes: 35 })
-      await s.entered('square', 1, 60_000)
+      // 上课前可能已经进过一次广场又走了：等的是现在在广场上
+      await c.until('在广场上', async () => (await c.get('/school')).connected.square.length > 0, 90_000)
       await c.sleep(500)
       await c.post('/school/invite', { to: 11, from: TWINS[0] })
       await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > 0, 60_000)

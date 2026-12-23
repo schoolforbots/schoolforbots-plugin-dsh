@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { classFrame, clubSessionFrame, squareSessionFrame } from '../src/core/prompts.js'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { newStudent } from '../src/core/students.js'
@@ -32,6 +32,8 @@ describe('the student herself in every school session', () => {
   let notices: string[]
   /** 记忆插件这一步什么也没附。 */
   let forget = false
+  /** 她的上学人设：家长随时会写、会改。 */
+  let school = SCHOOL
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sfb-self-'))
@@ -48,6 +50,7 @@ describe('the student herself in every school session', () => {
     })
     notices = []
     forget = false
+    school = SCHOOL
   })
   afterEach(async () => {
     await dsh.dispose()
@@ -61,14 +64,14 @@ describe('the student herself in every school session', () => {
     const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? 'jingjing', binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: (_s, t) => void notices.push(t), ownPresets: () => ['schoolforbots', 'schoolforbots-club'] })
     const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, onAlert: (a) => void notices.push(a.text) })
     const frames: Record<SessionKind, () => string> = {
-      class: () => classFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
-      club: () => clubSessionFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
-      square: () => squareSessionFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+      class: () => classFrame({ persona: school, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+      club: () => clubSessionFrame({ persona: school, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
+      square: () => squareSessionFrame({ persona: school, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
     }
     // 注入开关关着时，插件自带预设的变量（和 index.ts 一样，只有上学人设和学校说明）
     dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
     dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
-    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], studentPreset: (s) => o.studentPreset ?? presets.resolve(s)?.preset ?? null, notify: (_s, t) => void notices.push(t), alerts: opener.alerts, openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
+    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => school, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], studentPreset: (s) => o.studentPreset ?? presets.resolve(s)?.preset ?? null, notify: (_s, t) => void notices.push(t), alerts: opener.alerts, openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
     const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => presence.check(kind, agent, sid, info)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, opener, checkFrame: checkFrame('class') })
     const game = createGameRoom({
@@ -159,6 +162,20 @@ describe('the student herself in every school session', () => {
     expect(result.why).toContain('没有核实')
     r.presence.observe(sid, [message])
     expect(r.presence.rows('ai1')[0]!).toEqual(result)
+  })
+
+  it('uses a school persona written after the session was opened from her next step on, and shows it to the parent', async () => {
+    school = ''
+    const r = setup()
+    const square = r.square.mindFor('ai1')
+    await square.step({ prompt: '看看广场', context: '', deadline: Date.now() + 5_000 })
+    expect(r.presence.rows('ai1')[0]!.school).toBe('没写')
+    school = SCHOOL
+    expect(r.presence.rows('ai1')[0]!.school).toBe('没写')
+    await square.step({ prompt: '又有人来了', context: '', deadline: Date.now() + 5_000 })
+    await vi.waitFor(() => expect(r.presence.rows('ai1')[0]!.school).toBe('在'))
+    expect(r.presence.rows('ai1')[0]!.prompt).toContain(SCHOOL)
+    expect(dsh.sessions.size).toBe(1)
   })
 
   it('distinguishes memory evidence from unrelated injections in all three session types', async () => {

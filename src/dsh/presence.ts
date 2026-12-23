@@ -174,6 +174,7 @@ export function createPresence(o: PresenceOptions) {
       if (e.kind !== 'main') finish(old)
       if (old.sid === e.sid && old.memorySource === 'memento') e.memorySource = 'memento'
       bySid.delete(old.sid)
+      again.delete(old.sid)
       const shown = shownOf(old)
       if (shown.stepped && e.kind !== 'main') {
         const { prev: _older, ...last } = shown
@@ -205,6 +206,21 @@ export function createPresence(o: PresenceOptions) {
     const name = o.nameOf?.(e.student) ?? e.student
     o.alerts.raiseTogether(lack.map((x) => x.reason), e.student,
       `「${name}」这次${KIND_TEXT[e.kind]}，插件没有核对到${lack.map((x) => x.text).join('，也没有核对到')}。${MAYBE_WRONG}怎么检查：在面板的「学生本人在不在」里看这次会话实际的系统提示词，或者打开这次的会话看记忆插件有没有附上内容；预设不对就在「上课、社团和广场用的预设」里改。${workspaceHint()}`)
+  }
+
+  /** 开着的学校会话：核对时的上学人设，和再核对一次的办法。 */
+  const again = new Map<string, { persona: string; look: () => Promise<PresenceCheck> }>()
+  /** 她又走了一步：上学人设和核对时的不一样了，就重新核对（面板上写的是她现在用着的）。 */
+  const recheck = (e: Entry): void => {
+    const x = again.get(e.sid)
+    const persona = x && o.schoolPersona(e.student)
+    if (!x || persona === undefined || persona === x.persona) return
+    x.persona = persona
+    void x.look().then((check) => {
+      if (bySid.get(e.sid) !== e) return
+      e.check = check
+      save()
+    }, () => {})
   }
 
   const memoryWhy = (e: Entry): string =>
@@ -249,7 +265,7 @@ export function createPresence(o: PresenceOptions) {
         if (landed) o.log.info(`${what}会话 ${sid}：学校的说明在系统提示词最后那一段里`)
         else o.log.info(`${what}会话 ${sid}：学校的说明${r === 'no' ? '被预设压掉了（预设把人设设成了完整的系统提示词）' : '查不出（这个 DSH 读不到组装好的系统提示词）'}，改放进第一条消息`)
       } else o.log.info(`${what}会话 ${sid}：这个 DSH 不能注册系统提示词的段，学校的说明放在第一条消息里`)
-      const check = await checkPresence({
+      const look = () => checkPresence({
         ctx: o.ctx,
         agent,
         ...(info.preset ? { requested: info.preset } : {}),
@@ -259,7 +275,12 @@ export function createPresence(o: PresenceOptions) {
         studentPreset: o.studentPreset?.(info.student) ?? null,
         borrowed: info.excuse === 'borrowed',
       })
+      const checked = o.schoolPersona(info.student)
+      const check = await look()
       put({ kind, student: info.student, sid, at: now(), check, closed: !info.open, ...(info.excuse ? { excuse: info.excuse } : {}) })
+      // 学校说明在系统提示词里的：每一步现读，上学人设开会话以后才写、又改过的，从下一步起就用新的
+      if (landed && info.open) again.set(sid, { persona: checked, look })
+      else again.delete(sid)
       o.log.info(`${what}会话 ${sid}：预设 ${check.preset ?? '（读不到）'}，本人人格${REAL_TEXT[check.real]}，上学人设${SCHOOL_TEXT[check.school]}${check.inMessage ? '（在第一条消息里）' : ''}${check.why ? `（${check.why}）` : ''}`)
       if (check.school === 'no') tell(info.student, 'school', `${what}会话里没带上学生的上学人设（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词。`)
       return landed
@@ -267,6 +288,7 @@ export function createPresence(o: PresenceOptions) {
     observe(sid: string, messages: readonly UserMessage[]): void {
       const e = bySid.get(sid)
       if (!e) return
+      recheck(e)
       if (!e.stepped) {
         e.stepped = true
         delete e.prev
