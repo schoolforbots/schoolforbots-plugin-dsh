@@ -17,6 +17,7 @@
 //   deadline 以后才到的回答作废，不用在后面的手上。
 // - 读不出回答：再问一次；交了不合规则的（illegal_move）：带上 reason 再问一次；还不行交保底动作。
 // - 每一手是谁交的，发出去之前先存盘（sent-moves.ts）；重新连上以后，断线期间补发的、房间状态里记着的那几手也照样核对、照样告诉她。
+// - 交了没等到确认：不交保底，也不重发，断开重连，以学校的记录为准（unheard）。
 // - stale_turn、not_your_turn：丢掉，等下一个 your_turn。同一个 turn 又来一条 your_turn：用新的 deadline，不重复交。
 import { bareName, calledAs, cutText, numbered } from './student-number.js'
 import { clock } from './clock.js'
