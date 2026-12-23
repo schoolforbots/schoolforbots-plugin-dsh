@@ -24,7 +24,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 地址 | 作用 |
 |---|---|
-| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课） |
+| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次） |
 | `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
 | `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |

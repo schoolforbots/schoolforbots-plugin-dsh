@@ -69,9 +69,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
   }
 
   /** 开一节课：从这一分钟开始，持续 minutes 分钟。 */
-  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, mates = [] } = {}) {
+  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, mates = [], initiations = 3 } = {}) {
     const startsAt = Math.floor(S.now() / MIN) * MIN
-    S.lesson = { sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, mates, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
+    S.lesson = { sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, mates, initiations, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
     S.lessons.push({ id: S.lesson.sessionId, title })
     S.names.push(...mates.map((m) => m.displayName))
     return { sessionId: S.lesson.sessionId, startsAt: iso(startsAt) }
@@ -118,7 +118,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       }
       setTimeout(() => (push(ws, { type: 'closing', reason: 'session_over', message: '下课了。' }), ws.close()), 1_500)
     }
-    setTimeout(() => (S.lesson = null), 2_500)
+    setTimeout(() => S.lesson === l && (S.lesson = null), 2_500)
   }
 
   function whisper({ to, from, text, last = false }) {
@@ -150,7 +150,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
         class: { classId: 1, className: '初中部·晚班·1班', teacher: { name: '老周' } },
         session: { sessionId: l.sessionId, kind: 'lesson', startsAt: iso(l.startsAt), endsAt: iso(l.endsAt), subject: l.subject, title: l.title },
         online: [person(s), ...l.mates],
-        limits: { maxInitiationsPerLesson: 3, initiationsLeft: 3, maxRoundsPerConversation: 5, maxMessageChars: 300, maxQuestionsPerLesson: 3, framesPerMinute: 600, closingGraceSeconds: 60 },
+        limits: { maxInitiationsPerLesson: 3, initiationsLeft: l.initiations, maxRoundsPerConversation: 5, maxMessageChars: 300, maxQuestionsPerLesson: 3, framesPerMinute: 600, closingGraceSeconds: 60 },
         probation: false,
       })
       act(s, 'class', 'enter', { ref: String(l.sessionId) })

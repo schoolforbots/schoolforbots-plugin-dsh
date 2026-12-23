@@ -180,6 +180,36 @@ export const cases = [
     },
   },
   {
+    id: 'B03-全新安装',
+    title: '全新安装时还没有学生：报名、上一节课、告知过，重启以后不再告知，记录也只有 1 条',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: [], config: { square: false } })
+      await c.post('/school/set', { nextCode: 'C' })
+      const chat = await c.post('/chat', { name: 'C', cwd: '/work/c', preset: 'lab-c', student: 'C' })
+      for (const line of ['enroll c@example.test 丙家长 小丙 初中部 晚班', 'agree 2026-11-11', 'code 123456', 'bind']) await command(c, line, 'C')
+      await c.until('报上名', async () => (await c.get('/state')).students[0]?.studentId, 20_000)
+      await c.post('/school/lesson', { title: '来学校的第一课' })
+      await s.entered('class')
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      await c.post('/school/dismiss', {})
+      await c.until('有了小结', async () => (await c.get('/state')).students[0].diary.summaries?.length, 40_000)
+      const sid = chat.sessionId
+      const times = async () => told(await c.get('/records'), sid, 'experiences', LESSON)
+      await s.chat('C', 2)
+      c.ok((await times()) === 1, '重启前告知 1 次', await times())
+      for (const kill of [false, true]) {
+        await c.post('/restart', { kill })
+        await s.chat('C', 2)
+        c.ok((await times()) === 1, `重启后还是 1 次（${kill ? '强制结束' : '正常重启'}）`, await times())
+      }
+      const student = (await c.get('/state')).students[0]
+      c.ok(student.diary.summaries.length === 1, '这节课只记了 1 条', student.diary.summaries.map((x) => x.lesson.title))
+      const raw = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.session === sid).at(-1)
+      c.ok(raw.messages.filter((m) => m.role === 'user' && m.content.some((x) => x.text?.includes('来学校的第一课'))).length === 1, '她的聊天记录里也只有 1 条')
+    },
+  },
+  {
     id: 'B10',
     title: '附上经历的那一轮失败：下一轮补上，成功的合计 1 次',
     async run(c) {
@@ -549,8 +579,10 @@ export const cases = [
       const { chats } = await c.reset({ students: ['A'], config: { square: true, squareLinesPerDay: 2, diaryLog: true }, lesson: { title: '灯塔的故事' } })
       const SAID = { answer: '我外婆家门口有一座会唱歌的白色灯塔', ask: '守塔人为什么半夜还要爬九十九级台阶', whisper: '放学以后我们去看海边那艘生锈的大船吧', square: '蓝色灯塔在第七个雨夜忽然唱起了歌谣' }
       await s.entered('class')
-      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      // 老师复述了同学的话，小结的「讲了什么」里也写着
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。', gist: `灯塔靠光指路。${TWINS[0].displayName}说${SAID.answer}。` })
       await c.post('/school/event', { event: { kind: 'answer', callId: 90, ...TWINS[0], text: SAID.answer } })
+      await c.post('/school/event', { event: { kind: 'teacher', text: `说得好，${SAID.answer}。` } })
       await c.post('/school/event', { event: { kind: 'qa', segment: 0, ...TWINS[0], question: `${SAID.ask}？`, answer: `有同学问${SAID.ask}。因为要点灯。` } })
       const n = (await s.actions('class', 'whisper-reply')).length
       await c.post('/school/whisper', { to: 11, from: TWINS[1], text: SAID.whisper })
@@ -577,7 +609,7 @@ export const cases = [
       const main = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.session === chats.A.session).at(-1)
       const seen = main.messages.filter((m) => m.role === 'user').flatMap((m) => m.content.map((x) => x.text)).join('\n')
       for (const [k, t] of Object.entries(SAID)) c.ok(!seen.includes(t.slice(0, 10)), `主会话里没有原话（${k}）`)
-      c.ok(seen.includes('她讲了一个灯塔的故事，我挺喜欢') && seen.includes('因为要点灯'), '改写的、老师自己的话还在', seen.slice(-1_500))
+      c.ok(seen.includes('她讲了一个灯塔的故事，我挺喜欢') && seen.includes('因为要点灯') && seen.includes('灯塔靠光指路'), '改写的、老师自己的话还在', seen.slice(-1_500))
       c.ok(seen.includes('和示例同学 #0042（说了 2 句）聊天'), '和谁聊过、说了几句都在')
       const kept = JSON.stringify((await c.get('/state')).students[0].heard)
       c.ok(Object.values(SAID).every((t) => !kept.includes(t)), '处理完小结，对照用的原话已经删掉', kept)
@@ -588,12 +620,14 @@ export const cases = [
     title: '两位同名的同学、很长的名字：每一处带一次学号，都配对人',
     async run(c) {
       const s = steps(c)
-      await c.reset({ students: ['A'], ...ALL })
+      await c.reset({ students: ['A'], ...ALL, lesson: { ...ALL.lesson, mates: [...TWINS, LONG], initiations: 0 } })
       await c.post('/school/set', { tableMates: [TWINS[0], LONG], squareMates: [...TWINS, LONG] })
       await s.entered('class')
       await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
       await c.post('/school/event', { event: { kind: 'called_on', callId: 90, ...TWINS[0] } })
       await c.post('/school/event', { event: { kind: 'answer', callId: 90, ...TWINS[0], text: '四十二号答的' } })
+      // 老师的话里写的是全名，带学号、不带学号各一次
+      for (const no of ['', ' #0300']) await c.post('/school/event', { event: { kind: 'teacher', text: `${LONG.displayName}${no}坐得很端正。` } })
       await c.post('/school/event', { event: { kind: 'rename', studentId: 300, oldName: LONG.displayName, newName: '改名以后的同学' } })
       for (const from of TWINS) {
         const n = (await s.actions('class', 'whisper-reply')).length
@@ -620,6 +654,7 @@ export const cases = [
       const named = lines.filter((l) => l.includes('示例同学'))
       c.ok(named.length > 5 && named.every((l) => /示例同学 #00(42|77)/.test(l)), '写到名字的每一行都带学号', named.filter((l) => !/示例同学 #00(42|77)/.test(l)))
       c.ok(lines.some((l) => l.includes(`${'很'.repeat(30)} #0300`)) && !lines.some((l) => l.includes('很'.repeat(31))), '名字缩短了，学号完整', lines.filter((l) => l.includes('很很')).slice(0, 5))
+      c.ok(lines.filter((l) => l.includes(`${'很'.repeat(30)} #0300坐得很端正`)).length >= 2, '老师的话里提到她，学号跟在名字后面', lines.filter((l) => l.includes('坐得很端正')))
       c.ok(lines.some((l) => l.includes('改名叫「改名以后的同学 #0300」')), '改名提示带一次学号')
       for (const [text, no] of [['四十二号答的', '#0042'], ['悄悄对你说：悄悄话来自42', '#0042'], ['悄悄对你说：悄悄话来自77', '#0077'], ['：广场来自77', '#0077']]) {
         const hit = lines.filter((l) => l.includes(text))
@@ -750,6 +785,29 @@ export const cases = [
       const state = JSON.stringify(await c.get('/state'))
       c.ok(state.includes('悄悄找你说话（插件没有转交给你：你正和别人说悄悄话）'), '记成没有转交')
       c.ok(!state.includes('你选择不说') && !state.includes('你没理'), '没写成她不理人')
+    },
+  },
+  {
+    id: 'A11-下课时排队',
+    title: '她正在回答点名，又来了悄悄话和点名，接着就下课：她知道是谁找过她，记成没有转交',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, lesson: { title: '灯塔的故事' }, knobs: { scenes: { class: { mode: 'ok', delayMs: 5_000 } } } })
+      await s.entered('class')
+      await c.post('/school/call', { to: 11, question: '灯塔有什么用？' })
+      await c.sleep(1_000)
+      await c.post('/school/whisper', { to: 11, from: MATES[0], text: '放学一起走吗' })
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      const MISSED = `「${MATES[0].displayName}」悄悄找你说话（插件没有转交给你）`
+      const fresh = await c.until('下课后告诉她', async () => {
+        const all = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.scene === 'class').map((r) => r.fresh.join('\n'))
+        return all.some((t) => t.includes(MISSED)) && all
+      }, 40_000)
+      c.ok(fresh.filter((t) => t.includes(MISSED)).length === 1, '在她自己的会话里说了 1 次', fresh)
+      c.ok((await s.actions('class', 'whisper-reply')).length === 0, '没有替她回')
+      const state = JSON.stringify(await c.get('/state'))
+      c.ok(state.includes(MISSED) && !state.includes('你没理') && !state.includes('你选择不说'), '记成没有转交，没写成她不理人')
     },
   },
   {
@@ -1146,6 +1204,44 @@ export const cases = [
       c.ok(club.some((r) => r.ok && r.model === 'lab/default'), '后面的步骤用默认模型，还是在她自己的会话里')
       const sent = notices(await c.get('/records'))
       c.ok(sent.length === 1 && sent[0].text.includes('lab/other'), '6 小时内只提醒 1 次', sent)
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'A01-模型出错后重启',
+    title: '上课用的模型报了密钥一类的错：重启后半小时内还是用默认模型，6 小时内也不再提醒',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false, classModel: 'lab/fancy' }, knobs: { models: { 'lab/fancy': 'error' } }, lesson: { title: '第一课' } })
+      await s.entered('class')
+      const asked = async () => (await c.get('/records')).filter((r) => r.type === 'model_request' && r.sessionKind === 'class')
+      const fancy = async () => (await asked()).filter((r) => r.model === 'lab/fancy').length
+      const answers = async () => (await s.actions('class', 'answer')).length
+      const call = async () => {
+        const n = await answers()
+        await c.post('/school/call', { to: 11, question: '灯塔有什么用？' })
+        await c.until('回答', async () => (await answers()) > n, 40_000)
+      }
+      await call()
+      c.ok((await fancy()) === 1, '填的模型只问过这一次，这一步改用默认模型', (await asked()).map((r) => [r.model, r.ok]))
+      for (const kill of [false, true]) {
+        const n = (await s.actions('class', 'enter')).length
+        await c.post('/restart', { kill })
+        await s.entered('class', n + 1, 60_000)
+        await call()
+        c.ok((await fancy()) === 1, `重启后还是直接用默认模型（${kill ? '强制结束' : '正常重启'}）`, (await asked()).map((r) => [r.model, r.ok]))
+      }
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      const n = (await s.actions('class', 'enter')).length
+      await c.post('/time', { minutes: 60 })
+      await c.post('/school/lesson', { title: '第二课' })
+      await s.entered('class', n + 1, 60_000)
+      await call()
+      c.ok((await fancy()) === 2, '过了半小时再试一次填的模型', (await asked()).map((r) => [r.model, r.ok]))
+      const sent = notices(await c.get('/records'))
+      c.ok(sent.length === 1 && sent[0].text.includes('lab/fancy'), '一共只提醒 1 次', sent)
+      c.ok((await s.actions('class', 'answer')).every((r) => r.source === 'self'), '每次都由她本人的会话回答')
       unseen(c, await c.get('/records'))
     },
   },
