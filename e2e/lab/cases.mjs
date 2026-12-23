@@ -123,7 +123,109 @@ const lacking = (id, title, { preset = 'lab-a', knobs = {}, says, persona, memor
   },
 })
 
+/** 三种活动：进场（她还没说话）、第一次开口。斗地主不放开工具（没有赛前准备），发牌推迟一会儿，留出入座到开打之间的空档。 */
+const FIRST = {
+  class: { text: '上课', kind: 'answer', opts: { config: { square: false }, lesson: { title: '灯塔的故事' } }, speak: (c) => c.post('/school/call', { to: 11, question: '灯塔有什么用？' }) },
+  club: { text: '斗地主', kind: 'bid', opts: { config: { square: false, clubGamesPerDay: 1, clubOpenTools: false }, overrides: { A: CLUB } }, speak: async () => {} },
+  square: { text: '广场', kind: 'accept', opts: { config: { square: true } }, speak: (c) => c.post('/school/invite', { to: 11, from: MATES[0] }) },
+}
+/** 进了场、还没说话的这一刻。 */
+async function waiting(c, activity, place, dealDelayMs = 6_000) {
+  const f = FIRST[activity]
+  await c.reset({ students: ['A'], ...f.opts, config: { ...f.opts.config, sessionPlace: place, enabled: false } })
+  // 主会话先聊一句，免得它自己也是空白会话
+  await c.say('A', '早上好。')
+  await c.post('/school/set', { dealDelayMs })
+  await c.post('/config', { enabled: true })
+  await steps(c).entered(activity)
+  await c.sleep(600)
+}
+const recordsOf = (state, activity) => state[{ class: 'classSessions', club: 'gameSessions', square: 'squareSessions' }[activity]] ?? []
+/** 她开口了：出自她本人，带着她的人格，用的是她的预设。 */
+async function speaksAsHerself(c, activity, what) {
+  const f = FIRST[activity]
+  await f.speak(c)
+  await c.until(`${what}：她开口`, async () => (await steps(c).actions(activity, f.kind)).length > 0, 60_000)
+  const rows = await c.get('/records')
+  const asked = rows.filter((r) => r.type === 'model_request' && r.sessionKind === activity)
+  c.ok(asked.length > 0 && asked.every((r) => r.markers.some((m) => m.id === 'A') && !r.markers.some((m) => m.id === 'default')), `${what}：每次请求都带着她自己的人格`, asked.map((r) => r.markers))
+  c.ok(presetsOf(rows, activity).every((p) => p === 'lab-a'), `${what}：用的是她自己的预设`, presetsOf(rows, activity))
+  c.ok((await steps(c).actions(activity, f.kind)).every((a) => a.source === 'self' && kinds(rows, activity).includes(a.session)), `${what}：动作出自她本人的会话`, await steps(c).actions(activity, f.kind))
+  c.ok(notices(rows, REASONS).length === 0, `${what}：没有误报`, notices(rows, REASONS))
+  return rows
+}
+
+/** 她进了场、还没说话时，家长打开 DSH 页面、说一句话、点「新会话」：两边互不影响。 */
+const beforeFirstWord = (activity) => ({
+  id: `A01-页面-${activity}`,
+  title: `${FIRST[activity].text}：进场后还没说话时，家长打开页面、点「新会话」，不会接手她的会话`,
+  async run(c) {
+    for (const place of ['school', 'student']) {
+      const where = place === 'school' ? '学校的工作区' : '她的工作区'
+      await waiting(c, activity, place)
+      c.ok(!(await c.post('/page', { place })).reused, `${where}，只打开页面：没有接手她的会话`)
+      await speaksAsHerself(c, activity, `${where}，只打开页面`)
+
+      await waiting(c, activity, place)
+      for (const name of ['打开的页面', '新会话']) {
+        c.ok(!(await c.post('/page', { place, name })).reused, `${where}，${name}：不是她的会话`)
+        c.ok((await c.say(name, '在吗？今天想聊点别的。')).reason === 'completed', `${where}，${name}：家长的话有回复`)
+        const last = (await c.get('/raw')).filter((r) => r.type === 'raw').findLast((r) => r.fresh.join('').includes('今天想聊点别的'))
+        const main = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.scene === 'main')[0]
+        c.ok(!last.messages.some((m) => m.content[0].text.includes('机器人校园上学')), `${where}，${name}：没有学校说明`)
+        c.ok(main.tools.length > 0 && main.tools.every((t) => last.tools.includes(t)), `${where}，${name}：工具和平常一样齐全`, [main.tools.length, last.tools.length])
+      }
+      await speaksAsHerself(c, activity, `${where}，家长说过话`)
+    }
+  },
+})
+
 export const cases = [
+  beforeFirstWord('class'),
+  beforeFirstWord('club'),
+  beforeFirstWord('square'),
+  {
+    id: 'A01-预设被换掉',
+    title: '她第一次说话前，会话的预设被换掉：按定下的预设另开一个，照常参加',
+    async run(c) {
+      for (const activity of ['class', 'club', 'square']) {
+        await waiting(c, activity, 'school')
+        const before = recordsOf(await c.get('/state'), activity).at(-1)
+        c.ok(before, `${activity}：进场前会话已经打开`)
+        await c.post('/preset', { chat: before.sid, preset: 'lab-default' })
+        const rows = await speaksAsHerself(c, activity, activity)
+        c.ok(!kinds(rows, activity).includes(before.sid), `${activity}：没有用被换掉的那个会话`)
+      }
+    },
+  },
+  {
+    id: 'A08-没说过话',
+    title: '没说过话就结束，或者说话前重启插件、重启宿主：不留下页面会接手的空白会话',
+    async run(c) {
+      const none = async (what) => c.ok((await c.get('/blanks')).length === 0, `${what}：没有空白会话`, await c.get('/blanks'))
+      const over = { class: () => c.post('/school/dismiss', {}), club: () => c.post('/school/set', { up: { class: true, club: false, square: true } }).then(() => c.post('/school/disconnect', { where: 'club' })), square: () => c.post('/config', { square: false }) }
+      for (const place of ['school', 'student']) {
+        for (const activity of ['class', 'club', 'square']) {
+          const what = `${activity}，${place === 'school' ? '学校的工作区' : '她的工作区'}`
+          await waiting(c, activity, place, 60_000)
+          await none(`${what}，进场后`)
+          await over[activity]()
+          await c.sleep(2_500)
+          await none(`${what}，没说过话就结束`)
+        }
+        await waiting(c, 'class', place)
+        await c.post('/reload', {})
+        await steps(c).entered('class', 2, 60_000)
+        await none(`${place}，重启插件后`)
+        await c.post('/restart', { kill: true })
+        await none(`${place}，重启宿主后`)
+        await steps(c).entered('class', 3, 60_000)
+        await c.sleep(600)
+        await none(`${place}，重新进教室后`)
+        await speaksAsHerself(c, 'class', `${place}，重启以后`)
+      }
+    },
+  },
   {
     id: 'A01',
     title: '上课：被点名时由她本人的会话回答',
@@ -172,7 +274,8 @@ export const cases = [
       await s.games(2, 50_000)
       await c.sleep(1_500)
       const rows = await c.get('/records')
-      const club = kinds(rows, 'club')
+      // 刚启动时可能先去了社团、做完赛前准备又被上课叫走：那个没打成的不算
+      const club = [...new Set(rows.filter((r) => r.type === 'action' && r.activity === 'club' && r.source === 'self').map((r) => r.session))]
       c.ok(club.length === 2, '每局一个会话', club)
       for (const sid of club) c.ok(told(rows, sid, 'experiences', (x) => x.startsWith('lesson:')) === 1, '两局的会话各得知这节课 1 次', rows.filter((r) => r.session === sid).map((r) => r.experiences))
       await s.chat('A', 2)

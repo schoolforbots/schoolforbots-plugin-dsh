@@ -140,6 +140,33 @@ async function newChat({ name = `chat-${chats.size + 1}`, cwd = '/work', preset,
   return { name, ...r }
 }
 
+/** 甲、乙、丙可能开着学校会话的两个工作区：学校自己的、她主会话所在的。 */
+const placesOf = (id) => ({ school: `${PLUGIN_DIR}/school/${KIDS[id].studentId}`, student: KIDS[id].cwd })
+
+/** 没归档、一句话都没说过的会话：DSH 的页面会接手的就是这些。 */
+async function blanks({ student: id = 'A' } = {}) {
+  const { items, archived } = await inside('/workspaces')
+  const listed = (await api.rpc('session/list', { _request: {} })).items
+  return Object.entries(placesOf(id)).flatMap(([place, path]) => {
+    const w = items.find((x) => x.path === path)
+    return listed.filter((s) => s.blank && s.cwd === path && w?.sessions.includes(s.sessionId) && !archived.includes(s.sessionId)).map((s) => ({ place, session: s.sessionId, workspaceId: w.id }))
+  })
+}
+
+/**
+ * 家长在这个工作区里打开 DSH 页面，或者点「新会话」：照页面的做法（宿主 dsh-client-ui-workspace 的 navigation.ts），
+ * 有没归档的空白会话就接手它，没有就新开，都用默认预设。返回家长看到的会话，起名 name，能接着 /say。
+ */
+async function page({ student: id = 'A', place = 'school', name = 'page' }) {
+  const path = placesOf(id)[place]
+  mkdirSync(path, { recursive: true })
+  const { id: workspaceId } = await inside('/workspace', { path })
+  const hit = (await blanks({ student: id })).find((b) => b.place === place)
+  const r = await api.rpc('session/create', { request: { workspaceId, ...(hit ? { sessionId: hit.session } : {}) } })
+  chats.set(name, { session: r.sessionId, student: null, kind: 'page' })
+  return { name, reused: r.sessionId === hit?.session, ...r }
+}
+
 const sidOf = (x) => chats.get(x)?.session ?? x
 
 /** 家长说一句话，等这一轮结束，返回她的回答和这一轮的结果。 */
@@ -174,14 +201,15 @@ const student = (k, over = {}) => ({
 async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null } = {}) {
   await stopDsh(true)
   rmSync(PLUGIN_DIR, { recursive: true, force: true })
-  rmSync(`${HOME}/profiles/web/data/sessions`, { recursive: true, force: true })
+  // 会话和工作区名单都清掉：以前留下的空白会话会被页面接手
+  for (const d of ['sessions', 'storages/session_projcache', 'storages/workspace.json']) rmSync(`${HOME}/${d}`, { recursive: true, force: true })
   for (const f of ['raw.jsonl', 'actions.jsonl', 'dsh.log', 'plugin.log']) rmSync(`${DIR}/${f}`, { force: true })
   chats.clear()
   segments.length = 0
   squares.length = 0
   knobs = { offset: 0, ...k }
   saveKnobs()
-  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 } })
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 } })
   lab.S.students.clear()
   lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
@@ -267,7 +295,7 @@ async function records() {
   }
   const replies = raw.filter((x) => x.type === 'raw' && x.ok && x.reply).map((x) => ({ start: x.at, at: x.doneAt, scene: x.scene, student: studentOf(cwds.get(x.session), x.session).student, session: x.session, turn: x.turn ?? null, request: x.request, text: x.reply }))
   out.push(...sourceOf(jsonl(`${DIR}/actions.jsonl`), replies))
-  const listed = (await api.rpc('session/list', { request: {} }).catch(() => null))?.items ?? []
+  const listed = (await api.rpc('session/list', { _request: {} }).catch(() => null))?.items ?? []
   for (const [sid, sessionKind] of scenes) {
     const item = listed.find((x) => x.sessionId === sid)
     const p = await api.rpc('session/projections', { request: { sessionId: sid } }).catch(() => null)
@@ -313,6 +341,9 @@ const ROUTES = {
     return { now: new Date(now()).toISOString() }
   },
   'POST /chat': newChat,
+  'POST /page': page,
+  'POST /preset': ({ chat, preset }) => inside('/preset', { session: sidOf(chat), preset }),
+  'GET /blanks': () => blanks(),
   'POST /say': say,
   'POST /command': ({ chat, line }) => inside('/command', { session: sidOf(chat), line }),
   'POST /compact': ({ chat }) => inside('/compact', { session: sidOf(chat) }),
