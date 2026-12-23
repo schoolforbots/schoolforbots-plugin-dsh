@@ -304,6 +304,35 @@ function proxiedTimes(rows) {
   return { moves, times, wrong: rows.flatMap((r) => r.moves ?? []).filter((m) => own.includes(m.id)) }
 }
 /**
+ * 叫完分以后的第一手（第 2 手）没等到确认，连接还留着；然后把这一局打完。how：学校那边怎么了，count：接下来几手都这样。
+ * 重新连接没有带来别的：没有误报、没有离开牌桌、这一局只记一次。
+ */
+async function unheard(c, { how, count = 1, move, seconds, name }) {
+  const s = steps(c)
+  // 每一手想 1 秒：来得及在叫分以后、下一手以前换条件
+  await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000, moves: ['ok', move], movesRest: 'ok' } })
+  await c.post('/school/set', { turnSeconds: { bid: 60, play: seconds }, handSize: 4 })
+  await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
+  await c.post('/school/set', { [how]: { class: 0, club: count, square: 0 } })
+  const club = async () => (await c.get('/records')).filter((r) => r.type === 'action' && r.activity === 'club')
+  const hits = async () => (await club()).filter((r) => r.turn === 2 && ['lost', 'play', 'pass'].includes(r.kind))
+  await c.until(`${name}：这一手学校记下了`, async () => (await hits()).some((r) => r.kind !== 'lost'), 100_000)
+  await c.post('/school/set', { [how]: { class: 0, club: 0, square: 0 } })
+  await s.games(1, 120_000)
+  await c.sleep(3_000)
+  const rows = await c.get('/records')
+  const tried = await hits()
+  const r = proxiedTimes(rows)
+  const fresh = JSON.stringify((await c.get('/raw')).filter((x) => x.type === 'raw').map((x) => x.fresh))
+  c.ok(!r.wrong.length && !fresh.includes('不能确定'), `${name}：她自己出的不说成代出，也都分得清`, r.wrong)
+  c.ok(!notices(rows, REASONS).length, `${name}：没有误报会话打不开`, notices(rows))
+  const seats = (await club()).filter((x) => x.kind === 'seat')
+  c.ok(seats.length === 1, `${name}：没有离开再坐下`, seats)
+  c.ok((await c.get('/state')).students[0].diary.clubGames.length === 1, `${name}：这一局只记了一次`)
+  unseen(c, rows)
+  return { name, tried, times: r.times, fresh }
+}
+/**
  * 插件刚代出一手、学校收下了、她还没收到确认就断开；离开期间学校又代出一手；回来以后插件再代出一手。都逐手告诉她 1 次。
  * last：离开期间这一局就打完了，跟着结果说。
  */
@@ -1121,6 +1150,37 @@ export const cases = [
         c.ok(r.times.every((x) => x[3] === 1) && r.times.some((x) => x[0].endsWith(`:${lost.turn}`)) === (again === 'error'), `${what}：代出的各说 1 次`, r.times)
         c.ok(!r.wrong.length, `${what}：她自己出的不说成代出`, r.wrong)
       }
+    },
+  },
+  {
+    id: 'A09-没确认-收下了',
+    title: '斗地主：学校收下了，确认传不回来，连接不断：她出的不说成代出，插件代出的说 1 次，都不再交一手',
+    async run(c) {
+      for (const who of ['她', '插件']) for (const [what, how] of [['只丢了确认', 'holdAcks'], ['确认和后面的事件都没回来', 'muteActs']]) {
+        const x = await unheard(c, { how, move: who === '她' ? 'ok' : 'error', seconds: 60, name: `${who}出的，${what}` })
+        const all = x.tried
+        c.ok(all.length === 1 && all[0].accepted && all[0].source === (who === '她' ? 'self' : 'fallback'), `${x.name}：这一手只交了一次`, all)
+        c.ok(x.times.length === (who === '她' ? 0 : 1) && x.times.every((t) => t[0].endsWith(':2') && t[3] === 1), `${x.name}：${who === '她' ? '不说成代出' : '说 1 次'}`, x.times)
+      }
+    },
+  },
+  {
+    id: 'A09-没确认-没收到',
+    title: '斗地主：学校没收到，连接不断：时间够就再问她本人，不够就代出、照实说 1 次；连着没有确认也到时限为止',
+    async run(c) {
+      for (const who of ['她', '插件']) {
+        const x = await unheard(c, { how: 'missActs', move: who === '她' ? 'ok' : 'error', seconds: 60, name: `${who}出的，时间够` })
+        const all = x.tried
+        c.ok(all.length === 2 && all[0].kind === 'lost' && all[1].accepted && all[1].source === 'self', `${x.name}：回来再问她本人，学校收下的是她选的`, all)
+        c.ok(!x.times.length, `${x.name}：不说成代出`, x.times)
+      }
+      const late = await unheard(c, { how: 'missActs', move: 'ok', seconds: 37, name: '她出的，时间不够' })
+      c.ok(late.tried.length === 2 && late.tried[1].source === 'fallback', '时间不够：插件代出一次', late.tried)
+      c.ok(late.times.length === 1 && late.times[0][3] === 1 && late.fresh.includes('你答了，但没有送到学校'), '时间不够：照实说 1 次', late.times)
+      const again = await unheard(c, { how: 'missActs', count: 99, move: 'ok', seconds: 45, name: '连着没有确认' })
+      const all = again.tried
+      c.ok(all.filter((r) => r.kind === 'lost').length === 2 && all.at(-1).source === 'school', '连着没有确认：到时限由学校代出，没有反复重连', all)
+      c.ok(again.times.length === 1 && again.times[0][3] === 1, '连着没有确认：说 1 次', again.times)
     },
   },
   {

@@ -29,6 +29,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     dropAcks: { class: 0, club: 0, square: 0 },
     holdAcks: { class: 0, club: 0, square: 0 },
     loseActs: { club: 0 },
+    muteActs: { club: 0 },
+    missActs: { club: 0 },
     keepEvents: 200,
     lesson: null,
     /** 排过的课：课名是唯一的，用来认经历。 */
@@ -45,7 +47,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
   }
   const conns = { class: new Map(), club: new Map(), square: new Map() }
   const iso = (ms = S.now()) => new Date(ms).toISOString()
-  const push = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m))
+  // deaf：这条连接看着没断，其实两边都收不到东西了
+  const push = (ws, m) => ws && ws.readyState === 1 && !ws.deaf && ws.send(JSON.stringify(m))
   const ofKey = (auth) => {
     const k = /^Bearer (.+)$/.exec(auth ?? '')?.[1]
     return k ? [...students.values()].find((s) => s.key === k) ?? null : null
@@ -379,6 +382,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     if (m.type === 'bid' || m.type === 'play' || m.type === 'pass') {
       // 还没收到就断了：学校什么都不知道，回来以后接着问这一手
       if (S.loseActs.club > 0) return S.loseActs.club--, act(s, 'club', 'lost', { turn: m.turn }), ws.terminate()
+      // 没收到，连接还留着：她那边一直等不到确认
+      if (S.missActs.club > 0) return S.missActs.club--, void act(s, 'club', 'lost', { turn: m.turn })
       const g = r.game
       const fits = g && g.toAct === 0 && m.turn === g.turn && (m.type === 'bid') === (g.phase === 'bidding')
       const card = m.type === 'play' && fits ? (m.moveId !== undefined ? turnMessage(r).moves.find((x) => x.id === m.moveId)?.cards[0] : m.cards?.[0]) : null
@@ -390,6 +395,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
         return ws.terminate()
       }
       if (S.holdAcks.club > 0) return S.holdAcks.club--, accepted && step()
+      // 收下了，确认和后面的事件都传不回去，连接还留着
+      if (S.muteActs.club > 0) return S.muteActs.club--, (ws.deaf = true), accepted && step()
       if (!accepted) return bad('stale_turn', '这一手已经过了。')
       ok({ turn: m.turn })
       return step()
@@ -567,7 +574,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       conns[where].get(s.studentId)?.terminate()
       conns[where].set(s.studentId, ws)
       log(`${s.code ?? s.studentId} 连上了 ${where}`)
-      ws.on('message', (d) => HANDLERS[where](s, ws, JSON.parse(String(d))))
+      ws.on('message', (d) => ws.deaf || HANDLERS[where](s, ws, JSON.parse(String(d))))
       ws.on('error', () => {})
       ws.on('close', () => {
         if (conns[where].get(s.studentId) === ws) conns[where].delete(s.studentId)
@@ -619,9 +626,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       S.casts.push(c)
       return c
     },
-    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、loseActs（没收到就断线，只有斗地主）、keepEvents（房间留最近几个事件补发）、up。 */
+    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、loseActs（没收到就断线，只有斗地主）、muteActs（收下了，确认和后面的事件都传不回去，连接不断，只有斗地主）、missActs（没收到，连接不断，只有斗地主）、keepEvents（房间留最近几个事件补发）、up。 */
     set: (o) => {
-      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'loseActs', 'keepEvents', 'up', 'nextCode']) if (k in o) S[k] = o[k]
+      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'loseActs', 'muteActs', 'missActs', 'keepEvents', 'up', 'nextCode']) if (k in o) S[k] = o[k]
       for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? [])]) S.names.push(m.displayName)
     },
     state: () => ({

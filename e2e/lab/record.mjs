@@ -197,7 +197,7 @@ export const PARENT_ONLY = ['没有核对到', '核对到了', '查不出', '不
 
 /**
  * 每个动作出自哪里：self 是对得上她自己会话里刚给的回答（顺带写上是哪个会话，from 写是哪一次模型请求），school 是学校代出，
- * fallback 是对不上任何回答、插件按规则代出的；进场、入座、准备不是她的动作，写 null。
+ * fallback 是对不上任何回答、插件按规则代出的；进场、入座、准备不是她的动作，学校没收到的看不出是谁出的，写 null。
  */
 export function sourceOf(actions, replies) {
   const used = new Set()
@@ -213,11 +213,12 @@ export function sourceOf(actions, replies) {
   /** 每个学生上一手牌的时刻：更早的回答不会是这一手的。 */
   const moved = new Map()
   return actions.map((a) => {
-    const move = ['bid', 'play', 'pass'].includes(a.kind)
+    // lost：发到学校、学校没收到的一手，那个回答也算用过了
+    const move = ['bid', 'play', 'pass', 'lost'].includes(a.kind)
     const since = move ? moved.get(a.student) ?? 0 : 0
     if (move) moved.set(a.student, Date.parse(a.ts))
     if (a.source) return { ...a, from: null }
-    if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null, from: null }
+    if (['enter', 'seat', 'ready', 'end', 'lost'].includes(a.kind)) return { ...a, source: null, from: null }
     const at = Date.parse(a.ts)
     const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && (r.start ?? 0) < at && r.at > since && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
     if (i < 0) return { ...a, source: 'fallback', from: null }
