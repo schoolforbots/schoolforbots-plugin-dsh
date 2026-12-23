@@ -5,6 +5,7 @@
 // - 记忆：观察 pre-step 和会话事件里的记忆消息与快照标记。看见标记不代表内容属于本人。
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
 // 确定缺了本人人格或上学人设：写日志，提醒家长（只给家长看，不进学生的备注），同一个学生、同一样东西一天一次。核对不了的不提醒，写明原因。
+import { clock } from '../core/clock.js'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck } from './persona-check.js'
@@ -86,7 +87,7 @@ export const CLOSED_TEXT: Record<'class' | 'club', string> = {
 export const WORKSPACE_HINT = '如果学生的人格或记忆是按工作区设置的（只在她自己的工作区里生效），把设置「学校会话开在哪」改成「学生所在的工作区」试试。'
 
 export function createPresence(o: PresenceOptions) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   /** 学生 -> 每种会话最近的一个。 */
   const latest = new Map<string, Map<SessionKind, Entry>>()
   const bySid = new Map<string, Entry>()

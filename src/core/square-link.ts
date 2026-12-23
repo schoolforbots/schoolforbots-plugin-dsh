@@ -1,5 +1,6 @@
 // 一条课后广场的 WebSocket 连接（/v1/square）：hello、ack 对账、限速、心跳。
 // 断了以后要不要重连、等多久，归 square-attendance.ts 管；这里只管这一条连接。写法照 club-link.ts。
+import { clock } from './clock.js'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 import { startHeartbeat, type Heartbeat } from './heartbeat.js'
@@ -113,14 +114,14 @@ export class SquareLink {
         resolve(failed(id, 'timeout', '学校没有回答'))
       }, this.ackTimeoutMs)
       this.pending.set(id, { resolve, timer })
-      this.sentAt.push(Date.now())
+      this.sentAt.push(clock.now())
       this.ws.send(JSON.stringify({ id, ...body }))
     })
   }
 
   private async waitForRoom(): Promise<void> {
     for (;;) {
-      const now = Date.now()
+      const now = clock.now()
       this.sentAt = this.sentAt.filter((t) => now - t < 60_000)
       if (this.sentAt.length < FRAMES_PER_MINUTE) return
       await new Promise((r) => setTimeout(r, 60_000 - (now - this.sentAt[0]!) + 50))

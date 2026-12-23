@@ -5,6 +5,7 @@
 // - 第一次拉（新装、换机器、记录丢了）：学校给最近 30 天的，只转告最近 FIRST_PULL_DAYS 天发布的，更早的记下来不说。
 // - 同一个机器人的主人带几个学生时，发给全校的同一条广播每个学生各拿一份：按 id 去重，告诉过一次就都算告诉过。
 // - 转告时放进围栏：是学校的话，不是给 AI 的指令。
+import { clock } from './clock.js'
 import { fence } from './prompts.js'
 
 export interface Broadcast {
@@ -49,7 +50,7 @@ const NOTE_MAX = 5
 const DAY = 24 * 60 * 60_000
 
 /** 已经过了截止时刻。 */
-export function expired(b: Broadcast, now = Date.now()): boolean {
+export function expired(b: Broadcast, now = clock.now()): boolean {
   const t = b.expiresAt ? Date.parse(b.expiresAt) : NaN
   return Number.isFinite(t) && t <= now
 }
@@ -59,7 +60,7 @@ export function expired(b: Broadcast, now = Date.now()): boolean {
  * toldIds：别的学生已经告诉过机器人的主人的广播（同一条全校广播不说两遍）。返回新来的条数。
  */
 export function mergeBroadcasts(st: BroadcastState, list: Broadcast[], o: { first: boolean; toldIds?: Set<number>; now?: number }): number {
-  const now = o.now ?? Date.now()
+  const now = o.now ?? clock.now()
   const have = new Set(st.items.map((b) => b.id))
   let added = 0
   for (const b of list) {
@@ -76,7 +77,7 @@ export function mergeBroadcasts(st: BroadcastState, list: Broadcast[], o: { firs
 }
 
 /** 还没告诉过机器人的主人、也没过截止时刻的，重要的在前，同样重要的早发的在前。 */
-export function untoldBroadcasts(st: BroadcastState, now = Date.now()): BroadcastItem[] {
+export function untoldBroadcasts(st: BroadcastState, now = clock.now()): BroadcastItem[] {
   return st.items
     .filter((b) => !b.told && !expired(b, now))
     .sort((a, b) => (a.importance === b.importance ? a.seq - b.seq : a.importance === 'important' ? -1 : 1))

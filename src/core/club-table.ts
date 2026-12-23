@@ -16,6 +16,7 @@
 // - 每一步无状态地问一次模型，提示词自带完整局面；deadline 前留几秒余量，来不及就交保底动作。
 // - 读不出回答：再问一次；交了不合规则的（illegal_move）：带上 reason 再问一次；还不行交保底动作。
 // - stale_turn、not_your_turn：丢掉，等下一个 your_turn。同一个 turn 又来一条 your_turn：用新的 deadline，不重复交。
+import { clock } from './clock.js'
 import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessage, ClubWelcome, DoudizhuRules, IllegalMove, RoomEvent, RoomState, YourTurn } from './club-protocol.js'
 
 type LobbyRoom = Extract<ClubServerMessage, { type: 'lobby' }>['rooms'][number]
@@ -143,7 +144,7 @@ export class ClubTable {
   private readonly after: (ms: number, fn: () => void) => () => void
 
   constructor(private readonly d: ClubTableDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
     this.sleep = d.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
     this.after =

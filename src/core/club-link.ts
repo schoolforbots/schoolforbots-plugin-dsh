@@ -1,5 +1,6 @@
 // 一条社团的 WebSocket 连接（/v1/club）：hello、ack 对账、限速、按房间记下重连用的 roomId 和 lastSeq。
 // 断了以后要不要重连、等多久，归 club-attendance.ts 管；这里只管这一条连接。写法照 class-link.ts。
+import { clock } from './clock.js'
 import { randomUUID } from 'node:crypto'
 import WebSocket from 'ws'
 import { startHeartbeat, type Heartbeat } from './heartbeat.js'
@@ -171,7 +172,7 @@ export class ClubLink {
         resolve(failed(id, 'timeout', '学校没有回答'))
       }, this.ackTimeoutMs)
       this.pending.set(id, { resolve, timer })
-      this.sentAt.push(Date.now())
+      this.sentAt.push(clock.now())
       const msg = { id, ...body }
       try {
         this.opts.tap?.('out', msg)
@@ -185,7 +186,7 @@ export class ClubLink {
   /** 每分钟最多 framesPerMinute 帧（welcome 里给的）：满了就等最早那一帧滑出一分钟。留一帧余量。 */
   private async waitForRoom(): Promise<void> {
     for (;;) {
-      const now = Date.now()
+      const now = clock.now()
       this.sentAt = this.sentAt.filter((t) => now - t < 60_000)
       if (this.sentAt.length < Math.max(1, this.framesPerMinute - 1)) return
       const wait = 60_000 - (now - this.sentAt[0]!) + 50

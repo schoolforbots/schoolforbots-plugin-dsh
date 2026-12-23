@@ -8,6 +8,7 @@
 // 就叫她"听"一次（listen，排在最后，不用开口，说的话不发给学校），自习课每次掷搭话骰子时也听一次；
 // 这一段正好要提问或搭话的，就用那一步顺带送，不另叫。来不及听的不丢，留着跟下一步一起送。
 // 下课后等学校的课后小结，把最后这段经过和小结一起送进去（最后一步）；小结迟迟不来就只送下课。连接关了这一步也照送。
+import { clock } from './clock.js'
 import { renderSummary } from './diary.js'
 import { introLine } from './intro.js'
 import { cleanReply, fence, stepPrompt, type Purpose } from './prompts.js'
@@ -144,7 +145,7 @@ export class Classroom {
 
   constructor(private readonly deps: ClassroomDeps) {
     this.random = deps.random ?? Math.random
-    this.now = deps.now ?? Date.now
+    this.now = deps.now ?? clock.now
     this.sleep = deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)))
   }
 

@@ -1,6 +1,6 @@
 // 一条命令跑端到端测试：打包插件 → 起 compose（学校 + DSH）→ 等测试脚本跑完 → 拆掉。
 //   npm run e2e
-// 环境变量：E2E_MODEL=real（加 DEEPSEEK_API_KEY）用真模型；DSH_VERSION 指定 DSH 版本（默认 latest）；
+// 环境变量：E2E_MODEL=real（加 DEEPSEEK_API_KEY）用真模型；DSH_VERSION 指定 DSH 版本（默认 0.2.2-rc.5）；
 // SERVER_IMAGE 换服务端镜像；LEAD_MINUTES 几分钟后开课（默认 22）；E2E_TIMEZONE 换学校时区；E2E_KEEP=1 跑完不拆，方便查看。
 // 每种会话实际的系统提示词和核对结果写在 e2e/.out/（每次跑之前清空）。
 import { execFileSync, spawn, spawnSync } from 'node:child_process'

@@ -20,6 +20,7 @@
 // - 主人设的广场活动时间段到了（timeUp）：和说够了一样，正在聊的这段说一句道别、离开，再离开广场；不在聊天里就直接离开。
 //   两个人聊、正等对方说时，等对方这一句再道别，对方一直不说就不道别直接离开。
 // - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
+import { clock } from './clock.js'
 import { cleanName, parseSquareReply, squareContext, squareStep, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
@@ -152,7 +153,7 @@ export class SquareChat {
   private stopped = false
 
   constructor(private readonly d: SquareChatDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
   }
 

@@ -4,6 +4,7 @@
 // - 收到任何消息、ping、pong 都算"有动静"；
 // - 每 pingMs 主动 ping 一次（学校也每 30 秒 ping 一次）；超过 idleMs 没有任何动静就 terminate()；
 // - 连着 maxAckTimeouts 次请求等不到 ack，也 terminate()。
+import { clock } from './clock.js'
 import type WebSocket from 'ws'
 
 export interface HeartbeatOptions {
@@ -24,7 +25,7 @@ export function startHeartbeat(ws: WebSocket, o: HeartbeatOptions = {}): Heartbe
   const idleMs = o.idleMs ?? 75_000
   const pingMs = o.pingMs ?? 30_000
   const maxAckTimeouts = o.maxAckTimeouts ?? 2
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   let last = now()
   let ackTimeouts = 0
   const kill = () => {

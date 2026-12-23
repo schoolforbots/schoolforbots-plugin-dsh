@@ -14,6 +14,7 @@
 // - 插件重启（热重载）后，今天的会话还在就接着用。
 // - 会话开不了、出错、超时：返回 null，学生这一步不说（不用别的模型顶替她，见 core/school.ts）。
 // - 聊天记录：每段聊天结束时追加一行到插件目录的 square-chats.jsonl（只存本机，5 MB 换新文件，留一个 .1）。
+import { clock } from '../core/clock.js'
 import { appendFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
@@ -120,7 +121,7 @@ interface Seat {
 export const squareDay = (ms: number) => new Date(ms + 8 * 3_600_000).toISOString().slice(0, 10)
 
 export function createSquareRoom(o: SquareRoomOptions) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   const seats = new Map<string, Seat>()
   const ours = new Set<string>()
   /** 不再往里发的会话：让给家长的、换掉的。 */
@@ -294,7 +295,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
   async function settled(sid: string, deadline: number): Promise<boolean> {
     const s = settling.get(sid)
     if (!s) return true
-    const wait = Math.min(SETTLE_MS, deadline - Date.now() - 2_000)
+    const wait = Math.min(SETTLE_MS, deadline - clock.now() - 2_000)
     if (wait > 0) await Promise.race([s.done, new Promise((r) => setTimeout(r, wait).unref?.())])
     if (!settling.has(sid)) return true
     settling.delete(sid)
@@ -304,11 +305,11 @@ export function createSquareRoom(o: SquareRoomOptions) {
   }
 
   async function converse(student: string, req: { prompt: string; context: string; deadline: number }): Promise<string | null> {
-    if (disposed || req.deadline - Date.now() < 2_000) return null
+    if (disposed || req.deadline - clock.now() < 2_000) return null
     let cur = await current(student)
     if (!(await settled(cur.sid, req.deadline))) cur = await current(student)
     const { sid, agent, fresh } = cur
-    if (disposed || req.deadline - Date.now() < 2_000) return null
+    if (disposed || req.deadline - clock.now() < 2_000) return null
     const seat = seats.get(student)!
     const head: string[] = []
     if (fresh) {
@@ -328,7 +329,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
       }
     }
     const msg = sender.prepare([...head, req.prompt].join('\n'))
-    const left = req.deadline - Date.now()
+    const left = req.deadline - clock.now()
     const done = new Promise<string | null>((resolve) => {
       const timer = setTimeout(() => {
         if (pending.get(sid)?.msgId !== msg.key) return

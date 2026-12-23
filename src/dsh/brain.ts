@@ -18,6 +18,7 @@
 // 回合对账：真 DSH 的 user/message 事件的 data 就是消息本身，没有 turn。所以先等到我们这条消息的
 // user/message（armed），再认它后面的 turn/start、assistant/message、turn/end；超时取消以后这个会话不再用，
 // 下一步换新会话，免得上一轮迟到的回答被当成下一步的话。
+import { clock } from '../core/clock.js'
 import { join, resolve as resolvePath } from 'node:path'
 import type { ThinkRequest } from '../core/classroom.js'
 import { fence } from '../core/prompts.js'
@@ -322,7 +323,7 @@ export function createBrain(o: BrainOptions) {
     if (open) openSessions.set(sid, { student, first: true })
     const allTools = open && !!o.openTools?.()
     if (allTools) openToolSessions.add(sid)
-    remember({ sid, student, lessonAt: lessonAt.get(student) ?? Date.now(), ...(ws.student ? { stay: true as const } : {}), ...(open ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}) })
+    remember({ sid, student, lessonAt: lessonAt.get(student) ?? clock.now(), ...(ws.student ? { stay: true as const } : {}), ...(open ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}) })
     if (disposed) throw new Error('插件已卸载')
     const agent = await resolveAgent(sid)
     if (!clean(agent, sid, student)) {
@@ -338,7 +339,7 @@ export function createBrain(o: BrainOptions) {
     sessions.set(student, sid)
     const fresh = started.has(student)
     started.add(student)
-    await controller()!.rename({ sessionId: sid, title: sessionTitle('上课', Date.now(), o.name?.(student) || student) }).catch(() => undefined)
+    await controller()!.rename({ sessionId: sid, title: sessionTitle('上课', clock.now(), o.name?.(student) || student) }).catch(() => undefined)
     void tidy()
     return { sid, agent, fresh }
   }
@@ -418,14 +419,14 @@ export function createBrain(o: BrainOptions) {
 
   async function runTurn(student: string, title: string, req: ThinkRequest): Promise<string | null> {
     if (disposed) return null
-    if (req.deadline - Date.now() < 2_000) return null
+    if (req.deadline - clock.now() < 2_000) return null
     const choice = await chooseModel(student)
     const r = await turnWith(student, title, req, choice)
     if (!(r instanceof ModelFailed)) return r
     // 设置里填的模型出错了：换 DSH 的默认模型、开新会话（补上前面的事）再问一次。
     // 临时的问题（限流、超时……）只是这一步换默认模型，不停用，下一步照用设置里的模型
     const benched = picker.failed(student, choice.sel!, choice.what, r.code)
-    if (disposed || req.deadline - Date.now() < RETRY_MIN_MS) return null
+    if (disposed || req.deadline - clock.now() < RETRY_MIN_MS) return null
     const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
     const again = await turnWith(student, title, req, next)
     if (again instanceof ModelFailed) {
@@ -437,7 +438,7 @@ export function createBrain(o: BrainOptions) {
 
   async function turnWith(student: string, title: string, req: ThinkRequest, choice: Choice): Promise<string | null | ModelFailed> {
     const { sid, agent, fresh } = await sessionFor(student, title)
-    const left = req.deadline - Date.now()
+    const left = req.deadline - clock.now()
     if (left < 2_000 || disposed) return null
     // 这节课中途换了新会话：把前面的事补上
     const body = fresh && req.recap?.length
@@ -496,7 +497,7 @@ export function createBrain(o: BrainOptions) {
       sessions.delete(student)
       failures.delete(student)
       started.delete(student)
-      lessonAt.set(student, startsAt ?? Date.now())
+      lessonAt.set(student, startsAt ?? clock.now())
       void tidy()
     },
     /** 插件启动时整理一遍：把关着 DSH 时攒下的旧上课会话归档。 */

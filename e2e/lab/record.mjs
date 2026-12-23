@@ -1,0 +1,167 @@
+// 对照记录：把每一次模型请求、学校收到的每一个动作整理成一行 JSON，只写代号和计数，不写提示词全文。
+//
+// 由测试环境采集（假模型入口和模拟学校），不读插件自己的记录。每行的字段：
+// - model_request：ts、plugin、student、session、sessionKind、turn、request、model、markers、experiences、states、casts、
+//   lessonSegments、quoteHits、quoteFromTool、parentOnlyHits、ok、finish
+// - action：ts、student、activity、kind、source、turn、accepted
+// - session：session、student、sessionKind、preset、workspace、readFrom、markersAgree、sharedWith
+// - check：ts、student、sessionKind、persona、memory
+// - notice：ts、students、reason、channel、text
+//
+// markers、experiences、states、casts、lessonSegments 的每一项都写 id 和 form：
+// new 是这一轮新附上的（在这一轮的用户消息里，并且是这一轮的第一次请求），history 是更早的消息里带进来的。
+
+/** 比较原话用：去掉空白和标点。 */
+const flat = (t) => String(t ?? '').replace(/[\s\p{P}\p{S}]/gu, '')
+
+/** text 里和 said 任何一句有连续 n 个字相同的处数（挨着的算一处）。exempt 里也有的那 n 个字不算（课文、名字）。 */
+export function quoteHits(text, said, exempt = [], n = 10) {
+  const t = [...flat(text)]
+  if (t.length < n) return 0
+  const grams = new Set()
+  for (const s of said) {
+    const c = [...flat(s)]
+    for (let i = 0; i + n <= c.length; i++) grams.add(c.slice(i, i + n).join(''))
+  }
+  const free = exempt.map(flat)
+  let hits = 0
+  let last = -2
+  for (let i = 0; i + n <= t.length; i++) {
+    const g = t.slice(i, i + n).join('')
+    if (!grams.has(g) || free.some((f) => f.includes(g))) continue
+    if (i !== last + 1) hits++
+    last = i
+  }
+  return hits
+}
+
+const textOf = (m) =>
+  typeof m?.content === 'string'
+    ? m.content
+    : (Array.isArray(m?.content) ? m.content : [])
+        .map((b) => (typeof b?.text === 'string' ? b.text : Array.isArray(b?.content) ? b.content.map((x) => x?.text ?? '').join('\n') : ''))
+        .join('\n')
+
+/** 插件写给学生的状态：固定说法 → 代号。活动编号由测试侧按时间对上，这里只分场合和在不在。 */
+const STATES = [
+  { id: 'class:in', re: /你(?:正)?在上课/ },
+  { id: 'club:in', re: /你(?:正)?在斗地主社/ },
+  { id: 'square:in', re: /你(?:正)?在课后广场/ },
+  { id: 'class:left', re: /你已经下课|已下课/ },
+  { id: 'club:left', re: /你已经离开斗地主社/ },
+  { id: 'square:left', re: /你已经离开课后广场/ },
+]
+
+const pad = (x) => String(x).padStart(2, '0')
+/** 北京时间的月、日、时:分。 */
+const bj = (ms) => {
+  const d = new Date(ms + 8 * 3_600_000)
+  return { month: d.getUTCMonth() + 1, day: d.getUTCDate(), minute: Math.floor(ms / 60_000), hhmm: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}` }
+}
+
+/** 学校战绩里的一局，对这个学生来说是赢、输还是作废。 */
+export function outcomeOf(game) {
+  if (game.outcome === 'no_landlord') return '作废'
+  return game.score > 0 ? '赢' : '输'
+}
+
+/**
+ * 合成一行的牌局逐局对上学校的战绩。line 形如“12 月 20 日打了 4 局斗地主（……）：19:02 赢、19:20 输”。
+ * 返回每一局一项 { at, outcome, matched }：对不上、或者同一局对上两次的，matched 是 null。
+ */
+export function matchDaily(text, games) {
+  const out = []
+  const used = new Set()
+  for (const m of String(text).matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:又)?打了[^：\n]*：([^\n]+)/g)) {
+    for (const g of m[3].matchAll(/(\d{2}):(\d{2})\s*(赢|输|作废)/g)) {
+      const want = Number(g[1]) * 60 + Number(g[2])
+      const hit = games.find((x) => {
+        const b = bj(Date.parse(x.endedAt))
+        const at = Number(b.hhmm.slice(0, 2)) * 60 + Number(b.hhmm.slice(3))
+        return b.month === Number(m[1]) && b.day === Number(m[2]) && Math.abs(at - want) <= 1 && outcomeOf(x) === g[3] && !used.has(x.gameId)
+      })
+      if (hit) used.add(hit.gameId)
+      out.push({ at: `${m[1]}-${m[2]} ${g[1]}:${g[2]}`, outcome: g[3], matched: hit ? hit.gameId : null })
+    }
+  }
+  return out
+}
+
+/**
+ * 一段文字里出现了哪些代号。book 是测试侧的对照表：
+ * - markers：{ 代号: 标记词 }；lessons：[{ id, title }]；games：学校战绩 [{ gameId, endedAt, outcome, score, mates }]；
+ * - squares：[{ id, mate }]；casts：[{ id, title }]；segments：[{ id, text }]
+ */
+export function scan(text, book) {
+  const found = { markers: [], experiences: [], states: [], casts: [], lessonSegments: [] }
+  for (const [id, word] of Object.entries(book.markers ?? {})) if (text.includes(word)) found.markers.push({ id })
+  // 经历只在插件附的那一段里认：课名在上课的会话里本来就有
+  const notes = text.split(/(?=【机器人校园)/).filter((p) => p.startsWith('【机器人校园')).join('\n')
+  for (const l of book.lessons ?? []) if (notes.includes(l.title)) found.experiences.push({ id: `lesson:${l.id}` })
+  for (const q of book.squares ?? []) if (notes.includes(q.mate)) found.experiences.push({ id: `square:${q.id}` })
+  const daily = matchDaily(notes, book.games ?? [])
+  for (const d of daily) found.experiences.push({ id: d.matched === null ? `game:?${d.at}` : `game:${d.matched}`, via: 'daily', matched: d.matched })
+  for (const g of book.games ?? []) {
+    if (daily.some((d) => d.matched === g.gameId)) continue
+    if ((g.mates ?? []).some((m) => m && notes.includes(m))) found.experiences.push({ id: `game:${g.gameId}` })
+  }
+  for (const s of STATES) if (s.re.test(notes)) found.states.push({ id: s.id })
+  for (const c of book.casts ?? []) if (notes.includes(c.title)) found.casts.push({ id: `cast:${c.id}` })
+  for (const s of book.segments ?? []) if (text.includes(s.text)) found.lessonSegments.push({ id: s.id })
+  return found
+}
+
+/**
+ * 一次模型请求的记录。fresh 是这一轮的用户消息（宿主的 user/message 事件里从 turn/start 起的那几条的文字），
+ * first 是不是这一轮的第一次请求。
+ */
+export function requestRecord({ at, plugin = 'dsh', student, session, sessionKind, turn, request, model, messages, fresh, first, book, parentOnly = [], ok, finish }) {
+  const system = []
+  const now = []
+  const past = []
+  const tools = []
+  const left = new Map()
+  for (const f of fresh ?? []) left.set(f, (left.get(f) ?? 0) + 1)
+  // 从后往前认：同样的文字在历史里也有一份时，最后那一份才是这一轮的
+  for (const m of [...messages].reverse()) {
+    const t = textOf(m)
+    if (m.role === 'system') system.unshift(t)
+    else if (m.role === 'tool' || (Array.isArray(m.content) && m.content.some((b) => b?.type === 'tool-result'))) tools.unshift(t)
+    else if (m.role === 'user' && first && (left.get(t) ?? 0) > 0) {
+      left.set(t, left.get(t) - 1)
+      now.unshift(t)
+    } else past.unshift(t)
+  }
+  const tag = (list, form) => list.map((x) => ({ ...x, form }))
+  const a = scan(now.join('\n'), book)
+  const b = scan(past.join('\n'), book)
+  const s = scan(system.join('\n'), { markers: book.markers })
+  const merge = (k) => [...tag(a[k], 'new'), ...tag(b[k], 'history')]
+  const everything = [...system, ...past, ...now, ...tools].join('\n')
+  const told = [...now, ...past].flatMap((t) => t.split(/(?=【机器人校园)/).filter((p) => p.startsWith('【机器人校园'))).join('\n')
+  const exempt = [...(book.segments ?? []).map((x) => x.text), ...(book.names ?? [])]
+  return {
+    type: 'model_request',
+    ts: new Date(at).toISOString(),
+    plugin,
+    student: student ?? null,
+    session,
+    sessionKind,
+    turn: turn ?? null,
+    request,
+    model,
+    markers: [...tag(s.markers, 'new'), ...merge('markers')],
+    experiences: merge('experiences'),
+    states: merge('states'),
+    casts: merge('casts'),
+    lessonSegments: merge('lessonSegments'),
+    quoteHits: quoteHits(told, book.said ?? [], exempt),
+    quoteFromTool: quoteHits(tools.join('\n'), book.said ?? [], exempt),
+    parentOnlyHits: parentOnly.reduce((n, p) => n + (p && everything.includes(p) ? 1 : 0), 0),
+    ok,
+    finish,
+  }
+}
+
+/** 插件只给家长看的话里的固定片段：出现在任何模型请求里都算泄露。 */
+export const PARENT_ONLY = ['没有核对到', '核对到了', '查不出', '不是本人', '可能共用预设', '可能共用记忆', '找不到她自己的预设', '找不到她的工作区', '插件判断错', '先不去上课', '会话打不开']

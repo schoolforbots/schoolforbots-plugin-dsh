@@ -4,6 +4,7 @@
 // 不能进、在广场上到了时间被请出时，学校回 not_open / square_closed 带 reopensAt，就等到那时再来，不轮询。
 // 主人还可以设一个广场活动时间段（学校时区）：两边都允许才去；不在时间段里等到下一段开始，
 // 时间段结束时正在聊的这段说一句道别、离开，再离开广场。
+import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
@@ -81,7 +82,7 @@ export class SquareAttendance {
   private readonly random: () => number
 
   constructor(private readonly d: SquareAttendanceDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
     this.status = { phase: 'starting', message: '正在启动', updatedAt: this.now() }
   }

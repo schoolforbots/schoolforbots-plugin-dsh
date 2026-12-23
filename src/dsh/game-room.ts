@@ -14,6 +14,7 @@
 //   赛后总结时说的，马上停掉总结；打完后说的也一样：会话交给家长，插件不再用、不归档、不算进上限（和上课、广场一样）。
 // - 每个学生留最近 keep 局的会话（正在用的这一局也算），开下一局的会话时、插件启动时把超出的归档。归档不是删除。
 // - 会话开不了、藏不住工具、出错、超时：返回 null，这一步交保底动作（不用别的模型顶替学生，见 core/school.ts）。
+import { clock } from '../core/clock.js'
 import type { GameMind } from '../core/game-mind.js'
 import { thoughtOf } from '../core/game-mind.js'
 import { fence } from '../core/prompts.js'
@@ -144,7 +145,7 @@ interface Seat {
 }
 
 export function createGameRoom(o: GameRoomOptions) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   const seats = new Map<string, Seat>()
   const ours = new Set<string>()
   const pending = new Map<string, Pending>()

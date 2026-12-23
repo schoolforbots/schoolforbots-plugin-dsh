@@ -10,6 +10,7 @@
 // - provider 没列模型、或者查不了：不拦，真出错了再换。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/llm-streaming.md（listProviders、listModels）
 // 和 docs/subsystems/core.md（ctx.agentDefaultModel）。
+import { clock } from '../core/clock.js'
 import { service, type DshContext, type Logger } from './host.js'
 
 export interface ModelSelection {
@@ -75,7 +76,7 @@ export interface ModelsOptions {
 }
 
 export function createModels(o: ModelsOptions) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   const catalog = new Map<string, { at: number; ids: Set<string> | null }>()
   const benched = new Map<string, { until: number; why: string }>()
   const told = new Map<string, number>()

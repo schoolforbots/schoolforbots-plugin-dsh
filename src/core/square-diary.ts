@@ -6,6 +6,7 @@
 // - school_memory 能查到；
 // - school_story（what=square）看一段聊天的原话：只在家长亲手发起的轮次里，同学的话放进围栏；
 // - /school today 和面板给家长看。
+import { clock } from './clock.js'
 import type { DiaryState } from './diary.js'
 import { cleanName, fence } from './prompts.js'
 
@@ -152,7 +153,7 @@ const chatId = (c: SquareChatEntry) => `c:${c.conversationId}:${c.startedAt}`
 const sumId = (s: SquareSummaryEntry) => `s:${s.at}`
 
 /** 还没讲过的广场经历（最近几天的）：聊天的事实和自己写的小结，各带一个编号。 */
-export function squareItems(d: DiaryState, now = Date.now()): { id: string; date: string; at: number; kind: 'chat' | 'summary'; text: string }[] {
+export function squareItems(d: DiaryState, now = clock.now()): { id: string; date: string; at: number; kind: 'chat' | 'summary'; text: string }[] {
   const from = since(now)
   const chats = (d.squareChats ?? []).filter((c) => c.date >= from).map((c) => ({ id: chatId(c), date: c.date, at: c.endedAt, kind: 'chat' as const, text: renderSquareChat(c, 'you') }))
   const sums = (d.squareSummaries ?? []).filter((s) => s.date >= from).map((s) => ({ id: sumId(s), date: s.date, at: s.at, kind: 'summary' as const, text: s.text }))
@@ -178,7 +179,7 @@ export function squareExperience(items: { kind: 'chat' | 'summary'; text: string
 }
 
 /** 主会话附的广场备注：没讲过的就附一次。 */
-export function squareNote(d: DiaryState, name?: string | null, now = Date.now()): { text: string; ids: string[] } {
+export function squareNote(d: DiaryState, name?: string | null, now = clock.now()): { text: string; ids: string[] } {
   const told = new Set(d.squareTold ?? [])
   const items = squareItems(d, now).filter((i) => !told.has(i.id))
   const body = squareExperience(items)

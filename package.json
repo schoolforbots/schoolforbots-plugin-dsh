@@ -26,6 +26,7 @@
     "prepack": "npm run build",
     "mock-school": "node scripts/mock-school.ts",
     "e2e": "node e2e/up.mjs",
+    "lab": "node e2e/lab/up.mjs",
     "install-dsh": "node scripts/install-dsh.mjs"
   },
   "engines": {

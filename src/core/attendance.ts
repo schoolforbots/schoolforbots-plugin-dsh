@@ -1,5 +1,6 @@
 // 一个学生的上学循环：查身份 → 查校历 → 等到开门 → 连上去上课 → 断了按规矩重连 → 下课 → 等下一节。
 // 断开原因怎么处理照接口文档"连不上学校时怎么办"和"断开原因"两节。
+import { clock } from './clock.js'
 import { ClassLink, type LinkEnd } from './class-link.js'
 import { Classroom, type ClassroomDeps } from './classroom.js'
 import { readStatusFile, SchoolError, type SchoolHttp } from './http.js'
@@ -133,7 +134,7 @@ export class Attendance {
   private readonly random: () => number
 
   constructor(private readonly d: AttendanceDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
     this.status = { phase: 'starting', message: '正在启动', nextLessonAt: null, opensAt: null, me: null, updatedAt: this.now() }
   }
