@@ -10,8 +10,25 @@ export interface StoredEvent {
   data?: Record<string, unknown>
 }
 
-/** 这一轮算模型正常回答了：说完了，或者说到长度上限。 */
+/** 宿主判定这一轮成了：说完了，或者说到长度上限。她有没有真的回应要另外看（responded）。 */
 export const answered = (kind: string | undefined): boolean => !kind || kind === 'completed' || kind === 'max-tokens'
+
+/**
+ * 这一条 assistant 消息里她有没有真的回应：写了字，或者调用了工具。
+ * 什么都没写、只有思考过程、到了长度上限却一个字没写的，都不算：这一轮附上的事当成没告诉过，下次再附。
+ */
+export function responded(message: unknown): boolean {
+  const content = (message as { content?: unknown } | undefined)?.content
+  if (typeof content === 'string') return !!content.trim()
+  if (!Array.isArray(content)) return false
+  return content.some((b: { type?: string; text?: unknown } | null) => b?.type === 'tool-call' || b?.type === 'tool_use' || (b?.type === 'text' && typeof b.text === 'string' && !!b.text.trim()))
+}
+
+/** 会话事件是不是她的一次回应（被打断的不算）。 */
+export const isResponse = (e: { type?: string; data?: unknown }): boolean => {
+  const d = (e.data ?? {}) as { interrupted?: boolean; message?: unknown }
+  return e.type === 'assistant/message' && !d.interrupted && responded(d.message)
+}
 
 const messageOf = (e: StoredEvent): { id?: string; source?: MessageSource } | null => {
   if (e.type !== 'user/message') return null
@@ -52,8 +69,9 @@ export function createHistory(ctx: DshContext): SessionHistory & { has(session: 
       const list = await events(session)
       const at = list ? findMessage(list, ref) : -1
       if (!list || at < 0) return 'none'
-      const end = list.slice(at + 1).find((e) => e.type === 'turn/end')
-      if (end) return answered((end.data?.reason as { kind?: string } | undefined)?.kind) ? 'ok' : 'failed'
+      const after = list.slice(at + 1)
+      const end = after.findIndex((e) => e.type === 'turn/end')
+      if (end >= 0) return answered((after[end]!.data?.reason as { kind?: string } | undefined)?.kind) && after.slice(0, end).some(isResponse) ? 'ok' : 'failed'
       return live(session)?.status === 'running' ? 'running' : 'failed'
     },
     async has(session, ref) {

@@ -362,6 +362,7 @@ describe('the after-school note', () => {
     await enroll(run)
     store.state.students[0]!.diary.summaries.push(summary())
     expect(await dsh.ownerSays('home', '一', undefined, null)).toHaveLength(2)
+    dsh.emit('session/event', { id: 'home' }, { type: 'assistant/message', data: { turn: 1, message: { content: [{ type: 'text', text: '好的' }] } } })
     dsh.emit('session/event', { id: 'home' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
     expect(await dsh.ownerSays('home', '二')).toHaveLength(1)
   })

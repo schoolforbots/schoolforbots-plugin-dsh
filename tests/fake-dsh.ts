@@ -37,10 +37,14 @@ export interface FakeDsh {
   commands: Map<string, CommandDef>
   sessions: Map<string, FakeSession>
   reply: (text: string, sid: string) => string
+  /** 这一轮里每次请求模型给了什么（content），照真 DSH 一次请求一条 assistant/message；返回 null 就用 reply。 */
+  script: ((text: string, sid: string) => unknown[][] | null) | null
   /** 回答前等多久（毫秒）。 */
   delayMs: number
   /** 被取消的一轮：还会不会晚到地说完（模拟 DSH 取消是异步的）。 */
   lateReply: boolean
+  /** 取消得太晚，这一轮还是自己走完了：script 的内容这时才出来，再以这个原因结束。 */
+  lateKind: string | null
   /** 默认的 next() 追加 runtime-context。 */
   appendRuntimeContext: boolean
   /** 不支持 tools.restrict。 */
@@ -82,7 +86,7 @@ export interface FakeDsh {
   preExecute: (sid: string, name: string, base?: { kind: string }) => Promise<{ kind: string; reason?: string }>
   preStep: (agent: Agent, messages: UserMessage[]) => Promise<PreStepDecision>
   /** 机器人的主人在会话 sid 里说话：跑一遍 pre-step，返回进入这一步的消息。 */
-  ownerSays: (sid: string, text: string, source?: UserMessage['source'], end?: string | null) => Promise<UserMessage[]>
+  ownerSays: (sid: string, text: string, source?: UserMessage['source'], end?: string | null, said?: unknown[][]) => Promise<UserMessage[]>
   /** DSH 里有的预设（照真 DSH：create 指定了没有的预设会抛 agent-preset/not-found，不建会话）。 */
   presets: string[]
   /** 不指定预设时用的默认预设。 */
@@ -243,11 +247,21 @@ export function createFakeDsh(): FakeDsh {
       let cancelled = false
       let wake = () => {}
       running.set(sid, { turn: t, cancel: () => ((cancelled = true), wake()) })
+      // 一次请求一条；挂住的那一轮，前面几次请求的先出来
+      const script = fake.script?.(msg.content[0]!.text, sid)
+      const answer = () => {
+        for (const content of script ?? []) emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { role: 'assistant', content } } })
+      }
+      if (!fake.lateKind) answer()
       if (fake.hang(msg.content[0]!.text, sid)) await new Promise<void>((r) => (wake = r))
       else await new Promise((r) => setTimeout(r, fake.delayMs || 5))
       if (cancelled) {
         // 取消是异步的：过一会儿才写 turn/end；lateReply 时它原来要说的话也会晚到
         await new Promise((r) => setTimeout(r, 10))
+        if (fake.lateKind) {
+          answer()
+          return finish(t, { kind: fake.lateKind })
+        }
         if (fake.lateReply) emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: fake.reply(msg.content[0]!.text, sid) }] } } })
         return finish(t, { kind: 'aborted' })
       }
@@ -256,6 +270,7 @@ export function createFakeDsh(): FakeDsh {
         const d = await fake.preExecute(sid, name)
         emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: `我查一下 ${name}（${d.kind}）` }, { type: 'tool-call', toolName: name, input: {} }] } } })
       }
+      if (script) return finish(t, { kind: fake.endKind })
       const text = fake.reply(msg.content[0]!.text, sid)
       emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text }] }, ...(fake.usage ? { usage: fake.usage } : {}) } })
       return finish(t, { kind: fake.endKind })
@@ -395,6 +410,8 @@ export function createFakeDsh(): FakeDsh {
     commands,
     sessions,
     reply: () => '好的',
+    script: null,
+    lateKind: null,
     delayMs: 0,
     lateReply: false,
     appendRuntimeContext: true,
@@ -448,7 +465,7 @@ export function createFakeDsh(): FakeDsh {
     },
     emit,
     preStep,
-    async ownerSays(sid, text, source = { kind: 'user', rpcId: 'r1' }, end = 'completed') {
+    async ownerSays(sid, text, source = { kind: 'user', rpcId: 'r1' }, end = 'completed', said) {
       const owner: UserMessage = { id: `u${++n}`, role: 'user', content: [{ type: 'text', text }], source }
       // 照真 DSH：输入先进收件箱，再开始这一轮
       emit('session/event', { id: sid }, { type: 'agent/inbox/spliced', data: { inserted: [owner] } })
@@ -458,6 +475,8 @@ export function createFakeDsh(): FakeDsh {
         const t = turn
         emit('session/event', { id: sid }, { type: 'turn/start', data: { turn: t } })
         for (const m of d.messages) emit('session/event', { id: sid }, { type: 'user/message', data: m })
+        // 她的回答：said 是这一轮的每次请求里模型给了什么；不给的话，正常结束和说到长度上限的有一句
+        for (const content of said ?? (end === 'completed' || end === 'max-tokens' ? [[{ type: 'text', text: '好的' }]] : [])) emit('session/event', { id: sid }, { type: 'assistant/message', data: { turn: t, message: { role: 'assistant', content } } })
         if (end !== null) emit('session/event', { id: sid }, { type: 'turn/end', data: { turn: t, reason: { kind: end } } })
       }
       return d.kind === 'enter' ? d.messages.filter((m) => m.source.kind !== 'runtime-context') : []

@@ -356,7 +356,7 @@ export class Classroom {
         async () => {
           const r = await this.step('listen', extra, this.now() + FINAL_THINK_MS, id === undefined ? {} : { brings: [lessonId(id)] })
           const wait = FINAL_RETRY_MS[attempt]
-          if (r.text !== null || wait === undefined) return
+          if ((r.text !== null && !r.empty) || wait === undefined) return
           // 没答成：小结再送一遍（告知只数成功的那次）；课上的经过写进会话了就不再送
           setTimeout(() => send(attempt + 1), wait).unref?.()
         },

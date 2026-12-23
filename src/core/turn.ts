@@ -6,6 +6,8 @@ export interface StepResult {
   text: string | null
   /** 这一步交到她那里了没有：写进了她的会话历史。 */
   reached: boolean
+  /** 这一轮成了，可是她一个字没写、也没调用工具：这一步附上的、正文里要告诉她的事都不算告诉过。 */
+  empty?: true
 }
 
 /** 宿主可以只给一句话（答上来了）或者 null（交给她了，没答上来）。 */
