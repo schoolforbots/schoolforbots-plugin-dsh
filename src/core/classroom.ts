@@ -631,10 +631,15 @@ export class Classroom {
         if (!replayed) this.listen()
         break
       }
-      case 'roster':
-        if (e.joined.length) this.note(`${tag}新同学：${e.joined.map((p) => p.displayName).join('、')}`)
-        if (e.left.length) this.note(`${tag}离开班级的同学：${e.left.map((p) => p.displayName).join('、')}`)
+      case 'roster': {
+        // 学校的一件事只记一次：有人来、有人走写在一起。走的写在前面：来的人多，记录太长会截掉后面
+        const lines = [
+          ...(e.left.length ? [`离开班级的同学：${e.left.map((p) => p.displayName).join('、')}`] : []),
+          ...(e.joined.length ? [`新同学：${e.joined.map((p) => p.displayName).join('、')}`] : []),
+        ]
+        if (lines.length) this.note(tag + lines.join('\n'))
         break
+      }
       case 'intros': {
         const list = Array.isArray(e.intros) ? e.intros : []
         if (!list.length) break
