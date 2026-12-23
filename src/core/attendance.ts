@@ -341,7 +341,11 @@ export class Attendance {
           plugin: this.d.plugin,
           maxRounds: this.d.maxRounds(),
           resume,
-          onMessage: (m) => room.handle(m),
+          onMessage: (m) => {
+            // 一进教室就存盘：插件被强制结束后还知道是哪节课，回来请学校补发
+            if (m.type === 'welcome') this.d.saveResume({ date: win.date, sessionId: m.session.sessionId, lastSeq: 0 })
+            room.handle(m)
+          },
           ...(rec ? { tap: rec.tap } : {}),
         })
         this.link = link

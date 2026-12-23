@@ -455,7 +455,7 @@ describe('Attendance', () => {
     expect(await holdFor({ reason: 'suspended' }, { status: 'active', suspendedUntil: '2026-12-01T12:00:00Z' })).toBe(now + 5 * 60_000)
   })
 
-  it('does not write the resume point after it has been stopped', async () => {
+  it('writes the resume point as soon as it is in class, and not after it has been stopped', async () => {
     school.onHello = (ws) => school.push(ws, school.welcome())
     let saves = 0
     const att = new Attendance({
@@ -474,10 +474,12 @@ describe('Attendance', () => {
     const running = att.run()
     await school.waitFor((m) => m.type === 'hello')
     await new Promise((r) => setTimeout(r, 100))
+    // 一进教室就存：被强制结束也知道是哪节课
+    expect(saves).toBe(1)
     att.stop()
     await running
     await new Promise((r) => setTimeout(r, 100))
-    expect(saves).toBe(0)
+    expect(saves).toBe(1)
   })
 
   it('reports maintenance from the calendar without connecting', async () => {

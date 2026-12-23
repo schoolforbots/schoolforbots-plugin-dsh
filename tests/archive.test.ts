@@ -98,7 +98,7 @@ describe('archiving class sessions', () => {
     expect(saved.map((r) => r.sid)).toEqual(['old2', 'old3', 'old4', 'mine'])
   })
 
-  it('counts a lesson resumed after a restart as the same lesson, and archives the session from before the restart', async () => {
+  it('goes on in the same session when the plugin restarts during a lesson, and archives nothing', async () => {
     const startsAt = Date.parse('2026-12-01T12:00:00Z')
     const before = setup()
     before.brain.newLesson('ai1', startsAt - 86_400_000)
@@ -114,9 +114,27 @@ describe('archiving class sessions', () => {
     await tick()
     await after.step()
     await tick()
-    expect(dsh.archived).toEqual([beforeRestart])
-    expect(saved.map((r) => r.sid)).toEqual([yesterday, after.sids()[2]])
+    expect(dsh.archived).toEqual([])
+    expect(after.sids()).toHaveLength(2)
+    expect(dsh.sessions.get(beforeRestart!)!.messages).toHaveLength(2)
+    expect(saved.map((r) => r.sid)).toEqual([yesterday, beforeRestart])
     expect(new Set(saved.map((r) => r.lessonAt)).size).toBe(2)
+  })
+
+  it('opens a new session after a restart when the old one is gone, with everything the lesson already had', async () => {
+    const startsAt = Date.parse('2026-12-01T12:00:00Z')
+    const before = setup()
+    before.brain.newLesson('ai1', startsAt)
+    await before.step()
+    const [old] = before.sids()
+    before.brain.dispose()
+    await (dsh.ctx.workspaceRegistry as { archiveSession(id: string, o: object): Promise<void> }).archiveSession(old!, { stopActivity: true })
+    const after = setup()
+    after.brain.newLesson('ai1', startsAt)
+    await after.brain.think('ai1', 't', { purpose: 'answer', text: '再点名', deadline: Date.now() + 5_000, recap: ['第 1 段课文：灯塔立在海边'], held: old! })
+    const text = [...dsh.sessions.values()][1]!.messages[0]!.content[0]!.text
+    expect(text).toContain('第 1 段课文：灯塔立在海边')
+    expect(text).toContain('再点名')
   })
 
   it('stops keeping track of a session it cannot archive', async () => {

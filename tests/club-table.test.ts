@@ -169,6 +169,18 @@ describe('ClubTable', () => {
     ])
   })
 
+  it('hands over how far the game has got once she has moved, without marking who made her moves', async () => {
+    const got: (string | undefined)[] = []
+    const t = setup({ mind: { ...idleMind, turn: async (r) => (got.push(r.sofar), '1') } })
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(bidTurn())
+    await t.settle()
+    const yt = playTurn()
+    t.table.handle({ ...yt, table: { ...yt.table, history: [{ turn: 1, seat: 2, action: 'bid', bid: 0, auto: 'timeout' }, { turn: 2, seat: 0, action: 'bid', bid: 1, auto: null }] } })
+    await t.settle()
+    expect(got).toEqual([undefined, `- 你不叫\n- 「${P52.displayName}」叫 1 分`])
+  })
+
   it('drops an answer that comes after the plugin already moved, and does not use it for the next move', async () => {
     const answers: ((v: string | null) => void)[] = []
     const t = setup({ mind: { ...idleMind, turn: () => new Promise((r) => answers.push(r)) } })

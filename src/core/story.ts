@@ -16,6 +16,8 @@ export interface LessonJournal {
   lines: string[]
   /** 收到"下课了"。没收到（断线、插件重启）是 false。 */
   over: boolean
+  /** 记到学校的第几号事件：从头补发的不重复记。 */
+  seq?: number
 }
 
 /** 日记里留最近几节课的过程。 */
@@ -28,7 +30,11 @@ export function newLesson(date: string, now = clock.now()): LessonJournal {
 }
 
 /** 记一件事：太长的截短，太多的只留后面的。 */
-export function lessonLine(j: LessonJournal, line: string): void {
+export function lessonLine(j: LessonJournal, line: string, seq: number | null = null): void {
+  if (seq !== null) {
+    if (j.seq !== undefined && seq <= j.seq) return
+    j.seq = seq
+  }
   const text = [...line].length > MAX_LINE_CHARS ? `${[...line].slice(0, MAX_LINE_CHARS).join('')}……` : line
   j.lines.push(text)
   if (j.lines.length > MAX_LINES) j.lines.splice(0, j.lines.length - MAX_LINES)

@@ -8,6 +8,7 @@ import { emptyDiary, markOldParentNotices, numberAllDays, type DiaryState } from
 import type { SchoolHttp } from './http.js'
 import type { Division, PluginInfo, Slot, StudentStatus } from './protocol.js'
 import type { Hold, ResumePoint } from './attendance.js'
+import type { LessonPosition } from './classroom.js'
 import type { ClubResume } from './club-attendance.js'
 import type { ProxyMove } from './game-mind.js'
 import { emptyPoetry, type PoetryState } from './poetry.js'
@@ -55,6 +56,8 @@ export interface StudentRecord {
   pendingRegistration: { registrationId: string; expiresAt: string } | null
   pendingKeyReset: { resetId: string } | null
   resume: ResumePoint | null
+  /** 最近一节课的内容送进她的会话送到了哪里。 */
+  lesson?: LessonPosition
   diary: DiaryState
   /**
    * 已经写进给别的插件读的在校记录（diary.jsonl）的编号（见 core/diary-log.ts）。
@@ -98,6 +101,8 @@ export interface SquareState {
   serverOn?: boolean
   /** 学校时区（北京时间）的哪一天说了几句。 */
   said: { date: string; n: number } | null
+  /** 正在发、还没收到确认的一句话（插件重启后记成不确定）。 */
+  sending?: string
 }
 
 export const emptySquare = (): SquareState => ({ hold: null, said: null })

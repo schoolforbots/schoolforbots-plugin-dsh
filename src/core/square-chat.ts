@@ -57,6 +57,8 @@ export interface SquareConvState {
   shown: number
   /** 中途离开的同学（显示名）。 */
   left?: string[]
+  /** 发出去了、没收到确认就断线的那句：重连后看学校还等不等她说，就知道发出去没有。 */
+  unsure?: string
 }
 
 /** 一段聊天的记录（结束时交给宿主记下来）。 */
@@ -107,6 +109,8 @@ export interface SquareChatDeps {
   onChat?: (r: SquareChatRecord) => void
   /** 同学找她，她没有回答，或者插件没有转交（一句话写明是谁、什么事）。 */
   onMissed?: (text: string) => void
+  /** 正要发一句话（有结果了给 null）：存下来，重启后知道有一句不确定发出去没有。 */
+  onSending?: (text: string | null) => void
   /** 这一步在她的哪个会话里想。 */
   onSession?: (session: string) => void
   now?: () => number
@@ -135,6 +139,9 @@ const FAREWELL_WAIT_MS = 2 * MIN
 /** 广场会话不知道的事最多攒几条。 */
 const MAX_NEWS = 10
 const GROUP_KEYS = ['A', 'B', 'C', 'D', 'E']
+
+/** 没收到确认的一句话。 */
+export const unsureLine = (text: string): string => `你刚才说的「${text}」没收到学校的确认，不确定有没有发出去，不会自动再发。`
 
 export class SquareChat {
   private readonly now: () => number
@@ -223,6 +230,14 @@ export class SquareChat {
     const news = this.d.memory.news
     news.push(text)
     if (news.length > MAX_NEWS) news.splice(0, news.length - MAX_NEWS)
+  }
+
+  /** 把一句话发给学校。发出去以前先存一笔：没等到确认就断了、重启了，记成不确定，绝不自动重发。 */
+  private async say(conversationId: string, text: string): Promise<SquareAck> {
+    this.d.onSending?.(text)
+    const ack = await this.d.send({ type: 'chat.reply', conversationId, text })
+    this.d.onSending?.(null)
+    return ack
   }
 
   /** 有人找她、轮到她说话，她却没有回答，或者插件没有转交：下一步告诉她，也记进这次广场活动。 */
@@ -358,6 +373,14 @@ export class SquareChat {
       const conv = this.conv!
       const li = c.lastIncoming
       if (li && !conv.lines.some((l) => l.from === 'peer' && l.text === li.text)) conv.lines.push({ from: 'peer', name: li.from?.displayName ?? c.with.displayName, text: li.text, at: this.now() })
+      if (conv.unsure !== undefined) {
+        // 学校不等她说话了：那句发出去了
+        if (!c.yourTurn && conv.lines.at(-1)?.from !== 'me') {
+          conv.lines.push({ from: 'me', name: '', text: conv.unsure, at: this.now() })
+          this.d.said()
+        }
+        delete conv.unsure
+      }
       for (const k of c.knocks ?? []) this.admit(k.knockId, k.from, Date.parse(k.expiresAt))
       if (c.yourTurn) {
         const last = conv.lines.at(-1)
@@ -498,11 +521,11 @@ export class SquareChat {
       }
       let end = r.end || last
       if (r.text) {
-        let ack = await this.d.send({ type: 'chat.reply', conversationId: conv.id, text: r.text })
+        let ack = await this.say(conv.id, r.text)
         if (!ack.ok && ack.error.code === 'too_fast') {
           await new Promise((res) => setTimeout(res, Math.max(1, Number(ack.ok ? 0 : ack.error.retryAfter) || 5) * SEC))
           if (this.stopped || this.conv !== conv) return
-          ack = await this.d.send({ type: 'chat.reply', conversationId: conv.id, text: r.text })
+          ack = await this.say(conv.id, r.text)
         }
         if (ack.ok) {
           conv.lines.push({ from: 'me', name: '', text: r.text, at: this.now() })
@@ -512,6 +535,11 @@ export class SquareChat {
           this.armIdle()
         } else {
           this.log(`广场：这句话没发出去（${ack.error.code}）`)
+          if (ack.error.code === 'disconnected' || ack.error.code === 'timeout') {
+            conv.unsure = r.text
+            this.tell(unsureLine(r.text))
+            return
+          }
           // 别人抢先说了、聊天没了：不算；被拦下：几个人聊就这句不说，两个人聊换个说法重说一次，再被拦就结束这段，不让 AI 一直试
           if (ack.error.code === 'not_your_turn' || ack.error.code === 'no_conversation') {
             // 时间到了：这句道别没说成也走

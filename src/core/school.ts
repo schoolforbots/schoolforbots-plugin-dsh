@@ -420,11 +420,16 @@ export class School {
         }
         let lesson: number | null = null
         return {
-          onLine: (line) => {
+          onLine: (line, seq) => {
             const j = this.lessonNow.get(s.aiId)
             if (!j) return
-            lessonLine(j, line)
+            lessonLine(j, line, seq)
             if (j.over) this.keepLesson(s)
+          },
+          loadPosition: (id) => (s.lesson?.sessionId === id ? s.lesson : null),
+          savePosition: (p) => {
+            s.lesson = p
+            this.save()
           },
           think: (req) => this.host.think(s.aiId, title, req),
           onEnter: (w) => {
@@ -845,6 +850,14 @@ export class School {
           this.save()
         }
       },
+      takeSending: () => {
+        const text = s.square.sending ?? null
+        if (text !== null) {
+          delete s.square.sending
+          this.save()
+        }
+        return text
+      },
       chat: () => ({
         // 每一步都在学生自己的广场会话里想；会话答不上不找别的模型顶替，这一步不说
         ask: () => {
@@ -854,6 +867,11 @@ export class School {
         mind: this.host.squareMind?.(s.aiId) ?? null,
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         onChat: (r) => this.squareChatEnded(s, r),
+        onSending: (text) => {
+          if (text === null) delete s.square.sending
+          else s.square.sending = text
+          this.save()
+        },
         onMissed: (text) => {
           const v = openVisit(s.diary)
           if (!v) return

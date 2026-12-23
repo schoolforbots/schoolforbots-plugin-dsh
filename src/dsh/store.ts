@@ -29,6 +29,8 @@ export interface ClassSessionRecord {
   stay?: true
   /** 用学生自己的预设开的（允许别的插件注入）：重启后接着用时要挂上学校说明那一段。 */
   open?: true
+  /** 学校的说明已经放进它的第一条消息了（放不进系统提示词时）：重启后接着用不再放一遍。 */
+  framed?: true
   /** 连工具也放开的。 */
   openTools?: true
   /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */

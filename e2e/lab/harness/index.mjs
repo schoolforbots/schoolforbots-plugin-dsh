@@ -106,6 +106,8 @@ const wait = (ms, signal) =>
 /** 每个会话：这一轮的编号、这一轮的用户消息、这一轮第几次请求。 */
 const turns = new Map()
 const sessions = new Map()
+/** 一个会话是上课、斗地主还是广场：学校的说明可能只在第一条消息里，认出来一次就记住。 */
+const scenes = new Map()
 let moves = 0
 const write = (row) => appendFileSync(`${DIR}/raw.jsonl`, `${JSON.stringify(row)}\n`)
 
@@ -121,7 +123,9 @@ class LabAdapter extends LlmAdapter {
     const system = systemOf(o)
     const input = latestInput(messages)
     const sid = String(o.sessionId ?? o.headers?.['x-deepseek-harness-session-id'] ?? '')
-    const scene = sceneOf(system, input)
+    const seen = sceneOf(system, input)
+    const scene = seen === 'main' ? scenes.get(sid) ?? 'main' : seen
+    scenes.set(sid, scene)
     const t = turns.get(sid) ?? { turn: null, fresh: [], requests: 0 }
     t.requests++
     turns.set(sid, t)

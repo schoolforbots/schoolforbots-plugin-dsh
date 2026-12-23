@@ -34,6 +34,19 @@ const steps = ({ post, get, until, say }) => {
   }
 }
 
+/** 学校收下下一个动作，但不给确认：drop 是马上断线，hold 是不断线（接着由场景重启插件）。 */
+const once = (mode, where) => ({ [`${mode}Acks`]: { class: 0, club: 0, square: 0, [where]: 1 } })
+/** 让她做一个动作，在没等到确认时断线或重启，等她重新连上。 */
+async function unconfirmed(c, s, where, mode, start, done) {
+  const entered = (await s.actions(where, 'enter')).length
+  await c.post('/school/set', once(mode, where))
+  await start()
+  await c.until('发给了学校', done, 60_000)
+  if (mode === 'hold') await c.post('/restart', { kill: true })
+  await s.entered(where, entered + 1, 60_000)
+  await c.sleep(3_000)
+}
+
 /** 一名学生把上课、斗地主、课后广场各做一遍。before、after 在每种活动前后调用。 */
 async function everywhere(c, o = {}) {
   const s = steps(c)
@@ -186,6 +199,108 @@ export const cases = [
       await s.chat('A', 2)
       const rows = await c.get('/records')
       c.ok(told(rows, chats.A.session, 'experiences', (x) => x.startsWith('lesson:')) === 1, '合计 1 次', rows.filter((r) => r.session === chats.A.session).map((r) => r.experiences))
+    },
+  },
+  {
+    id: 'B08',
+    title: '上课中断线、插件重载、有一步报错：每段课文只送一次，断线期间的补上',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, lesson: { title: '灯塔的故事' } })
+      await s.entered('class')
+      const TEXT = ['灯塔立在海边，夜里给船指路。', '守塔人每天擦一遍玻璃。', '雾天要敲钟，一分钟一下。', '后来灯换成了电的。', '最后一班船在冬天停了。']
+      const segment = (index) => c.post('/school/segment', { index, text: TEXT[index] })
+      const asked = async () => (await c.get('/records')).filter((r) => r.type === 'model_request' && r.sessionKind === 'class').length
+      const call = async (question) => {
+        const n = await asked()
+        await c.post('/school/call', { to: 11, question })
+        await c.until('问过她', async () => (await asked()) > n, 30_000)
+        await c.sleep(1_000)
+      }
+      await segment(0)
+      await call('第一问')
+      // 断线，期间又讲了一段
+      await c.post('/school/disconnect', { where: 'class', ms: 1_500 })
+      await segment(1)
+      await s.entered('class', 2)
+      await call('第二问')
+      // 重载插件，期间又讲了一段
+      const reload = c.post('/reload', {})
+      await segment(2)
+      await reload
+      await s.entered('class', 3)
+      await call('第三问')
+      // 有一步报错
+      await segment(3)
+      await c.post('/knobs', { scenes: { class: 'error' } })
+      await call('第四问')
+      await c.post('/knobs', { scenes: null })
+      await segment(4)
+      await call('第五问')
+      const rows = await c.get('/records')
+      const sids = kinds(rows, 'class')
+      c.ok(sids.length === 1, '一节课一个会话', sids)
+      const last = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.session === sids[0]).at(-1)
+      const seen = last.messages.filter((m) => m.role === 'user').flatMap((m) => m.content.map((x) => x.text)).join('\n')
+      const count = (t) => seen.split(t).length - 1
+      c.ok(TEXT.every((t) => count(t) === 1), '五段课文各送过 1 次', TEXT.map(count))
+      c.ok(count('上课了：') === 1, '「上课了」只说过 1 次', count('上课了：'))
+      c.ok((await s.actions('class', 'answer')).filter((r) => r.accepted).length === 4, '报错的那一步没有代答，其余四问都答了', await s.actions('class', 'answer'))
+    },
+  },
+  {
+    id: 'A17-上课',
+    title: '上课的话发给学校、没等到确认时断线、重启：只发一次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, lesson: { title: '灯塔的故事' } })
+      await s.entered('class')
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      for (const mode of ['drop', 'hold']) {
+        for (const [kind, path, body] of [['answer', '/school/call', { to: 11, question: `灯塔有什么用（${mode}）` }], ['whisper-reply', '/school/whisper', { to: 11, from: MATES[0], text: `在吗（${mode}）` }]]) {
+          const n = (await s.actions('class', kind)).length
+          await unconfirmed(c, s, 'class', mode, () => c.post(path, body), async () => (await s.actions('class', kind)).length > n)
+          c.ok((await s.actions('class', kind)).length === n + 1, `${kind} 只发过 1 次（${mode}）`, await s.actions('class', kind))
+        }
+      }
+    },
+  },
+  {
+    id: 'A17-斗地主',
+    title: '一手牌发给学校、没等到确认时断线、重启：只生效一次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } })
+      await c.post('/school/set', { handSize: 8, ...once('drop', 'club') })
+      const n = async (kind) => (await s.actions('club', kind)).length
+      await c.until('叫过分', async () => (await n('bid')) > 0, 60_000)
+      await c.post('/school/set', once('hold', 'club'))
+      const plays = await n('play')
+      await c.until('出过牌', async () => (await n('play')) > plays, 60_000)
+      await c.post('/restart', { kill: true })
+      await s.games(1, 90_000)
+      const moves = (await c.get('/records')).filter((r) => r.type === 'action' && r.activity === 'club' && ['bid', 'play', 'pass'].includes(r.kind))
+      const keys = moves.filter((r) => r.accepted).map((r) => `${r.gameId}:${r.turn}`)
+      c.ok(keys.length > 2 && new Set(keys).size === keys.length, '每一手只生效 1 次', keys)
+      c.ok(moves.every((r) => r.accepted), '没有把同一手再发一遍', moves.filter((r) => !r.accepted))
+    },
+  },
+  {
+    id: 'A17-广场',
+    title: '广场的一句发给学校、没等到确认时断线、重启：只说一次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: true } })
+      await s.entered('square')
+      await c.sleep(500)
+      await c.post('/school/invite', { to: 11, from: MATES[0] })
+      await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > 0, 60_000)
+      for (const mode of ['drop', 'hold']) {
+        const n = (await s.actions('square', 'say')).length
+        const id = (await c.get('/school')).conversations[0]?.conversationId
+        await unconfirmed(c, s, 'square', mode, () => c.post('/school/say', { conversationId: id, text: `今晚的灯亮吗（${mode}）` }), async () => (await s.actions('square', 'say')).length > n)
+        c.ok((await s.actions('square', 'say')).length === n + 1, `只说过 1 次（${mode}）`, await s.actions('square', 'say'))
+      }
     },
   },
   {

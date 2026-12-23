@@ -48,6 +48,14 @@ function actionText(a: TableAction, name: (seat: number) => string, me: number):
   return `${who}出 ${moveText(a.move)}${auto}`
 }
 
+/** 这一局到现在的全部过程：自己已经动过才有（中途换了会话时说明打到哪里）。 */
+export function progressText(yt: YourTurn): string | undefined {
+  const list = yt.table.history
+  if (!list.some((a) => a.seat === yt.me.seat)) return undefined
+  const name = (seat: number) => (seat === yt.me.seat ? '你' : `「${(seat === yt.left.seat ? yt.left : yt.right).player.displayName}」`)
+  return list.map((a) => `- ${actionText(a, name, yt.me.seat)}`).join('\n')
+}
+
 export interface TurnPrompt {
   /** 给模型看的局面和要它做的事。 */
   prompt: string

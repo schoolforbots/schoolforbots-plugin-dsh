@@ -199,11 +199,16 @@ export function sourceOf(actions, replies) {
     if (a.kind === 'decline') return t.includes('[不')
     return !!a.text && t.replace(/\s+/g, '').includes(String(a.text).replace(/\s+/g, ''))
   }
+  /** 每个学生上一手牌的时刻：更早的回答不会是这一手的。 */
+  const moved = new Map()
   return actions.map((a) => {
+    const move = ['bid', 'play', 'pass'].includes(a.kind)
+    const since = move ? moved.get(a.student) ?? 0 : 0
+    if (move) moved.set(a.student, Date.parse(a.ts))
     if (a.source) return a
     if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null }
     const at = Date.parse(a.ts)
-    const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && (r.start ?? 0) < at && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
+    const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && (r.start ?? 0) < at && r.at > since && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
     if (i < 0) return { ...a, source: 'fallback' }
     used.add(i)
     return { ...a, source: 'self', session: replies[i].session }
