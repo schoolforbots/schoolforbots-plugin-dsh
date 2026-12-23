@@ -396,14 +396,11 @@ describe('the student herself in every school session', () => {
 describe('no stand-in for the student', () => {
   const host = (extra: Record<string, unknown>) => {
     const s = { ...newStudent({ ownerName: '阿杰', aiName: '鲸鲸', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: 7, status: 'active' as const }
-    const asked: unknown[] = []
     const school = new School(
       {
         think: async () => null,
         newLesson: () => {},
         canThink: () => true,
-        // 无状态地问一次模型：不该被用来替学生说话、出牌
-        ask: async (...a: unknown[]) => (asked.push(a), '1'),
         secrets: { get: async () => 'k', set: async () => {}, unset: async () => {} },
         store: { students: [s], save: () => {} },
         log,
@@ -412,7 +409,7 @@ describe('no stand-in for the student', () => {
       { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false },
       { type: 'dsh', version: 'test' },
     )
-    return { school, asked }
+    return { school }
   }
 
   it('does not go to the club or the square without her own sessions', () => {

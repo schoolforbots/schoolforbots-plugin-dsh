@@ -5,6 +5,18 @@
 
 import type { StepReply } from './turn.js'
 
+/** 她这一局里由别人代出的一手。 */
+export interface ProxyMove {
+  gameId: number
+  /** 这一局里的第几手（学校数的，重新发牌也接着数）。 */
+  turn: number
+  /** plugin：她没答上来，插件按规则出的；school：超时或托管，学校出的。 */
+  by: 'plugin' | 'school'
+  /** 叫了 0 分 / 出了 对牌（3 3）/ 选了“不要”。 */
+  text: string
+  at: number
+}
+
 export interface GameMind {
   /** 入座、点“准备”之前：先把下一局的会话真正打开。打不开返回 false（宿主已经提醒家长），这一局先不坐。不提供就当能打开。 */
   ready?(): Promise<boolean>

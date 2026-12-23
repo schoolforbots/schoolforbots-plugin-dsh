@@ -6,62 +6,10 @@ import { addClubGame, addJournal, addLessonJournal } from '../src/core/diary.js'
 import { newJournal } from '../src/core/game-journal.js'
 import { gameRecord } from '../src/core/doudizhu.js'
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
-import { createAsker } from '../src/dsh/asker.js'
-import type { DshContext } from '../src/dsh/host.js'
 import { ME, P52, P61, result } from './club-fixtures.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
-
-function fakeLlm(chunks: (opts: Record<string, unknown>) => AsyncIterable<{ type: string; [k: string]: unknown }>) {
-  const calls: Record<string, unknown>[] = []
-  const ctx = {
-    effect: () => {},
-    on: () => () => {},
-    llm: {
-      stream: (opts: Record<string, unknown>) => {
-        calls.push(opts)
-        return chunks(opts)
-      },
-    },
-    agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) },
-  } as unknown as DshContext
-  return { ctx, calls }
-}
-
-describe('DSH asker', () => {
-  it('asks once without a session or tools, using the default model when none is set', async () => {
-    const f = fakeLlm(async function* () {
-      yield { type: 'reasoning-delta', index: 0, text: '想想' }
-      yield { type: 'text-delta', index: 1, text: '2' }
-      yield { type: 'text-delta', index: 1, text: '\n' }
-      yield { type: 'finish', reason: { kind: 'stop' } }
-    })
-    const asker = createAsker({ ctx: f.ctx, log, models: () => [['', '社团用的模型'], ['', '上课用的模型']] })
-    expect(asker.available()).toBe(true)
-    expect(await asker.ask({ system: '人设', prompt: '局面', deadline: Date.now() + 5_000 })).toBe('2')
-    expect(f.calls[0]).toMatchObject({ provider: 'deepseek-official', model: 'deepseek-flash', system: '人设', messages: [{ role: 'user', content: [{ type: 'text', text: '局面' }] }] })
-    expect(f.calls[0]!.tools).toBeUndefined()
-    expect(f.calls[0]!.sessionId).toBeUndefined()
-  })
-
-  it('prefers the club model setting, and gives up at the deadline or on a model error', async () => {
-    const slow = fakeLlm((opts) =>
-      (async function* () {
-        await new Promise((r, j) => (opts.signal as AbortSignal).addEventListener('abort', () => j(new Error('aborted'))))
-        yield { type: 'text-delta', index: 0, text: '1' }
-      })(),
-    )
-    const asker = createAsker({ ctx: slow.ctx, log, models: () => [['other/model-x', '社团用的模型'], ['', '上课用的模型']] })
-    expect(await asker.ask({ system: '', prompt: '', deadline: Date.now() + 1_200 })).toBeNull()
-    expect(slow.calls[0]).toMatchObject({ provider: 'other', model: 'model-x' })
-    const broken = fakeLlm(async function* () {
-      yield { type: 'text-delta', index: 0, text: '半句' }
-      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'EMPTY_RESPONSE' } } }
-    })
-    expect(await createAsker({ ctx: broken.ctx, log, models: () => [] }).ask({ system: '', prompt: '', deadline: Date.now() + 5_000 })).toBeNull()
-  })
-})
 
 describe('/school club', () => {
   let school: MockSchool | null = null

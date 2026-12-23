@@ -16,8 +16,11 @@ export function stepOf(r: StepReply | undefined): StepResult {
   return r ?? { text: null, reached: true }
 }
 
-/** 没说话时在记录里怎么写。answered：她回了话，但选了不说。 */
-export function unsaid(r: StepResult, choseSilence: boolean): '你选择不说' | '你没有回答' | '插件没有转交给你' {
-  if (!r.reached) return '插件没有转交给你'
+/** 没交到她那里。 */
+export const UNTOLD = '插件没有转交给你'
+
+/** 没说话时在记录里怎么写。choseSilence：她回了话，但选了不说。 */
+export function unsaid(r: StepResult, choseSilence: boolean): '你选择不说' | '你没有回答' | typeof UNTOLD {
+  if (!r.reached) return UNTOLD
   return choseSilence ? '你选择不说' : '你没有回答'
 }

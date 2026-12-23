@@ -46,7 +46,7 @@ export interface FakeDsh {
   /** 不支持 tools.restrict。 */
   noRestrict: boolean
   /** 用这个模型（provider/model）的一轮以 error 结束。 */
-  failModel: string | null
+  failModel: string | string[] | null
   /** failModel 那一轮的错误码（照真 DSH 的 turn/end reason.error.code，比如 RATE_LIMIT、TIMEOUT；默认 AUTH_FAILED）。 */
   failCode: string
   /** 这些模型（provider/model）的上下文装不下现在的会话：照真 DSH，turn/start 以后直接 turn/end（error，MODEL_SWITCH_COMPACTION_FAILED），没有 user/message。 */
@@ -233,7 +233,7 @@ export function createFakeDsh(): FakeDsh {
         if (fake.lateReply) emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: fake.reply(msg.content[0]!.text, sid) }] } } })
         return finish(t, { kind: 'aborted' })
       }
-      if (fake.failModel && s.models.at(-1) === fake.failModel) return finish(t, { kind: 'error', error: { code: fake.failCode, message: 'model failed' } })
+      if (fake.failModel && [fake.failModel].flat().includes(s.models.at(-1) ?? '')) return finish(t, { kind: 'error', error: { code: fake.failCode, message: 'model failed' } })
       for (const name of fake.toolSteps) {
         const d = await fake.preExecute(sid, name)
         emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: `我查一下 ${name}（${d.kind}）` }, { type: 'tool-call', toolName: name, input: {} }] } } })

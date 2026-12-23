@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createAsker } from '../src/dsh/asker.js'
 import { createBrain } from '../src/dsh/brain.js'
-import type { DshContext } from '../src/dsh/host.js'
+import { createGameRoom } from '../src/dsh/game-room.js'
+import { createModels } from '../src/dsh/models.js'
 import { createUsageLog, hitRate, USAGE_FILE } from '../src/dsh/usage-log.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
@@ -41,23 +41,19 @@ describe('the usage log', () => {
 })
 
 describe('recording usage', () => {
-  it('records each club call with the usage the stream reports', async () => {
-    const ctx = {
-      llm: {
-        stream: () =>
-          (async function* () {
-            yield { type: 'text-delta', index: 0, text: '1' }
-            yield { type: 'usage', usage: { inputTokens: 50, cacheReadTokens: 450, outputTokens: 1 } }
-            yield { type: 'finish', reason: { kind: 'stop' } }
-          })(),
-      },
-      agentDefaultModel: { currentSelection: () => ({ provider: 'deepseek', model: 'flash' }) },
-    } as unknown as DshContext
+  it('records each move at the table with the usage on the assistant message', async () => {
+    const dsh = createFakeDsh()
+    dsh.usage = { inputTokens: 50, cacheReadTokens: 450, outputTokens: 1 }
+    dsh.reply = () => '1'
     const usage = createUsageLog({ dir, log })
-    const asker = createAsker({ ctx, log, usage, models: () => [] })
-    await asker.ask({ system: '', prompt: '', deadline: Date.now() + 5_000, purpose: 'react' }, 'ai1')
+    const room = createGameRoom({ ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'p', picker: createModels({ ctx: dsh.ctx, log }), models: () => [], tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: (s) => s, ledger: { load: () => [], save: () => {} }, usage })
+    room.attach(dsh.ctx)
+    dsh.ctx.on('session/event', (s: never, e: never) => room.onSessionEvent(s, e))
+    await room.mindFor('ai1').turn({ gameId: 1, prompt: '叫分', deadline: Date.now() + 5_000 })
     await usage.flush()
-    expect(rows(dir)[0]).toMatchObject({ kind: 'club-react', student: 'ai1', model: 'deepseek/flash', input: 50, cacheRead: 450, hitRate: 0.9 })
+    expect(rows(dir)[0]).toMatchObject({ kind: 'club-turn', student: 'ai1', input: 50, cacheRead: 450, output: 1, hitRate: 0.9 })
+    room.dispose()
+    await dsh.dispose()
   })
 
   it('records each class step with the usage on the assistant message', async () => {

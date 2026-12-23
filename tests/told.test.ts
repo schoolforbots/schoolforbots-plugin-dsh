@@ -232,6 +232,48 @@ describe('once in every session', () => {
   })
 })
 
+describe('moves someone else made for her', () => {
+  const move = (gameId: number, turn: number, by: 'plugin' | 'school', text: string, when = NOW - MIN) => ({ gameId, turn, by, text, at: when })
+
+  it('says each one once, in her next step at the table or with the result, and again only if that turn failed', async () => {
+    const s = student()
+    const h = notes()
+    expect(await h.school(s, 'club', 'game-1')).toBeNull()
+    s.club.proxied = [move(1, 1, 'plugin', '叫了 0 分')]
+    const a = (await h.school(s, 'club', 'game-1'))!
+    expect(a.text).toContain('牌局编号 1：第 1 手你没有答上来，插件按规则替你叫了 0 分。')
+    a.claim('m1')
+    a.settle('m1', false)
+    const b = (await h.school(s, 'club', 'game-1'))!
+    expect(b.text).toContain('第 1 手')
+    b.delivered()
+    expect(await h.school(s, 'club', 'game-1')).toBeNull()
+    // 牌局打完了才知道的：跟着结果一起说，说过的不再说
+    s.club.proxied.push(move(1, 9, 'school', '选了“不要”'))
+    addClubGame(s.diary, game(1, NOW - 1000))
+    const c = (await h.school(s, 'club', 'game-1', ['game:1']))!
+    expect(c.text).toContain('第 9 手超时或在托管，学校替你选了“不要”。')
+    expect(c.text).not.toContain('第 1 手')
+    c.delivered()
+    expect(await h.school(s, 'club', 'game-2')).not.toBeNull() // 只剩那一局的经历
+    expect((await h.school(s, 'club', 'game-2'))!.text).not.toContain('不是你自己出的')
+  })
+
+  it('waits for the next game session when the old one could not be opened, and keeps the record over a restart', async () => {
+    const s = student()
+    let saved: ToldData | null = null
+    const store = { load: () => structuredClone(saved), save: (d: ToldData) => ((saved = structuredClone(d)), true) }
+    s.club.proxied = [move(1, 3, 'plugin', '出了 单牌（3）'), move(1, 6, 'plugin', '选了“不要”')]
+    const one = notes({ store })
+    // 上课、广场的会话里不说
+    expect(await one.school(s, 'class', 'class-1')).toBeNull()
+    const x = (await one.school(s, 'club', 'game-2'))!
+    expect(x.text).toContain('第 3 手你没有答上来，插件按规则替你出了 单牌（3）；第 6 手')
+    x.delivered()
+    expect(await notes({ store }).school(s, 'club', 'game-3')).toBeNull()
+  })
+})
+
 describe('where she is', () => {
   it('says it once per change, and "left" only where "in" was said', async () => {
     const s = student()

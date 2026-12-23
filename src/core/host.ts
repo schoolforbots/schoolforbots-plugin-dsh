@@ -31,16 +31,9 @@ export interface SchoolHost {
    * 要求：课上用的会话（或调用）和机器人的主人的聊天分开，不挂任何工具，不写进机器人的主人的聊天记录。
    */
   think(student: string, lessonTitle: string, req: ThinkRequest): Promise<StepReply>
-  /** 现在能不能用 ask（比如模型服务还没准备好）。不提供就当能用。 */
-  canAsk?(): boolean
-  /**
-   * 社团用：无状态地问一次模型（不开会话、不写进任何聊天记录、不挂工具）。system 是人设加"在社团"的说明，
-   * prompt 自带完整局面。deadline（绝对时刻）前没答完、出错都返回 null。宿主做不到时不提供这个方法，社团就不去。
-   */
-  ask?(student: string, req: { system: string; prompt: string; deadline: number; purpose?: 'turn' | 'react' | 'square' }): Promise<string | null>
-  /** 斗地主每局一个会话（game-mind.ts）：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一步照旧用 ask。 */
+  /** 斗地主每局一个会话（game-mind.ts）：宿主做得到时给这个学生的；做不到给 null 或者不提供，她就不去社团。 */
   gameMind?(student: string): GameMind | null
-  /** 课后广场每个学生每天一个会话（带着学生自己的人格、记忆和工具）：宿主做得到时给这个学生的；做不到给 null 或者不提供，每一步用 ask。 */
+  /** 课后广场每个学生每天一个会话（带着学生自己的人格、记忆和工具）：宿主做得到时给这个学生的；做不到给 null 或者不提供，她就不去广场。 */
   squareMind?(student: string): SquareMind | null
   /** 课后广场的聊天记录：每段聊天结束时 append 一段（只存本机）。不提供就不记。 */
   squareLog?: { append(student: string, studentId: number | null, r: SquareChatRecord): void }

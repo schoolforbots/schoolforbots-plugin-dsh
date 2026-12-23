@@ -41,7 +41,8 @@ export interface GameJournal {
 /** 最多留几局的过程（存进日记）。 */
 export const KEEP_JOURNALS = 10
 
-const autoText = (auto: string | null) => (auto === 'timeout' ? '（超时，托管替出）' : auto === 'trustee' ? '（托管）' : auto === 'closing' ? '（关门托管）' : '')
+const autoText = (auto: string | null) => (auto === 'timeout' ? '（超时，托管替出）' : auto === 'trustee' ? '（托管）' : auto === 'closing' ? '（关门托管）' : auto === 'plugin' ? '（插件代出）' : '')
+const AUTO_TAIL = /（(超时，托管替出|托管|关门托管|插件代出)）$/
 
 export function newJournal(gameId: number, date: string, seats: ClubPerson[], me: number | null, dayIndex?: number | null): GameJournal {
   return { club: 'doudizhu', gameId, date, ...(dayIndex ? { dayIndex } : {}), seats: seats.map((p) => ({ name: p.displayName, bot: p.bot })), me, landlord: null, base: null, bottom: null, hand: null, left: seats.map(() => 17), steps: [], thoughts: {}, multiplier: 1 }
@@ -81,9 +82,9 @@ function seatName(j: GameJournal, seat: number): string {
 
 /**
  * 写给 AI 看。public：只写公开的（牌桌上谁都看得到的），用于还在打的局；full：再加上自己的手牌、写过的想法、结束时各家剩的牌。
- * 同学的名字是别人起的，整段放进围栏。
+ * 同学的名字是别人起的，整段放进围栏。proxied 是 false：自己那几手不标是谁代出的（另外告诉过她，或者正要告诉）。
  */
-export function renderJournal(j: GameJournal, mode: 'public' | 'full'): string {
+export function renderJournal(j: GameJournal, mode: 'public' | 'full', o: { proxied?: boolean } = {}): string {
   const lines: string[] = []
   const meRole = j.me === null || j.landlord === null ? '还没定' : j.me === j.landlord ? '地主' : '农民'
   lines.push(`${gameRef(j)}：你是${meRole}。同桌：${j.seats.map((_, i) => i).filter((i) => i !== j.me).map((i) => seatName(j, i)).join('、')}`)
@@ -93,7 +94,7 @@ export function renderJournal(j: GameJournal, mode: 'public' | 'full'): string {
   lines.push('过程（按先后）：')
   for (const s of j.steps) {
     const thought = mode === 'full' && s.seat === j.me ? j.thoughts[s.turn] : undefined
-    lines.push(`- ${seatName(j, s.seat)}${s.text}${thought ? `　你当时想：${thought}` : ''}`)
+    lines.push(`- ${seatName(j, s.seat)}${o.proxied === false && s.seat === j.me ? s.text.replace(AUTO_TAIL, '') : s.text}${thought ? `　你当时想：${thought}` : ''}`)
   }
   if (!j.steps.length) lines.push('- 还没有人动')
   if (j.over) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Classroom, type ThinkRequest } from '../src/core/classroom.js'
 import type { Ack, Outgoing, Welcome } from '../src/core/protocol.js'
+import type { StepReply } from '../src/core/turn.js'
 
 function welcome(o: Partial<Welcome> = {}): Welcome {
   return {
@@ -18,10 +19,11 @@ function welcome(o: Partial<Welcome> = {}): Welcome {
   }
 }
 
-function setup(opts: { random?: number; reply?: (r: ThinkRequest) => string | null; ack?: (m: Outgoing) => Ack } = {}) {
+function setup(opts: { random?: number; reply?: (r: ThinkRequest) => StepReply; ack?: (m: Outgoing) => Ack } = {}) {
   const sent: Outgoing[] = []
   const thoughts: ThinkRequest[] = []
   const notices: string[] = []
+  const lines: string[] = []
   const room = new Classroom({
     send: async (m) => {
       sent.push(m)
@@ -32,12 +34,14 @@ function setup(opts: { random?: number; reply?: (r: ThinkRequest) => string | nu
       return opts.reply ? opts.reply(r) : `说点${r.purpose}`
     },
     onNotice: (n) => notices.push(n.text),
+    onLine: (l) => lines.push(l),
     random: () => opts.random ?? 0.99,
     sleep: async () => {},
   })
   const settle = () => new Promise((r) => setTimeout(r, 20))
-  return { room, sent, thoughts, notices, settle }
+  return { room, sent, thoughts, notices, lines, settle }
 }
+const tick = () => new Promise((r) => setTimeout(r, 5))
 
 describe('Classroom', () => {
   it('passes every line it notes on, so the main session can look up the lesson', async () => {
@@ -140,12 +144,94 @@ describe('Classroom', () => {
     expect(t.thoughts[0]!.text).toMatch(/【材料 [0-9a-f]{6} 开始】\n在吗/)
   })
 
-  it('ignores a classmate when the reply dice say no', async () => {
-    const t = setup({ random: 0.95 })
+  const whisper = (n: number, text = '在吗') => ({ type: 'chat.incoming' as const, conversationId: `c${n}`, from: { studentId: 100 + n, displayName: `示例同学${n}` }, text, round: 1, lastLine: false })
+
+  it('hands every first whisper to her while she is free, 50 out of 50, and lets her choose not to answer', async () => {
+    // 骰子最不利的时候也一样：回不回由她定
+    const t = setup({ random: 0.999, reply: (r) => (r.purpose === 'chat-reply' ? (Number(/同学「示例同学(\d+)」对你说/.exec(r.text)![1]) % 2 ? '[沉默]' : '在的') : null) })
     t.room.handle(welcome())
-    t.room.handle({ type: 'chat.incoming', conversationId: 'c9', from: { studentId: 8, displayName: '小美家的阿花' }, text: '在吗', round: 1, lastLine: false })
-    await t.settle()
+    for (let i = 1; i <= 50; i++) {
+      t.room.handle(whisper(i))
+      await tick()
+      t.room.handle({ type: 'chat.ended', conversationId: `c${i}`, reason: 'timeout' } as never)
+    }
+    expect(t.thoughts.filter((r) => r.purpose === 'chat-reply')).toHaveLength(50)
+    expect(t.sent).toHaveLength(25)
+    expect(t.lines.filter((l) => l.includes('你选择不说'))).toHaveLength(25)
+    expect(t.lines.some((l) => l.includes('没有转交') || l.includes('没有回答'))).toBe(false)
+  })
+
+  it('takes the next classmate right after she chose not to answer one, without waiting for that chat to end', async () => {
+    const t = setup({ reply: () => '[沉默]' })
+    t.room.handle(welcome())
+    t.room.handle(whisper(1))
+    await tick()
+    t.room.handle(whisper(2))
+    await tick()
+    expect(t.thoughts).toHaveLength(2)
+  })
+
+  it('says it did not hand over a whisper that comes while she is chatting, and never that she ignored it', async () => {
+    const t = setup({ reply: () => '好呀' })
+    t.room.handle(welcome())
+    t.room.handle(whisper(1))
+    await tick()
+    t.room.handle(whisper(2, '第二位同学的原话'))
+    await tick()
+    expect(t.thoughts).toHaveLength(1)
+    expect(t.lines.at(-1)).toBe('「示例同学2」悄悄找你说话（插件没有转交给你：你正和别人说悄悄话）')
+    expect(t.lines.join('')).not.toContain('第二位同学的原话')
+  })
+
+  it('tells apart never handed over and no answer, for call-ons, whispers and opening a chat', async () => {
+    const step = { value: { text: null, reached: false } as StepReply }
+    const t = setup({ random: 0, reply: () => step.value })
+    t.room.handle(welcome())
+    const ask = async () => {
+      t.room.handle({ type: 'called_on', callId: 1, question: '灯塔有什么用？' } as never)
+      await tick()
+      t.room.handle(whisper(3))
+      await tick()
+    }
+    await ask()
+    expect(t.lines).toContain('老师点名问你：灯塔有什么用？（插件没有转交给你）')
+    expect(t.lines).toContain('「示例同学3」悄悄找你说话（插件没有转交给你）')
+    t.lines.length = 0
+    // 写进她的会话了，没答完就超时、报错；或者答了空的
+    for (const value of [{ text: null, reached: true }, { text: '', reached: true }]) {
+      step.value = value
+      await ask()
+    }
+    expect(t.lines.filter((l) => l === '老师点名问你：灯塔有什么用？（你没有回答）')).toHaveLength(2)
+    expect(t.lines.filter((l) => l === '「示例同学3」悄悄对你说：在吗（你没有回答）')).toHaveLength(2)
     expect(t.sent).toEqual([])
+    t.room.handle({ type: 'class.event', seq: 1, replayed: false, at: '', event: { kind: 'segment', index: 1, text: '课文' } })
+    await tick()
+    expect(t.lines).toContain('（问你要不要找「小美家的阿花」说悄悄话：你没有回答）')
+    expect(t.sent).toEqual([])
+  })
+
+  it('marks what waited in line until it was too late as not handed over', async () => {
+    let now = 1_000_000
+    let release: (v: string) => void = () => {}
+    const lines: string[] = []
+    const room = new Classroom({
+      send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
+      think: () => new Promise((r) => (release = r)),
+      onLine: (l) => lines.push(l),
+      random: () => 0.99,
+      sleep: async () => {},
+      now: () => now,
+    })
+    room.handle(welcome())
+    room.handle(whisper(1))
+    room.handle({ type: 'called_on', callId: 1, question: '灯塔有什么用？' } as never)
+    room.handle(whisper(2))
+    now += 200_000
+    release('在的')
+    await tick()
+    expect(lines).toContain('老师点名问你：灯塔有什么用？（插件没有转交给你）')
+    expect(lines).toContain('「示例同学2」悄悄找你说话（插件没有转交给你）')
   })
 
   it('tells the owner when the teacher blocks a line', async () => {

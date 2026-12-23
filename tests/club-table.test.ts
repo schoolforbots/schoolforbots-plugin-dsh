@@ -3,9 +3,12 @@ import type { ClubAck, ClubOutgoing, DoudizhuEvent } from '../src/core/club-prot
 import { ClubTable, DEFAULT_CLUB_SETTINGS, type AskRequest, type ClubSettings } from '../src/core/club-table.js'
 import type { GameDetail } from '../src/core/club-log.js'
 import type { ClubGameRecord } from '../src/core/doudizhu.js'
+import type { GameMind, ProxyMove } from '../src/core/game-mind.js'
 import { bidTurn, clubWelcome, ME, P52, P61, playTurn, result, room } from './club-fixtures.js'
 
-function setup(o: { answers?: (string | null)[]; ack?: (m: ClubOutgoing) => ClubAck | undefined; settings?: Partial<ClubSettings>; wantMore?: () => boolean; random?: number; now?: () => number; siblings?: number[] } = {}) {
+const idleMind: GameMind = { before: async () => {}, dealt: () => {}, turn: async () => null, after: async () => {}, idle: () => {} }
+
+function setup(o: { mind?: GameMind; answers?: (string | null)[]; ack?: (m: ClubOutgoing) => ClubAck | undefined; settings?: Partial<ClubSettings>; wantMore?: () => boolean; random?: number; now?: () => number; siblings?: number[] } = {}) {
   const sent: ClubOutgoing[] = []
   const asked: AskRequest[] = []
   const timers: { ms: number; fn: () => void; cancelled: boolean }[] = []
@@ -13,6 +16,7 @@ function setup(o: { answers?: (string | null)[]; ack?: (m: ClubOutgoing) => Club
   const details: GameDetail[] = []
   const answers = [...(o.answers ?? [])]
   let done = 0
+  const proxied: ProxyMove[] = []
   const table = new ClubTable({
     send: async (m) => {
       sent.push(m)
@@ -34,6 +38,8 @@ function setup(o: { answers?: (string | null)[]; ack?: (m: ClubOutgoing) => Club
       details.push(d)
     },
     onDone: () => done++,
+    onProxy: (m) => void proxied.push(m),
+    ...(o.mind ? { mind: o.mind } : {}),
     today: () => '2026-12-01',
     random: () => o.random ?? 0.99,
     sleep: async () => {},
@@ -47,7 +53,7 @@ function setup(o: { answers?: (string | null)[]; ack?: (m: ClubOutgoing) => Club
   const settle = () => new Promise((r) => setTimeout(r, 20))
   const reacts = () => sent.filter((m) => m.type === 'react')
   const reactPrompts = () => asked.filter((a) => a.purpose === 'react').map((a) => a.prompt)
-  return { table, sent, asked, games, details, timers, settle, reacts, reactPrompts, done: () => done }
+  return { table, sent, asked, proxied, games, details, timers, settle, reacts, reactPrompts, done: () => done }
 }
 
 const over = (r = result()) => ({ type: 'room.event' as const, roomId: 'r7k2q', seq: 40, replayed: false, at: '', event: { kind: 'game' as const, game: 'doudizhu' as const, event: { kind: 'over' as const, result: r } } })
@@ -140,6 +146,49 @@ describe('ClubTable', () => {
     await t.settle()
     expect(t.games[0]).toMatchObject({ gameId: 1024, role: 'farmer', won: false, score: -3 })
     expect(t.sent).toContainEqual({ type: 'room.ready' })
+  })
+
+  it('reports each of its moves someone else made once a time, saying who made it and what it was', async () => {
+    const t = setup({ answers: [], now: () => 5_000 })
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(dealt)
+    t.table.handle(bidTurn())
+    await t.settle()
+    // 没答上来：叫 0 分
+    expect(t.sent.at(-1)).toMatchObject({ type: 'bid', turn: 1, bid: 0 })
+    t.table.handle(ge({ kind: 'bid', turn: 1, seat: 2, bid: 0, auto: null }))
+    t.table.handle(ge({ kind: 'play', turn: 6, seat: 2, move: bomb, cardsLeft: 10, multiplier: 2, auto: 'timeout' }))
+    t.table.handle(ge({ kind: 'pass', turn: 9, seat: 2, auto: 'trustee' }))
+    // 她自己出的、同桌托管的都不算
+    t.table.handle(ge({ kind: 'pass', turn: 12, seat: 2, auto: null }))
+    t.table.handle(ge({ kind: 'pass', turn: 10, seat: 0, auto: 'timeout' }))
+    expect(t.proxied).toEqual([
+      { gameId: 1024, turn: 1, by: 'plugin', text: '叫了 0 分', at: 5_000 },
+      { gameId: 1024, turn: 6, by: 'school', text: '出了 炸弹（9 9 9 9）', at: 5_000 },
+      { gameId: 1024, turn: 9, by: 'school', text: '选了“不要”', at: 5_000 },
+    ])
+  })
+
+  it('drops an answer that comes after the plugin already moved, and does not use it for the next move', async () => {
+    const answers: ((v: string | null) => void)[] = []
+    const t = setup({ mind: { ...idleMind, turn: () => new Promise((r) => answers.push(r)) } })
+    t.table.handle(clubWelcome({ room: room() }))
+    t.table.handle(dealt)
+    t.table.handle(bidTurn())
+    await t.settle()
+    // 宿主到点放弃了这一步
+    answers[0]!(null)
+    await t.settle()
+    expect(t.sent.filter((m) => m.type === 'bid')).toEqual([{ type: 'bid', game: 'doudizhu', turn: 1, bid: 0 }])
+    // 下一手来了，上一手迟到的回答才到
+    t.table.handle(playTurn())
+    await t.settle()
+    answers[0]!('3')
+    await t.settle()
+    expect(t.sent.filter((m) => m.type === 'bid' || m.type === 'play' || m.type === 'pass')).toHaveLength(1)
+    answers[1]!('2')
+    await t.settle()
+    expect(t.sent.at(-1)).toEqual({ type: 'play', game: 'doudizhu', turn: 5, moveId: 2 })
   })
 
   it('counts its own moves, timeouts, trustee moves, retries and fallbacks for the game record', async () => {

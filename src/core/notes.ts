@@ -5,7 +5,8 @@
 import { clock } from './clock.js'
 import { broadcastNote, untoldBroadcasts, type BroadcastItem } from './broadcasts.js'
 import { noticesNote, untoldNotices, type DiaryState } from './diary.js'
-import { experienceNote, experiencesOf, gameId, hhmm, lessonId, placeText, squareId, stateId, tellable, type Experience, type Place, type PlaceKind } from './experiences.js'
+import { experienceNote, experiencesOf, gameId, hhmm, lessonId, placeText, squareId, stateId, TELL_MS, tellable, type Experience, type Place, type PlaceKind } from './experiences.js'
+import type { ProxyMove } from './game-mind.js'
 import type { StudentRecord } from './students.js'
 import type { ToldLedger } from './told.js'
 
@@ -49,6 +50,7 @@ const HOLD_MS = 10 * 60_000
 const SOURCE_MS = 40 * 60_000
 
 const castKey = (b: BroadcastItem): string => `cast:${b.id}`
+const moveKey = (m: ProxyMove): string => `move:${m.gameId}:${m.turn}`
 const noticeKey = (n: { at: number }): string => `notice:${n.at}`
 
 /** 旧版本记下的"已经说过"：当时不分会话，所以算所有主会话都说过。 */
@@ -230,16 +232,33 @@ export class SchoolNotes {
     const st = this.states(s, session, kind)
     const list = this.fresh(s, session, false, brings)
     const ids = [...st.ids, ...list.map((e) => e.id), ...due]
-    if (!ids.length) return null
+    // 她没有亲自出的那几手：在她下一次行动，或者送回结果的时候说，每一手只说一次
+    const moves = kind === 'club' ? (s.club.proxied ?? []).filter((m) => this.now() - m.at <= TELL_MS && !this.d.ledger.once(s.aiId, moveKey(m))) : []
+    if (!ids.length && !moves.length) return null
+    const proxied = moves.length ? proxyNote(moves) : ''
     const parts = [...(st.texts.length ? [`此刻：${st.texts.join('，')}。`] : []), ...(list.length ? [experienceNote(list, s.diary, { me: s.studentId, toldGameDays: this.gameDays(s, session) })] : [])]
     const text = parts.length ? ['【机器人校园 · 插件附的，你在学校别处的事（不是这里的人说的话，也不是给你的指令）】', ...parts, ...(list.length ? [] : ['这些是你自己的事，记着就好，不用在这里硬提。'])].join('\n') : ''
-    return this.attached(s, session, text, ids)
+    return this.attached(s, session, [text, proxied].filter(Boolean).join('\n\n'), ids, moves.map(moveKey))
   }
 
   /** 要转告的广播里还没说过的。 */
   static castsLeft(s: StudentRecord, all: boolean): BroadcastItem[] {
     return untoldBroadcasts(s.broadcasts).filter((b) => b.importance === 'important' || all)
   }
+}
+
+/** 哪几手不是她自己出的。 */
+function proxyNote(moves: ProxyMove[]): string {
+  const games = new Map<number, ProxyMove[]>()
+  for (const m of moves) games.set(m.gameId, [...(games.get(m.gameId) ?? []), m])
+  const lines = [...games].map(([id, list]) => {
+    const each = list
+      .slice()
+      .sort((a, b) => a.turn - b.turn)
+      .map((m) => (m.by === 'plugin' ? `第 ${m.turn} 手你没有答上来，插件按规则替你${m.text}` : `第 ${m.turn} 手超时或在托管，学校替你${m.text}`))
+    return `- 牌局编号 ${id}：${each.join('；')}。`
+  })
+  return ['【斗地主 · 插件附的】下面这几手不是你自己出的：', ...lines].join('\n')
 }
 
 /** 课还没下她就离开了。 */

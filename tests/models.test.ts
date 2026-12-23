@@ -3,8 +3,8 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createAsker } from '../src/dsh/asker.js'
 import { createBrain } from '../src/dsh/brain.js'
+import { createGameRoom } from '../src/dsh/game-room.js'
 import type { DshContext } from '../src/dsh/host.js'
 import { createModels } from '../src/dsh/models.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
@@ -71,58 +71,50 @@ describe('checking a model before using it', () => {
   })
 })
 
-describe('the club asks again with the default model', () => {
-  function llm(fail: string | null) {
-    const calls: string[] = []
-    const ctx: Record<string, unknown> = {
-      effect: () => {},
-      on: () => () => {},
-      llm: {
-        stream: (opts: { provider: string; model: string }) => {
-          const label = `${opts.provider}/${opts.model}`
-          calls.push(label)
-          return (async function* () {
-            if (label === fail) {
-              yield { type: 'finish', reason: { kind: 'error', failure: { code: 'AUTH_FAILED' } } }
-              return
-            }
-            yield { type: 'text-delta', index: 0, text: '1' }
-            yield { type: 'finish', reason: { kind: 'stop' } }
-          })()
-        },
-      },
-    }
-    catalog(ctx, { deepseek: ['deepseek-pro'], 'deepseek-official': ['deepseek-flash'] })
+describe('the table when the club model fails', () => {
+  let dsh: FakeDsh
+  beforeEach(() => {
+    dsh = createFakeDsh()
+    dsh.reply = () => '1'
+  })
+  afterEach(() => dsh.dispose())
+
+  function setup(clubModel: string) {
+    catalog(dsh.ctx as unknown as Record<string, unknown>, { deepseek: ['deepseek-pro'], 'deepseek-official': ['deepseek-flash'] })
     const notices: string[] = []
-    const picker = createModels({ ctx: ctx as unknown as DshContext, log, onNotice: (_s, t) => notices.push(t) })
-    return { ctx: ctx as unknown as DshContext, calls, notices, picker }
+    const picker = createModels({ ctx: dsh.ctx, log, onNotice: (_s, t) => notices.push(t) })
+    const room = createGameRoom({ ctx: dsh.ctx, log, dir: 'tmp-games-test', preset: 'p', picker, models: () => [[clubModel, '社团用的模型'], ['', '上课用的模型']], tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: (s) => s, ledger: { load: () => [], save: () => {} } })
+    room.attach(dsh.ctx)
+    dsh.ctx.on('session/event', (s: never, e: never) => room.onSessionEvent(s, e))
+    const turn = (n: number) => said(room.mindFor('a').turn({ gameId: 1, prompt: `第 ${n} 手`, deadline: Date.now() + 5_000 }))
+    return { room, notices, turn, sessions: () => [...dsh.sessions.values()] }
   }
-  const req = () => ({ system: '', prompt: '', deadline: Date.now() + 5_000 })
 
   it('uses the default model when the club model is not in DSH', async () => {
-    const f = llm(null)
-    const asker = createAsker({ ctx: f.ctx, log, picker: f.picker, models: () => [['deepseek/typo', '社团用的模型'], ['', '上课用的模型']] })
-    expect(await asker.ask(req(), 'a')).toBe('1')
-    expect(f.calls).toEqual(['deepseek-official/deepseek-flash'])
-    expect(f.notices).toHaveLength(1)
+    const t = setup('deepseek/typo')
+    expect(await t.turn(1)).toBe('1')
+    expect(t.sessions()[0]!.models).toEqual(['deepseek-official/deepseek-flash'])
+    expect(t.notices).toHaveLength(1)
   })
 
-  it('asks again with the default model when the club model fails, and keeps to the default model after that', async () => {
-    const f = llm('deepseek/deepseek-pro')
-    const asker = createAsker({ ctx: f.ctx, log, picker: f.picker, models: () => [['deepseek/deepseek-pro', '社团用的模型'], ['', '上课用的模型']] })
-    expect(await asker.ask(req(), 'a')).toBe('1')
-    expect(f.calls).toEqual(['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash'])
-    expect(f.notices[0]).toContain('社团用的模型「deepseek/deepseek-pro」调用出错：AUTH_FAILED')
-    expect(await asker.ask(req(), 'a')).toBe('1')
-    expect(f.calls.at(-1)).toBe('deepseek-official/deepseek-flash')
-    expect(f.calls).toHaveLength(3)
+  it('does not ask again for the same move, and keeps to the default model in her own session after that', async () => {
+    const t = setup('deepseek/deepseek-pro')
+    dsh.failModel = 'deepseek/deepseek-pro'
+    expect(await t.turn(1)).toBeNull()
+    expect(t.sessions()[0]!.models).toEqual(['deepseek/deepseek-pro'])
+    expect(t.notices).toHaveLength(1)
+    expect(t.notices[0]).toContain('社团用的模型「deepseek/deepseek-pro」调用出错：AUTH_FAILED')
+    expect(await t.turn(2)).toBe('1')
+    expect(t.sessions()).toHaveLength(1)
+    expect(t.sessions()[0]!.models).toEqual(['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash'])
+    expect(t.notices).toHaveLength(1)
   })
 
   it('does not ask again when the default model itself fails', async () => {
-    const f = llm('deepseek-official/deepseek-flash')
-    const asker = createAsker({ ctx: f.ctx, log, picker: f.picker, models: () => [['', '社团用的模型'], ['', '上课用的模型']] })
-    expect(await asker.ask(req(), 'a')).toBeNull()
-    expect(f.calls).toHaveLength(1)
+    const t = setup('')
+    dsh.failModel = 'deepseek-official/deepseek-flash'
+    expect(await t.turn(1)).toBeNull()
+    expect(t.sessions()[0]!.models).toHaveLength(1)
   })
 })
 
@@ -149,6 +141,14 @@ describe('class asks again with the default model', () => {
     const sessions = () => [...dsh.sessions.values()]
     return { brain, notices, troubles, sessions }
   }
+
+  it('gives no answer when both models fail, and says she was asked', async () => {
+    const t = setup('deepseek/deepseek-pro')
+    dsh.failModel = ['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash']
+    expect(await t.brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5_000 })).toMatchObject({ text: null, reached: true })
+    expect(t.sessions()).toHaveLength(1)
+    expect(t.sessions()[0]!.models).toEqual(['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash'])
+  })
 
   it('uses the default model when the class model is not in DSH', async () => {
     const t = setup('deepseek/typo')

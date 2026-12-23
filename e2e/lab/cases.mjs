@@ -449,4 +449,113 @@ export const cases = [
       c.ok(new Set(seg.map((r) => r.turn)).size === 1, '课文只送 1 次', rows.map((r) => [r.turn, r.model, r.ok, r.lessonSegments]))
     },
   },
+  {
+    id: 'A09',
+    title: '斗地主：四种答不出来都按规则代出，每一手只告诉她一次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 2 }, overrides: { A: CLUB }, knobs: { moves: ['error', 'ok', 'hang', 'empty', 'ok', 'illegal', 'illegal', 'illegal'] } })
+      await c.post('/school/set', { turnSeconds: { bid: 9, play: 9 } })
+      await s.games(1, 80_000)
+      // 第二局：到最后一手都答不出来，跟着结果一起说
+      await c.post('/knobs', { movesRest: 'error' })
+      await s.games(2, 60_000)
+      await c.sleep(3_000)
+      const rows = await c.get('/records')
+      const moves = rows.filter((r) => r.type === 'action' && r.activity === 'club' && ['bid', 'play', 'pass'].includes(r.kind) && r.accepted)
+      const proxied = moves.filter((r) => r.source === 'fallback')
+      c.ok(moves[0].kind === 'bid' && moves[0].bid === 0 && moves[0].source === 'fallback', '叫分答不出来：叫 0 分', moves[0])
+      c.ok(proxied.length >= 5 && moves.some((r) => r.source === 'self'), '有代出的，也有她自己出的', moves.map((r) => [r.gameId, r.turn, r.kind, r.source]))
+      const times = proxied.map((r) => kinds(rows, 'club').reduce((n, sid) => n + told(rows, sid, 'moves', (x) => x === `move:${r.gameId}:${r.turn}`), 0))
+      c.ok(times.every((n) => n === 1), '每一手代出的都告诉她 1 次', proxied.map((r, i) => [r.gameId, r.turn, times[i]]))
+      const own = moves.filter((r) => r.source === 'self').map((r) => `move:${r.gameId}:${r.turn}`)
+      c.ok(!rows.some((r) => r.moves?.some((m) => own.includes(m.id))), '她自己出的不说成代出')
+      c.ok(rows.filter((r) => r.type === 'model_request' && r.sessionKind === 'club').every((r) => r.markers.some((m) => m.id === 'A')), '没有别的会话、别的模型替她选牌')
+    },
+  },
+  {
+    id: 'A10',
+    title: '点名、悄悄话、广场邀请：超时、报错、空内容都不发言、不接受，记成没有回答',
+    async run(c) {
+      const s = steps(c)
+      const count = async (text) => JSON.stringify(await c.get('/state')).split(text).length - 1
+      await c.reset({ students: ['A'], config: { square: true }, lesson: { title: '灯塔的故事' }, knobs: { scenes: { class: 'error', square: 'error' } } })
+      await s.entered('class')
+      const asked = async () => (await c.get('/records')).filter((r) => r.type === 'model_request' && r.sessionKind === 'class').length
+      const one = async (path, body) => {
+        const n = await asked()
+        await c.post(path, body)
+        await c.until('问过她', async () => (await asked()) > n, 30_000)
+        await c.sleep(1_000)
+      }
+      for (const mode of ['error', 'empty']) {
+        await c.post('/knobs', { scenes: { class: mode, square: mode } })
+        await one('/school/call', { to: 11, question: `灯塔有什么用？（${mode}）` })
+        await one('/school/whisper', { to: 11, from: MATES[0], text: `在吗，${mode}` })
+      }
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      for (const mode of ['error', 'empty']) {
+        c.ok((await count(`灯塔有什么用？（${mode}）（你没有回答）`)) === 1, `点名记成没有回答（${mode}）`)
+        c.ok((await count(`在吗，${mode}（你没有回答）`)) === 1, `悄悄话记成没有回答（${mode}）`)
+      }
+      await c.post('/time', { minutes: 35 })
+      await s.entered('square', 1, 60_000)
+      for (const mode of ['error', 'empty', 'hang']) {
+        await c.post('/knobs', { scenes: { square: mode } })
+        const before = (await s.actions('square', 'decline')).length
+        await c.post('/school/invite', { to: 11, from: MATES[0] })
+        await c.until(`拒绝了邀请（${mode}）`, async () => (await s.actions('square', 'decline')).length > before, 45_000)
+      }
+      const rows = await c.get('/records')
+      const did = rows.filter((r) => r.type === 'action' && ['answer', 'whisper-reply', 'whisper-start', 'question', 'accept', 'say'].includes(r.kind))
+      c.ok(did.length === 0, '没有代写的发言，也没有接受邀请', did)
+      c.ok((await count('邀请你聊天，你没有回答，所以没有接受')) === 3, '三次邀请都记成没有回答')
+      c.ok((await count('你选择不说')) === 0 && (await count('你没理')) === 0, '没写成她自己决定不理')
+    },
+  },
+  {
+    id: 'A11',
+    title: '空着的时候 50 句悄悄话都交给她；正忙时来的记成没有转交',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, lesson: { title: '灯塔的故事' } })
+      await s.entered('class')
+      const replied = async () => (await s.actions('class', 'whisper-reply')).length
+      for (let i = 1; i <= 50; i++) {
+        const conversationId = await c.post('/school/whisper', { to: 11, from: { studentId: 300 + i, displayName: `示例同学 #${String(300 + i).padStart(4, '0')}` }, text: `第 ${i} 位同学来打招呼` })
+        await c.until(`交给她第 ${i} 句`, async () => (await replied()) >= i, 20_000)
+        await c.post('/school/chatEnd', { to: 11, conversationId })
+      }
+      const rows = await c.get('/records')
+      const acts = rows.filter((r) => r.type === 'action' && r.kind === 'whisper-reply')
+      c.ok(acts.length === 50 && acts.every((r) => r.source === 'self'), '50 句都由她本人回', acts.length)
+      await c.post('/school/whisper', { to: 11, from: MATES[0], text: '在吗' })
+      await c.until('聊起来了', async () => (await replied()) === 51, 20_000)
+      await c.post('/school/whisper', { to: 11, from: MATES[1], text: '我也想聊' })
+      await c.sleep(1_000)
+      c.ok((await replied()) === 51, '正忙时没有替她回')
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      const state = JSON.stringify(await c.get('/state'))
+      c.ok(state.includes('悄悄找你说话（插件没有转交给你：你正和别人说悄悄话）'), '记成没有转交')
+      c.ok(!state.includes('你选择不说') && !state.includes('你没理'), '没写成她不理人')
+    },
+  },
+  {
+    id: 'A18',
+    title: '保底牌代出以后回答才到：作废，不用在下一手',
+    async run(c) {
+      const s = steps(c)
+      // 第一手 14 秒后才答“2”，学校只等 9 秒
+      await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { moves: [{ mode: 'ok', delayMs: 14_000, deaf: true }] } })
+      await c.post('/school/set', { turnSeconds: { bid: 9, play: 25 } })
+      await s.games(1, 80_000)
+      const rows = await c.get('/records')
+      const moves = rows.filter((r) => r.type === 'action' && r.activity === 'club' && ['bid', 'play', 'pass'].includes(r.kind))
+      c.ok(moves[0].kind === 'bid' && moves[0].bid === 0 && moves[0].source === 'fallback', '到点代叫 0 分', moves[0])
+      c.ok(new Set(moves.map((r) => r.turn)).size === moves.length && moves.every((r) => r.accepted), '每一手只出一次', moves.map((r) => [r.turn, r.kind, r.source, r.accepted]))
+      c.ok(moves.slice(1).every((r) => r.source === 'self'), '后面每一手都是她对着那一手给的回答', moves.map((r) => [r.turn, r.kind, r.source]))
+    },
+  },
 ]

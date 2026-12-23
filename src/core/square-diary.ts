@@ -54,6 +54,8 @@ export interface SquareVisit {
   seenAt?: number
   /** 她是在哪些会话里经历的：这些会话不用再告知。 */
   sids?: string[]
+  /** 同学邀请她、对她说话，她没有回答，或者插件没有转交的那几次（不写原话）。 */
+  missed?: { at: number; text: string }[]
   /** 宿主按它认出是同一次活动（SchoolHost.ready 的 key）。 */
   key?: number
 }
@@ -92,6 +94,8 @@ export function endedText(reason: string): string {
   switch (reason) {
     case 'me':
       return '你先结束了这段聊天'
+    case 'plugin':
+      return '到了该离开广场的时候，插件结束了这段聊天'
     case 'peer_ended':
       return '对方结束了这段聊天'
     case 'peer_left':
@@ -299,7 +303,8 @@ export function squareExperience(items: { kind: 'chat' | 'summary'; text: string
 export function squareMemory(d: DiaryState, date?: string): string {
   const chats = date ? squareChatsOn(d, date) : (d.squareChats ?? []).slice(0, 10)
   const sums = date ? squareSummariesOn(d, date) : (d.squareSummaries ?? []).slice(0, 3)
-  const body = squareExperience([...chats.slice().reverse().map((c) => ({ kind: 'chat' as const, text: renderSquareChat(c, 'you') })), ...sums.map((s) => ({ kind: 'summary' as const, text: s.text }))])
+  const missed = (d.squareVisits ?? []).flatMap((v) => v.missed ?? []).filter((m) => (date ? dateAt(m.at) === date : true)).slice(-10)
+  const body = squareExperience([...missed.map((m) => ({ kind: 'chat' as const, text: `${dateAt(m.at)} ${hhmm(m.at)} ${m.text}` })), ...chats.slice().reverse().map((c) => ({ kind: 'chat' as const, text: renderSquareChat(c, 'you') })), ...sums.map((s) => ({ kind: 'summary' as const, text: s.text }))])
   return body || (date ? '' : '你还没有在课后广场和同学聊过天。')
 }
 
