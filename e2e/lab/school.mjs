@@ -355,7 +355,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       act(s, 'club', 'seat', { ref: fresh.roomId })
       ok({ room: roomState(fresh), created: true })
       // 第一局坐满就开打，不用先准备（和学校一样）
-      if (!fresh.game && !fresh.gamesPlayed) setTimeout(() => rooms.get(s.studentId) === fresh && !fresh.game && deal(s, fresh), 150)
+      if (!fresh.game && !fresh.gamesPlayed) setTimeout(() => rooms.get(s.studentId) === fresh && !fresh.game && deal(s, fresh), S.dealDelayMs ?? 150)
       return
     }
     if (m.type === 'room.leave') {
@@ -571,8 +571,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
 
   /** 控制接口：run.mjs 按名字调。 */
   const control = {
-    /** 上一个场景留下的房间、聊天、邀请都不要。 */
+    /** 上一个场景留下的房间、聊天、邀请都不要；没打完的那一局的计时器也停掉，免得到点了还往新场景里送牌局事件。 */
     clear: () => {
+      for (const r of rooms.values()) clearTimeout(r.timer)
       for (const m of [rooms, convs, invites]) m.clear()
     },
     addStudent: (o) => addStudent(o),
@@ -610,9 +611,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       S.casts.push(c)
       return c
     },
-    /** 直接改几项：handSize、nobodyBids、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、up。 */
+    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、up。 */
     set: (o) => {
-      for (const k of ['handSize', 'nobodyBids', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'up', 'nextCode']) if (k in o) S[k] = o[k]
+      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'up', 'nextCode']) if (k in o) S[k] = o[k]
       for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? [])]) S.names.push(m.displayName)
     },
     state: () => ({

@@ -130,7 +130,7 @@ class LabAdapter extends LlmAdapter {
     t.requests++
     turns.set(sid, t)
     const model = `${o.provider}/${o.model}`
-    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1 }
+    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name) }
     if (typeof o.system === 'string') row.messages.unshift({ role: 'system', content: [{ type: 'text', text: o.system }] })
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
     // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
@@ -312,6 +312,12 @@ export function apply(ctx) {
         const had = ctx.workspaceRegistry.list().find((w) => w.path === b.path)
         const w = had ?? (await ctx.workspaceRegistry.create(b.path, b.title ?? b.path))
         return send(200, { id: w.id, path: w.path })
+      }
+      // 每个工作区有哪些会话、哪些归档了（页面挑空白会话时看的就是这两样）
+      if (req.url === '/workspaces') return send(200, { items: ctx.workspaceRegistry.list().map((w) => ({ id: w.id, path: w.path, sessions: [...w.sessionIds] })), archived: [...ctx.workspaceRegistry.archivedSessionIds] })
+      if (req.url === '/preset') {
+        const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
+        return send(200, { preset: await ctx.agentPresets.select(agent, b.preset) })
       }
       if (req.url === '/compact') return send(200, await ctx.commands.execute(get(b.session), '/compact', [], new AbortController().signal))
       send(404, { error: 'not found' })
