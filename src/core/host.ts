@@ -77,7 +77,8 @@ export interface SchoolHost {
   /** 钥匙放哪。名字由 keyName(aiId) 给出。 */
   secrets: Secrets
   /** 学生档案：改完调用 save()。存成什么格式由宿主定（LangBot 不许写文件，就存进它的插件存储）。 */
-  store: { students: StudentRecord[]; save(): void }
+  /** save 返回 false 是没写进磁盘；不返回的当作写进去了。 */
+  store: { students: StudentRecord[]; save(): boolean | void }
   log: SchoolLogger
   /**
    * 钥匙存不进 secrets 时的最后一道：把它写到一个机器人的主人能找到的地方，返回位置（给机器人的主人看）；写不了返回 null。

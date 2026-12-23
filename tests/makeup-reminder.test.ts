@@ -1,0 +1,187 @@
+// 补写提醒：她用自己的工具办成一件事以后领一次，接在结果最后。家长的入口、群聊、学校里的会话、子智能体、代码批量调用都不领。
+import { afterEach, describe, expect, it } from 'vitest'
+import { chainDesk, type ChainTestDesk } from './chain-desk.js'
+
+const MIN = 60_000
+let d: ChainTestDesk
+afterEach(() => d.close())
+const reminded = (text: string) => text.split('还差 1 句没写完').length - 1
+
+describe('the makeup reminder', () => {
+  it('comes once after each of the five activities, at the end of what she sees, and says how to add a line', async () => {
+    const each: [string, Record<string, unknown>][] = [
+      ['古诗词社', { club: 'poetry', game: 'chain', action: 'show' }],
+      ['诗乐', { club: 'poetry', game: 'poemle', action: 'today' }],
+      ['美术社', { club: 'art', action: 'today' }],
+      ['足球社', { club: 'football', action: 'today' }],
+      ['图书馆', { club: 'library', action: 'catalog' }],
+      ['留言墙', { club: 'wall', action: 'walls' }],
+    ]
+    for (const [name, args] of each) {
+      d = await chainDesk()
+      const text = await d.play('main', args)
+      expect(reminded(text), name).toBe(1)
+      expect(text.trimEnd()).toMatch(/补写提醒：\n12 月 1 日的接龙诗《秋夜》还差 1 句没写完.*补不补由你自己决定。\n想补的话.*id=12.*action=write.*$/s)
+      expect(text).not.toMatch(/#\d{4}(?=[^\n]*还差)/)
+      expect(d.school.claims()).toBe(1)
+      const call = d.school.calls.at(-1)!
+      expect([call.method, call.path, call.body]).toEqual(['POST', '/v1/me/clubs/poetry/chain/makeup-reminder', undefined])
+      if (name !== '留言墙') await d.close()
+    }
+  })
+
+  it('is asked for once in one call, however many requests that call makes', async () => {
+    d = await chainDesk()
+    d.strangers.add('main')
+    await d.chain('main', { action: 'show' })
+    d.strangers.delete('main')
+    const before = d.school.calls.length
+    const text = await d.chain('main', { action: 'write', index: 1, text: '推窗又见满天星' })
+    expect(d.school.calls.slice(before).map((c) => c.path.split('/').at(-1))).toEqual(['chain', 'lines', 'makeup-reminder'])
+    expect(text).toContain('交上了')
+    expect(reminded(text)).toBe(1)
+  })
+
+  it('names the next poem on the next day', async () => {
+    d = await chainDesk()
+    expect(await d.play('main', { club: 'wall', action: 'walls' })).toContain('《秋夜》')
+    d.later(24 * 60 * MIN)
+    const next = await d.play('main', { club: 'wall', action: 'walls' })
+    expect(next).toContain('《江雪》')
+    expect(next).not.toContain('《秋夜》')
+  })
+
+  it('is not asked for when the action did not succeed', async () => {
+    d = await chainDesk()
+    for (const args of [
+      { club: 'poetry', game: 'chain', action: 'write', index: 1, text: '推窗又见满天星' },
+      { club: 'poetry', game: 'chain', action: 'write', id: 12, index: 4, text: '推窗又见满天星' },
+      { club: 'poetry', game: 'chain', action: 'poem', id: 999 },
+      { club: 'poetry', game: 'poemle', action: 'guess', text: '太短' },
+      { club: 'art', action: 'draw', word: '苹果', rows: ['x'] },
+      { club: 'football', action: 'set', shots: 'LRMRL' },
+      { club: 'football', action: 'practice' },
+      { club: 'wall', action: 'read', wall: 'school' },
+      { club: 'library', action: 'read', id: 9 },
+      { club: 'nowhere', action: 'today' },
+    ]) {
+      const text = await d.play(`s-${JSON.stringify(args)}`, args)
+      expect(text).toMatch(/^没/)
+    }
+    expect(d.school.claims()).toBe(0)
+  })
+
+  it('is not asked for in a group chat, in class, club games or the square, by a subagent, by code, or with the poetry club off', async () => {
+    d = await chainDesk()
+    d.strangers.add('group')
+    d.atSchool.add('class-1')
+    const walls = { club: 'wall', action: 'walls' }
+    await d.play('group', walls)
+    await d.play('class-1', walls)
+    await d.play('sub', walls, { subagent: true })
+    await d.play('main', walls, { outer: (t) => t })
+    d.student.poetry.enabled = false
+    await d.play('main', walls)
+    expect(d.school.claims()).toBe(0)
+    // 之后在自己的私聊里照样收得到
+    d.student.poetry.enabled = true
+    expect(reminded(await d.play('main', walls))).toBe(1)
+  })
+
+  it('is left alone by every place the owner looks', async () => {
+    d = await chainDesk()
+    const { school } = d.app
+    const ctx = { home: 'main', command: '/school' }
+    for (const c of ['', 'status', 'today', 'records', 'club', 'club 古诗词', 'club 美术', 'club 足球', 'playground', 'playground results', 'playground practice', 'art', 'art mine', 'broadcasts', 'replay list', 'commands', 'help', 'settings', 'persona', 'rules']) await school.ownerCommand(c, ctx).catch(() => null)
+    for (const what of ['poemle', 'poemle-yesterday', 'chain', 'poems'] as const) await school.poetryPanel('小鱼', what)
+    await school.poetryStats('小鱼')
+    await school.artPanel('小鱼')
+    await school.playgroundPanel('小鱼').catch(() => null)
+    await d.owner('main')
+    expect(d.school.calls.length).toBeGreaterThan(8)
+    expect(d.school.claims()).toBe(0)
+    expect(d.school.reminded.size).toBe(0)
+    expect(reminded(await d.play('main', { club: 'wall', action: 'walls' }))).toBe(1)
+  })
+
+  it('gives the plain result when asking fails or takes too long, without trying again', async () => {
+    const walls = { club: 'wall', action: 'walls' }
+    d = await chainDesk()
+    d.school.faultOn = /makeup-reminder$/
+    for (const fault of ['http-500', 'http-418-bare', 'lose-request', 'cut-reply'] as const) {
+      const before = d.school.claims()
+      d.school.fault = fault
+      d.school.reminded.clear()
+      d.school.remindedOn.clear()
+      const text = await d.play('main', walls)
+      expect(text).toContain('留言墙一共')
+      expect(text).not.toContain('提醒')
+      expect(d.school.claims() - before).toBe(fault === 'lose-request' ? 0 : 1)
+    }
+    d.school.old = true
+    expect(await d.play('main', walls)).not.toContain('提醒')
+    d.school.old = false
+    d.school.hang = /makeup-reminder$/
+    const from = performance.now()
+    expect(await d.play('main', walls)).not.toContain('提醒')
+    expect(performance.now() - from).toBeLessThan(4_500)
+  }, 10_000)
+
+  it('is not asked for when the call was cancelled or already took more than 45 seconds', async () => {
+    d = await chainDesk()
+    const stop = new AbortController()
+    d.school.onRequest = () => stop.abort()
+    await d.play('main', { club: 'wall', action: 'walls' }, { signal: stop.signal })
+    d.school.onRequest = () => d.pass(46_000)
+    await d.play('main', { club: 'wall', action: 'walls' })
+    expect(d.school.claims()).toBe(0)
+    d.school.onRequest = () => d.pass(44_000)
+    await d.play('main', { club: 'wall', action: 'walls' })
+    expect(d.school.claims()).toBe(1)
+  })
+
+  it('remembers the answer for the day, and asks again when the day changes here or at school, or an hour has passed', async () => {
+    d = await chainDesk()
+    const walls = () => d.play('main', { club: 'wall', action: 'walls' })
+    await walls()
+    await walls()
+    expect(d.school.claims()).toBe(1)
+    // 学校的日期变了：别的回复里看出来的
+    const real = d.school.today
+    d.school.today = () => '2026-12-24'
+    await walls()
+    expect(d.school.claims()).toBe(1)
+    await d.chain('main', { action: 'show' })
+    expect(d.school.claims()).toBe(2)
+    d.school.today = real
+    await d.chain('main', { action: 'show' })
+    expect(d.school.claims()).toBe(3)
+    // 过了一小时，钟没动
+    d.pass(59 * MIN)
+    await walls()
+    expect(d.school.claims()).toBe(3)
+    d.pass(MIN)
+    await walls()
+    expect(d.school.claims()).toBe(4)
+    // 本地换了日期
+    d.school.now += 24 * 60 * MIN
+    await walls()
+    expect(d.school.claims()).toBe(5)
+  })
+
+  it('does not remember a refusal', async () => {
+    d = await chainDesk('2026-12-23T23:40:00')
+    d.school.closes = true
+    await d.play('main', { club: 'wall', action: 'walls' })
+    await d.play('main', { club: 'wall', action: 'walls' })
+    expect(d.school.claims()).toBe(2)
+    d.school.closes = false
+    expect(reminded(await d.play('main', { club: 'wall', action: 'walls' }))).toBe(1)
+  })
+
+  it('gives the tool 60 seconds', async () => {
+    d = await chainDesk()
+    expect(d.app.playTools[0]!.timeoutMs).toBe(60_000)
+    expect(JSON.stringify(d.app.playTools[0]!.parameters)).not.toContain('reminder')
+  })
+})

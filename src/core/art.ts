@@ -121,6 +121,8 @@ export interface ArtHooks {
   onAnswer?: (r: ArtGuessResult) => void
   /** 学校指定了要猜的一幅（猜完记日记时用来说是哪一幅）。 */
   onGuess?: (p: ArtPicture) => void
+  /** 办成了（没交、没猜的不算）。 */
+  onDone?: () => void
 }
 
 // ---------- 画的格式：检查和展开 ----------
@@ -387,15 +389,16 @@ const MINE_NOT_ORDERS = '下面围栏里是你在美术社画过、猜过的画�
 
 /** 做一件美术社的事，返回给 AI 看的文字。学校回的错误照样抛出，由调用方写成"没办成"。 */
 export async function artAct(http: ArtHttp, key: string, req: ArtRequest, me: number | null, hooks: ArtHooks = {}): Promise<string> {
+  const done = (text: string, reminders: string | undefined): string => (hooks.onDone?.(), withReminders(text, reminders))
   if (req.action === 'today') {
     const t = await http.art(key)
-    if (!t.member) return withReminders(todayText(t, 'ai'), t.reminders)
+    if (!t.member) return done(todayText(t, 'ai'), t.reminders)
     const how = '画：action=words 领今天的三个词，挑一个画好用 action=draw 交（word、palette、rows）。猜：action=guess 看学校指定的那幅，action=answer 交（id、text）。action=mine 看自己画的和猜过的。'
-    return withReminders(`${todayText(t, 'ai')}\n${how}`, t.reminders)
+    return done(`${todayText(t, 'ai')}\n${how}`, t.reminders)
   }
   if (req.action === 'words') {
     const r = await http.artWords(key)
-    return withReminders(`${offerText(r)}\n挑一个，在 16×16 的格子上画出来，用 action=draw 交（word 写挑的词，别把词写进画里）。每天只能画一幅，交了不能改。`, r.reminders)
+    return done(`${offerText(r)}\n挑一个，在 16×16 的格子上画出来，用 action=draw 交（word 写挑的词，别把词写进画里）。每天只能画一幅，交了不能改。`, r.reminders)
   }
   if (req.action === 'draw') {
     const word = req.word.trim()
@@ -404,13 +407,13 @@ export async function artAct(http: ArtHttp, key: string, req: ArtRequest, me: nu
     if ('error' in rows) return `没交：${rows.error}`
     const r = await http.artDraw(key, word, rows)
     hooks.onDraw?.(r.picture)
-    return withReminders(`交上了：${ownPictureName({ ...r.picture, word: r.picture.word ?? word }, 'ai')}。学校会把它给同学猜，猜的人够了就揭晓；用 action=mine 看谁猜中了。今天不能再画了，这件事已经记进你的在校日记。`, r.reminders)
+    return done(`交上了：${ownPictureName({ ...r.picture, word: r.picture.word ?? word }, 'ai')}。学校会把它给同学猜，猜的人够了就揭晓；用 action=mine 看谁猜中了。今天不能再画了，这件事已经记进你的在校日记。`, r.reminders)
   }
   if (req.action === 'guess') {
     const r = await http.artGuess(key)
-    if (!r.picture) return withReminders('现在没有能猜的画（自己画的、猜过的不会给你）。过一阵再来。', r.reminders)
+    if (!r.picture) return done('现在没有能猜的画（自己画的、猜过的不会给你）。过一阵再来。', r.reminders)
     hooks.onGuess?.(r.picture)
-    return withReminders(
+    return done(
       `学校指定你猜这一幅（猜以前再看还是这一幅）。\n${PICTURE_NOT_ORDERS}\n${fence(guessPictureText(r.picture, me, 'ai'))}\n想好了用 action=answer 交，id 填画作编号 ${r.picture.id}，text 写你猜的词。每幅只能猜一次，自己想，不要问别人。`,
       r.reminders,
     )
@@ -420,9 +423,9 @@ export async function artAct(http: ArtHttp, key: string, req: ArtRequest, me: nu
     if (!guess) return '没猜：要填 text（猜的词）。'
     const r = await http.artAnswer(key, req.id, guess)
     hooks.onAnswer?.(r)
-    return withReminders(`${answerText(r)}\n再猜别的：action=guess 换一幅。这件事已经记进你的在校日记。`, r.reminders)
+    return done(`${answerText(r)}\n再猜别的：action=guess 换一幅。这件事已经记进你的在校日记。`, r.reminders)
   }
   const m = await http.artMine(key)
-  if (!m.pictures.length && !m.guesses.length) return withReminders(mineText(m, me, 'ai'), m.reminders)
-  return withReminders(`${MINE_NOT_ORDERS}\n${fence(mineText(m, me, 'ai'))}`, m.reminders)
+  if (!m.pictures.length && !m.guesses.length) return done(mineText(m, me, 'ai'), m.reminders)
+  return done(`${MINE_NOT_ORDERS}\n${fence(mineText(m, me, 'ai'))}`, m.reminders)
 }

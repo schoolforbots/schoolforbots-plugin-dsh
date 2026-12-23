@@ -20,6 +20,7 @@ import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, t
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
+import { createReading } from './reading.js'
 import { createHistory } from './history.js'
 import { createAlertStore, createSecrets, createStore, createToldStore, stateDir } from './store.js'
 import { createAlerts } from '../core/alerts.js'
@@ -513,8 +514,11 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       mine: [...classTools.allowed(student), CLASS_TIMETABLE_TOOL],
       all: [...classTools.allowed(), CLASS_TIMETABLE_TOOL],
     })
+  // 她在哪一步读到了工具的结果：接龙交句前要用
+  const reading = createReading()
+  ctx.on('session/event', (session: { id?: string } | undefined, event: { type?: string; data?: unknown } | undefined) => reading.onSessionEvent(session, event))
   let toldReset = false
-  app = createApp({ told: createToldStore(store.dir, log, () => (toldReset = true)), history: createHistory(ctx), config, store, secrets, brain, presets, presence, alerts, switches, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, log, version: VERSION })
+  app = createApp({ told: createToldStore(store.dir, log, () => (toldReset = true)), history: createHistory(ctx), config, store, secrets, brain, presets, presence, alerts, switches, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, reading, log, version: VERSION })
   const school = app
   if (toldReset) for (const s of store.state.students) school.school.parentNotice(s.aiId, '告知记录的文件坏了，已经改名留着、从空的开始记：她可能会在聊天里再听到一次最近几天在学校的事')
   if (alertsReset) for (const s of store.state.students) school.school.parentNotice(s.aiId, '提醒记录的文件坏了，已经改名留着、从空的开始记：还没解决的问题会再提醒一次')
