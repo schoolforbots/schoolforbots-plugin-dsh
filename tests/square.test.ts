@@ -449,6 +449,46 @@ describe('SquareChat in the student\'s own session', () => {
     }
   })
 
+  it('says a line once when no answer comes and the line stays open, and tells her it is not sure', async () => {
+    for (const people of [[P8], [P8, P9]]) {
+      vi.useFakeTimers()
+      const memory = newSquareMemory()
+      const steps: string[] = []
+      const missed: string[] = []
+      const sent: SquareOutgoing[] = []
+      let quiet = true
+      const chat = new SquareChat({
+        mind: { step: async (r) => (steps.push(r.prompt), `第 ${steps.length} 句`) },
+        memory,
+        ask: async () => null,
+        linesLeft: () => 40,
+        said: () => {},
+        onLeave: () => {},
+        onMissed: (t) => void missed.push(t),
+        random: () => 0.5,
+        send: async (m) => (sent.push(m), quiet ? { type: 'ack', id: 'x', ok: false, error: { code: 'timeout', message: '' } } : { type: 'ack', id: 'x', ok: true }) as SquareAck,
+      })
+      chat.handle(welcome({ conversation: { conversationId: 'c1', with: P8, members: people, yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [] } }))
+      chat.handle(incoming(P8, '阿杰家的小鱼，你好', 1))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(sent).toEqual([{ type: 'chat.reply', conversationId: 'c1', text: '第 1 句' }])
+      // 没有新的话：等多久都不再说，也不结束聊天
+      await vi.advanceTimersByTimeAsync(170_000)
+      expect(sent).toHaveLength(1)
+      expect(missed).toEqual([])
+      expect(memory.conv).not.toBeNull()
+      // 同学又说了一句：由她接着说，告诉她上一句不确定
+      quiet = false
+      chat.handle(incoming(P8, '阿杰家的小鱼，在吗', 2))
+      await vi.advanceTimersByTimeAsync(15_000)
+      expect(steps).toHaveLength(2)
+      expect(steps[1]).toContain('你刚才说的「第 1 句」没收到学校的确认，不确定有没有发出去')
+      expect(sent.slice(1)).toEqual([{ type: 'chat.reply', conversationId: 'c1', text: '第 2 句' }])
+      expect(steps.join('\n')).not.toContain('你没有回答')
+      chat.stop()
+    }
+  })
+
   it('falls back to one stateless call with the earlier lines when the session cannot answer', async () => {
     vi.useFakeTimers()
     let up = true
