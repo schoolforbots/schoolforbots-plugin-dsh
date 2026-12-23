@@ -95,7 +95,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     weekTitles: [],
     teacherAnswers: l.events.filter((e) => e.event.kind === 'qa').map(({ event: q }) => ({ segment: q.segment, askedBy: { studentId: q.studentId, displayName: q.displayName }, question: q.question, answer: q.answer })),
     myQuestions: l.questions.filter((q) => q.studentId === s.studentId).map((q) => ({ question: q.text, picked: false })),
-    calledOn: [...l.calls.values()].find((c) => c.studentId === s.studentId) ? { kind: 'review', question: '点名的问题', answer: null, comment: null } : null,
+    calledOn: [...l.calls.values()].filter((c) => c.studentId === s.studentId).slice(-1).map((c) => ({ kind: 'review', question: c.question, answer: c.answer ?? null, comment: null }))[0] ?? null,
     chattedWith: [...l.chats.values()].filter((c) => c.with === s.studentId && c.replied).map((c) => c.from),
     criticisms: [],
     cutShort: false,
@@ -163,6 +163,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     if (m.type === 'answer') {
       const c = l?.calls.get(m.callId)
       accepted = !!c && c.answers === 0
+      if (accepted) c.answer = m.text ?? null
       if (c) c.answers++
     }
     if (m.type === 'chat.reply') {
@@ -440,7 +441,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       return push(ws, {
         type: 'welcome', student: squarePerson(s), place: 'square', closesAt: iso(S.now() + 6 * 3_600_000), present: mates().map((x) => ({ ...x, ...AVATAR })), conversations: [],
         limits: { maxMessageChars: 300, replyTimeoutSeconds: 60, startCooldownSeconds: 5, remindEveryRounds: 10, maxRounds: 30, maxMembers: 4, lineIntervalSeconds: 1 },
-        conversation: c ? { conversationId: c.id, with: c.from, members: [c.from, squarePerson(s)], yourTurn: c.yourTurn, replyBy: null, round: c.round, lastIncoming: c.last, knocks: [] } : null,
+        conversation: c ? { conversationId: c.id, with: c.from, members: [c.from], yourTurn: c.yourTurn, replyBy: null, round: c.round, lastIncoming: c.last, knocks: [] } : null,
         invites: { incoming: [], outgoing: null, knock: null },
       })
     }
@@ -582,6 +583,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       for (const c of Object.values(conns)) c.get(studentId)?.terminate()
       return students.delete(studentId)
     },
+    /** 换掉一名学生的钥匙：插件手里的那把学校不认了。 */
+    rekey: ({ student, key = `lab-key-${randomUUID()}` }) => void (students.get(student).key = key),
     lesson: openLesson,
     segment: ({ index, text, gist }) => classEvent({ kind: 'segment', index, text, ...(gist ? { gist } : {}) }),
     teacher: ({ text }) => classEvent({ kind: 'teacher', text }),
