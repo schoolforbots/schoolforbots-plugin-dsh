@@ -287,6 +287,64 @@ const CUT = [
   }),
 ]
 
+/** 离开牌桌再回来的 5 条路：out 是走，back 是回来。学校先拦着不让连，等该发生的发生了再放开。 */
+const WAYS = {
+  断线: { out: async () => {}, back: async () => {} },
+  重载: { out: (c) => c.post('/reload', {}), back: async () => {} },
+  重启: { out: (c) => c.post('/restart', {}), back: async () => {} },
+  强制结束: { out: (c) => c.post('/restart', { kill: true }), back: async () => {} },
+  重新入社: { out: (c) => command(c, 'club off'), back: (c) => command(c, 'club on') },
+}
+/** 这几局里不是她自己出的每一手，各告诉她几次；她自己出的有没有被说成代出。 */
+function proxiedTimes(rows) {
+  const moves = rows.filter((r) => r.type === 'action' && r.activity === 'club' && ['bid', 'play', 'pass'].includes(r.kind) && r.accepted !== false)
+  const proxied = moves.filter((r) => ['fallback', 'school'].includes(r.source))
+  const times = proxied.map((r) => [`${r.gameId}:${r.turn}`, r.kind, r.source, kinds(rows, 'club').reduce((n, sid) => n + told(rows, sid, 'moves', (x) => x === `move:${r.gameId}:${r.turn}`), 0)])
+  const own = moves.filter((r) => r.source === 'self').map((r) => `move:${r.gameId}:${r.turn}`)
+  return { moves, times, wrong: rows.flatMap((r) => r.moves ?? []).filter((m) => own.includes(m.id)) }
+}
+/**
+ * 插件刚代出一手、学校收下了、她还没收到确认就断开；离开期间学校又代出一手；回来以后插件再代出一手。都逐手告诉她 1 次。
+ * last：离开期间这一局就打完了，跟着结果说。
+ */
+const comeBack = (way, last = false) => ({
+  id: `A09-${way}${last ? '-打完' : ''}`,
+  title: last ? `斗地主：插件代出一手后${way}，离开期间这一局由学校代出打完：逐手跟着结果告诉她 1 次` : `斗地主：插件代出一手后${way}，离开期间学校又代出，回来再代出一手：逐手告诉她 1 次`,
+  async run(c) {
+    const s = steps(c)
+    await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } })
+    await c.post('/school/set', { turnSeconds: { bid: 9, play: 9 }, handSize: last ? 3 : 6 })
+    await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
+    await c.post('/knobs', { scenes: { club: 'error' } })
+    await c.post('/school/set', { ...once('drop', 'club'), ...UP({ club: false }) })
+    const plays = async (source) => (await s.actions('club', 'play')).concat(await s.actions('club', 'pass')).filter((r) => r.source === source).length
+    await c.until('插件代出了一手，学校收下就断了', async () => (await plays('fallback')) > 0, 40_000)
+    await WAYS[way].out(c)
+    if (last) await s.games(1, 60_000)
+    else await c.until('学校代出了一手', async () => (await plays('school')) > 0, 40_000)
+    if (last) await c.post('/knobs', { scenes: null })
+    const before = await plays('fallback')
+    await c.post('/school/set', UP())
+    await WAYS[way].back(c)
+    if (!last) {
+      await c.until('回到牌桌，插件又代出一手', async () => (await plays('fallback')) > before, 90_000)
+      await c.post('/knobs', { scenes: null })
+      await s.games(1, 90_000)
+    }
+    const all = () => c.get('/records').then(proxiedTimes)
+    await c.until('每一手都说过', async () => (await all()).times.every((x) => x[3] > 0), 100_000).catch(() => {})
+    await c.sleep(2_000)
+    const rows = await c.get('/records')
+    const r = proxiedTimes(rows)
+    c.ok(r.times.some((x) => x[2] === 'fallback') && r.times.some((x) => x[2] === 'school') && r.moves.some((x) => x.source === 'self'), '插件代出、学校代出、她自己出的都有', r.times)
+    c.ok(r.times.every((x) => x[3] === 1), '每一手代出的都告诉她 1 次', r.times)
+    c.ok(!r.wrong.length, '她自己出的不说成代出', r.wrong)
+    c.ok(!JSON.stringify((await c.get('/raw')).filter((x) => x.type === 'raw').map((x) => x.fresh)).includes('不能确定'), '都分得清是谁出的')
+    unseen(c, rows)
+    c.ok((await c.get('/state')).students[0].diary.clubGames.length === 1, '这一局只记了一次')
+  },
+})
+
 export const cases = [
   beforeFirstWord('class'),
   beforeFirstWord('club'),
@@ -439,6 +497,60 @@ export const cases = [
       const main = rows.filter((r) => r.session === chats.A.session && r.type === 'model_request')
       c.ok(main.some((r) => !r.ok && r.experiences.some((x) => x.form === 'new')), '失败的那一轮附过', main.map((r) => [r.ok, r.experiences]))
       c.ok(told(rows, chats.A.session, 'experiences', (x) => x.startsWith('lesson:')) === 1, '成功的合计 1 次', main.map((r) => [r.ok, r.experiences]))
+    },
+  },
+  {
+    id: 'B10-空内容',
+    title: '主会话：带着经历的那一轮一个字没写、也没调工具，下一轮补上；调过工具、宿主算成了的就算说过；重启以后也这样判',
+    async run(c) {
+      const { chats } = await c.reset({ students: ['A'], config: { square: false } })
+      const main = chats.A.session
+      // 每种各发一条新广播，只看这一条
+      const modes = [['empty', false], ['thinking', false], ['limit', false], ['error', false], ['tool+error', false], ['tool+empty', true], ['tool+thinking', true], ['tool+limit', true], ['tool', true], ['max-tokens', true]]
+      for (const kill of [false, true]) for (const [mode, counts] of modes) {
+        const { id } = await c.post('/school/cast', { title: `灯塔第${kill ? '二' : '一'}轮通知之${mode}` })
+        // 家长自己看一眼广播：插件马上去取，看过不算告诉过她
+        await command(c, 'broadcasts')
+        await c.post('/knobs', { scenes: { main: mode } })
+        await c.say('A', '在吗')
+        await c.post('/knobs', { scenes: null })
+        if (kill) await c.post('/restart', { kill: true })
+        for (let i = 0; i < 2; i++) await c.say('A', '还在吗')
+        const turns = (await c.get('/records')).filter((r) => r.type === 'model_request' && r.session === main && r.casts.some((x) => x.form === 'new' && x.id === `cast:${id}`))
+        const what = `${mode}${kill ? '，接着被强制结束' : ''}`
+        c.ok(new Set(turns.map((r) => r.turn)).size === (counts ? 1 : 2), `${what}：${counts ? '算说过，不再附' : '不算，下一轮重新附上'}`, turns.map((r) => [r.turn, r.request, r.ok, r.finish]))
+        c.ok(told([...turns], main, 'casts', (x) => x === `cast:${id}`) === 1, `${what}：成功的合计 1 次`, turns.map((r) => [r.turn, r.request, r.ok, r.finish]))
+      }
+    },
+  },
+  {
+    id: 'B10-学校会话空内容',
+    title: '打牌：给空内容、只有思考、到长度上限没写字的几步和赛后都不算说过，经历、代出的牌、整局结果重新附上，合计 1 次',
+    async run(c) {
+      const s = steps(c)
+      // 不放开工具：没有赛前准备，第一次问她就是第一手
+      await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1, clubOpenTools: false }, overrides: { A: CLUB }, lesson: { title: '极光车站' } })
+      await s.entered('class')
+      await s.lesson()
+      await c.post('/school/set', { handSize: 5, tableMates: MATES })
+      // 赛后那一次也没写字
+      await c.post('/knobs', { moves: ['empty', 'thinking', 'limit', 'ok', 'thinking'], movesRest: 'ok', scenes: { club: 'limit' } })
+      await c.post('/time', { minutes: 35 })
+      await s.games(1, 90_000)
+      const results = async () => (await c.get('/raw')).filter((x) => x.type === 'raw' && x.scene === 'club' && JSON.stringify(x.fresh).includes('【赛后】这一局打完了')).map((x) => [x.turn, x.ok, x.finish])
+      await c.until('结果送过一次', async () => (await results()).length > 0, 30_000)
+      await c.post('/knobs', { scenes: null })
+      await c.until('过一会儿又送了一次', async () => (await results()).length > 1, 90_000)
+      await c.sleep(2_000)
+      const sent = await results()
+      c.ok(sent.length === 2 && !sent[0][1] && sent[1][1], '整局结果：没回应的那次不算，再送 1 次', sent)
+      const rows = await c.get('/records')
+      const r = proxiedTimes(rows)
+      c.ok(r.times.length === 4 && r.times.every((x) => x[2] === 'fallback' && x[3] === 1), '四步没回应的由插件代出，各说 1 次', r.times)
+      c.ok(!r.wrong.length, '她自己出的不说成代出', r.wrong)
+      const club = rows.filter((x) => x.type === 'model_request' && x.sessionKind === 'club' && x.experiences.some((e) => e.form === 'new' && LESSON(e.id)))
+      c.ok(club.length === 4 && club.filter((x) => !x.ok).length === 3, '没回应的几步都重新附上了这节课', club.map((x) => [x.turn, x.ok, x.finish]))
+      c.ok(told(rows, club[0].session, 'experiences', LESSON) === 1, '这节课合计说成 1 次', club.map((x) => [x.turn, x.ok, x.finish]))
     },
   },
   {
@@ -692,6 +804,57 @@ export const cases = [
     },
   },
   {
+    id: 'A16-默认预设',
+    title: '找不到她的预设、用默认预设：人格写「查不出」，不写「核对到了」；以前没核对到人格的提醒不当成已恢复',
+    async run(c) {
+      await c.reset({ students: ['A'], ...ALL, binds: false })
+      await everywhere(c)
+      const checks = (await c.get('/records')).filter((r) => r.type === 'check' && ['class', 'club', 'square'].includes(r.sessionKind))
+      c.ok(checks.length === 3 && checks.every((r) => r.persona === 'unknown'), '三种活动的人格都写查不出', checks)
+      // 先没核对到人格，之后预设也找不到了
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, presets: { A: 'lab-a-bare' }, lesson: { title: '第一课' } })
+      await s.entered('class')
+      await s.lesson()
+      const persona = async () => notices(await c.get('/records'), ['persona'])
+      await c.until('提醒没核对到人格', async () => (await persona()).length === 1, 30_000)
+      await c.post('/restart', { kill: true })
+      await c.post('/knobs', { badPresets: ['lab-a-bare'] })
+      await c.post('/time', { minutes: 60 })
+      await c.post('/school/lesson', { title: '第二课' })
+      await s.entered('class', 2, 60_000)
+      await s.lesson(2)
+      const rows = await c.get('/records')
+      c.ok(presetsOf(rows, 'class').at(-1) === 'lab-default', '第二课用的是默认预设', presetsOf(rows, 'class'))
+      c.ok(rows.filter((r) => r.type === 'check' && r.sessionKind === 'class').at(-1).persona !== 'found', '不写核对到了')
+      c.ok((await persona()).length === 1, '没核对到人格的提醒还在，也没有再发', await persona())
+      unseen(c, rows)
+    },
+  },
+  {
+    id: 'A08-重载',
+    title: '正在打开会话时重载、重启插件：不提醒「会话打不开」；真的打不开照样提醒',
+    async run(c) {
+      const s = steps(c)
+      for (const [activity, opts] of [['class', { config: { square: false }, lesson: { title: '灯塔的故事' } }], ['club', { config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } }], ['square', { config: { square: true } }]]) {
+        for (const how of ['/reload', '/restart']) {
+          await c.reset({ students: ['A'], ...opts, config: { ...opts.config, enabled: false }, knobs: { openMs: 4_000 } })
+          await c.post('/config', { enabled: true })
+          await c.sleep(2_000)
+          c.ok((await s.actions(activity, activity === 'club' ? 'seat' : 'enter')).length === 0, `${activity}：会话还在打开`)
+          await c.post(how, {})
+          await c.post('/knobs', { openMs: null })
+          await s.entered(activity, 1, 60_000)
+          await c.sleep(5_000)
+          const sent = notices(await c.get('/records'), REASONS)
+          c.ok(!sent.length, `${activity}，${how}：没有误报`, sent)
+        }
+      }
+      await c.reset({ students: ['A'], config: { square: false }, knobs: { broken: true }, lesson: { title: '灯塔的故事' } })
+      await c.until('真的打不开：提醒家长', async () => notices(await c.get('/records'), ['session']).length === 1, 30_000)
+    },
+  },
+  {
     id: 'A13',
     title: '带两名、其中一名找不到自己的预设：两名都照常参加，只提醒找不到的那名',
     async run(c) {
@@ -929,6 +1092,35 @@ export const cases = [
       const own = moves.filter((r) => r.source === 'self').map((r) => `move:${r.gameId}:${r.turn}`)
       c.ok(!rows.some((r) => r.moves?.some((m) => own.includes(m.id))), '她自己出的不说成代出')
       c.ok(rows.filter((r) => r.type === 'model_request' && r.sessionKind === 'club').every((r) => r.markers.some((m) => m.id === 'A')), '没有别的会话、别的模型替她选牌')
+    },
+  },
+  ...Object.keys(WAYS).map((way) => comeBack(way)),
+  comeBack('断线', true),
+  comeBack('强制结束', true),
+  {
+    id: 'A09-没收下',
+    title: '斗地主：插件代出的一手没送到学校就断了，回来她自己出：不说成代出的；又由插件代出：说 1 次',
+    async run(c) {
+      const s = steps(c)
+      for (const again of ['ok', 'error']) for (const way of ['断线', '强制结束']) {
+        const what = `${way}，回来${again === 'ok' ? '她自己出' : '又由插件代出'}`
+        await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } })
+        await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
+        await c.post('/knobs', { scenes: { club: 'error' } })
+        await c.post('/school/set', { loseActs: { club: 1 }, ...UP({ club: false }) })
+        const lost = await c.until('发出去、没收到', async () => (await s.actions('club', 'lost'))[0], 40_000)
+        await WAYS[way].out(c)
+        if (again === 'ok') await c.post('/knobs', { scenes: null })
+        await c.post('/school/set', UP())
+        const redone = await c.until('同一手重新出了', async () => (await s.actions('club', 'play')).concat(await s.actions('club', 'pass')).find((r) => r.turn === lost.turn), 60_000)
+        c.ok(redone.source === (again === 'ok' ? 'self' : 'fallback'), `${what}：重新出的这一手`, redone)
+        await c.post('/knobs', { scenes: null })
+        await s.games(1, 90_000)
+        await c.sleep(3_000)
+        const r = proxiedTimes(await c.get('/records'))
+        c.ok(r.times.every((x) => x[3] === 1) && r.times.some((x) => x[0].endsWith(`:${lost.turn}`)) === (again === 'error'), `${what}：代出的各说 1 次`, r.times)
+        c.ok(!r.wrong.length, `${what}：她自己出的不说成代出`, r.wrong)
+      }
     },
   },
   {

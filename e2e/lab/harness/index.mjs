@@ -136,7 +136,9 @@ class LabAdapter extends LlmAdapter {
     // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
     const move = scene === 'club' && k.moves && /【赛后】|【现在】/.exec([...messages].reverse().map((m) => (m.role === 'user' ? textOf(m) : '')).find((t) => /【赛后】|【现在】/.test(t)) ?? '')?.[0] === '【现在】' ? k.moves[moves++] ?? k.movesRest ?? 'ok' : null
     const rule = move ?? k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
-    const mode = typeof rule === 'string' ? rule : rule.mode ?? 'ok'
+    // “tool+空内容”这样写的：这一轮第一次请求调工具，后面的请求再用加号后面那种
+    const [head, tail] = (typeof rule === 'string' ? rule : rule.mode ?? 'ok').split('+')
+    const mode = head === 'tool' && t.requests > 1 ? tail ?? 'ok' : head
     const done = (ok, finish, reply = '') => write({ ...row, ok, finish, reply, doneAt: LabDate.now() })
     try {
       const delay = typeof rule === 'object' ? rule.delayMs : k.delayMs
@@ -158,7 +160,8 @@ class LabAdapter extends LlmAdapter {
     let reply = scene === 'main' ? mainTurn(messages) : { text: scene === 'club' ? clubTurn(input) : scene === 'square' ? squareTurn(input) : classTurn(input) }
     if (k.replies?.[scene] !== undefined) reply = { text: k.replies[scene] }
     if (k.summary !== undefined && input.includes('你刚离开课后广场')) reply = { text: k.summary }
-    if (mode === 'empty') reply = { text: '' }
+    if (['empty', 'thinking', 'limit'].includes(mode)) reply = { text: '' }
+    if (mode === 'tool') reply = { tool: 'school_memory', args: {} }
     if (mode === 'silent') reply = { text: '[沉默]' }
     if (mode === 'illegal') reply = { text: '99' }
     if (reply.tool) {
@@ -176,10 +179,17 @@ class LabAdapter extends LlmAdapter {
       yield { type: 'text-delta', index: 0, text: reply.text }
       yield { type: 'block-end', index: 0, block: { type: 'text', text: reply.text } }
     }
+    // 只有思考过程，一个字没写：limit 是想到长度上限为止
+    if (mode === 'thinking' || mode === 'limit') {
+      yield { type: 'block-start', index: 0, blockType: 'reasoning' }
+      yield { type: 'reasoning-delta', index: 0, text: '我在想该怎么回。' }
+      yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: '我在想该怎么回。' } }
+    }
     yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } }
-    const finish = mode === 'max-tokens' ? 'max-tokens' : 'stop'
+    const finish = mode === 'max-tokens' || mode === 'limit' ? 'max-tokens' : 'stop'
     yield { type: 'finish', reason: { kind: finish } }
-    done(true, finish, reply.text)
+    // 她什么都没写：这次请求不算成
+    done(!!reply.text, reply.text ? finish : `${finish}:empty`, reply.text)
   }
 }
 
@@ -251,6 +261,8 @@ export function apply(ctx) {
     if (student && (k.broken === true || k.broken?.includes?.(student))) throw Object.assign(new Error('测试环境让会话打不开'), { code: 'lab/broken' })
     if (student && k.badPresets?.includes(req.agentPreset)) throw Object.assign(new Error(`Invalid agent preset: ${req.agentPreset}`), { code: 'agent-preset/invalid' })
     if (student && req.agentPreset === 'lab-a-local') throw Object.assign(new Error('Unknown agent preset: lab-a-local'), { code: 'agent-preset/not-found' })
+    // 开得很慢：留出中途重载插件的空档
+    if (student && k.openMs) await new Promise((r) => setTimeout(r, k.openMs))
     return create(req, ...rest)
   }
   const resolveAgent = controller.resolveAgent.bind(controller)
