@@ -31,7 +31,7 @@ import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLess
 import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, endLesson, enterLesson, memoryQuery, type MemoryQuery, schoolReport, parentNotices, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import { cleanSummary, forget, hear, keepHeard, withoutQuotes } from './quotes.js'
-import { bareName, calledAs, classmate, numberIn } from './student-number.js'
+import { bareName, calledAs, classmate, cutText, numberIn } from './student-number.js'
 import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
@@ -425,12 +425,12 @@ export class School {
         }
         let lesson: number | null = null
         return {
-          onLine: (line, seq) => {
+          onLine: (line, seq, names) => {
             const now = this.lessonNow.get(s.aiId)
             // 下课时已经存进日记了：之后才知道的（她最后说的话、没来得及转交的悄悄话）接着记在同一份里
             const j = now ?? s.diary.lessonJournals?.find((x) => x.over && x.startedAt === win.startsAt)
             if (!j) return
-            lessonLine(j, line, seq)
+            lessonLine(j, line, seq, names)
             if (!now) this.save()
             else if (j.over) this.keepLesson(s)
           },
@@ -987,7 +987,8 @@ export class School {
     const heard = s.heard?.find((h) => h.id === id) ?? kept
     const lesson = (s.heard ?? []).flatMap((h) => h.lesson)
     const people = chats.flatMap((c) => c.people ?? []).map((p) => ({ studentId: p.studentId, displayName: p.name, ...(p.fullName ? { fullName: p.fullName } : {}) }))
-    const summary = heard && !heard.done ? numberIn(withoutQuotes([...wrote].slice(0, SQUARE_SUMMARY_MAX).join(''), { ...heard, lesson }), people, 'sentence') : ''
+    const names = [...new Set([...(heard?.names ?? []), ...people.flatMap(calledAs).map(bareName)])]
+    const summary = heard && !heard.done ? numberIn(withoutQuotes(cutText(wrote, SQUARE_SUMMARY_MAX, names), { ...heard, names, lesson }), people, 'sentence') : ''
     forget((s.heard ??= []), id)
     if (!summary) {
       this.save()

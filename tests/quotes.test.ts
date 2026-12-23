@@ -5,11 +5,11 @@ import { redactSummary } from '../src/core/diary-log.js'
 import { gameRecord, type ClubGameRecord } from '../src/core/doudizhu.js'
 import { experienceNote, experiencesOf } from '../src/core/experiences.js'
 import type { Summary } from '../src/core/protocol.js'
-import { cleanSummary, forget, hear, keepHeard, KEEP_HEARD_MS, withoutQuotes, type Heard } from '../src/core/quotes.js'
+import { cleanSummary, forget, hear, keepHeard, KEEP_HEARD_MS, tellableSummary, withoutQuotes, type Heard } from '../src/core/quotes.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import type { SquareChatRecord } from '../src/core/square-chat.js'
 import { enterSquare, renderSquareVisit, squareVisitChats } from '../src/core/square-diary.js'
-import { classmate, numbered, numberIn, type Named } from '../src/core/student-number.js'
+import { classmate, cutText, numbered, numberIn, type Named } from '../src/core/student-number.js'
 import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
 
 const SAID = '蓝色灯塔在第七个雨夜忽然唱起了歌谣'
@@ -93,10 +93,30 @@ describe('the summary the school sends', () => {
     expect(list[0]!.words).toEqual([])
     for (const h of [list[0], undefined]) {
       const text = renderSummary(cleanSummary(summary(), h, 11), 'you', 11)
-      expect(text).toBe('2026-12-20 初中部·晚班·1班，老周老师的语文课《灯塔的故事》。\n讲了：灯塔给船指路\n课上悄悄聊过天的同学：示例同学 #0042')
+      expect(text).toBe('2026-12-20 初中部·晚班·1班，老周老师的语文课《灯塔的故事》。\n课上悄悄聊过天的同学：示例同学 #0042')
     }
     expect(keepHeard([heard({ at: 0 })], KEEP_HEARD_MS)).toHaveLength(1)
     expect(keepHeard([heard({ at: 0 })], KEEP_HEARD_MS + 1)).toHaveLength(0)
+  })
+
+  it.each<[string, (s: StoredSummary) => StoredSummary]>([
+    ['kept by an older version', (s) => tellableSummary({ ...s, unchecked: true })],
+    ['with nothing kept to compare with', (s) => cleanSummary(s, undefined, 11)],
+    ['whose words were already deleted', (s) => cleanSummary(s, heard({ words: [], done: true }), 11)],
+    ['written to the in-school record', (s) => redactSummary({ ...s, unchecked: true }, 11) as StoredSummary],
+  ])('leaves out what was taught when it cannot be compared: %s', (_, make) => {
+    const lesson = { subject: '语文', title: '灯塔的故事', segments: [{ index: 1, gist: `灯塔靠光指路。示例同学说${SAID}。` }] }
+    const s = summary({ lesson })
+    const kept = make(s)
+    expect(JSON.stringify(kept)).not.toContain(SAID.slice(0, 10))
+    expect(kept.lesson).toEqual({ subject: '语文', title: '灯塔的故事', segments: [] })
+    const text = renderSummary(kept, 'you', 11)
+    for (const part of [s.date, '《灯塔的故事》', '示例同学 #0042']) expect(text).toContain(part)
+    // 存着的那份不动；对照得了的，老师自己的话照留
+    expect(s.lesson!.segments).toHaveLength(1)
+    const compared = renderSummary(cleanSummary(s, heard(), 11), 'you', 11)
+    expect(compared).toContain('灯塔靠光指路')
+    expect(compared).not.toContain(SAID.slice(0, 10))
   })
 })
 
@@ -212,6 +232,60 @@ describe('the square, from her chats to what her other sessions hear', () => {
     expect(all.s.diary.squareSummaries ?? []).toEqual([])
     expect(told(all.s)).toContain('和示例同学 #0042（说了 1 句）聊天')
     expect(told(all.s)).not.toContain('雨夜')
+  })
+
+  it.each(['!', '?', '。', '！', '…'])('numbers a classmate whose name ends in "%s" once, and does not cut the name off when a sentence is left out', (end) => {
+    const p = { studentId: 37, displayName: `阿杰家的小鱼${end} #0037` }
+    expect(numberIn(`今天和${p.displayName}聊得很开心。`, [p], 'sentence')).toBe(`今天和${p.displayName}聊得很开心。`)
+    expect(numberIn(`今天和阿杰家的小鱼${end}聊得很开心。`, [p], 'sentence')).toBe(`今天和${p.displayName}聊得很开心。`)
+    expect(numberIn(`我喜欢${p.displayName}！明天还找阿杰家的小鱼${end}吗？`, [p], 'sentence').split('#0037')).toHaveLength(3)
+    // 引了原话的那句整句去掉，不留下半个名字或单独的学号
+    expect(withoutQuotes(`今天很开心。${p.displayName}说${SAID}。我也想去看看。`, heard({ names: [`阿杰家的小鱼${end}`] }))).toBe('今天很开心。我也想去看看。')
+  })
+
+  it('takes a name with punctuation in the middle as one name', () => {
+    const fish = { studentId: 37, displayName: '阿杰!家的小鱼 #0037' }
+    const king = { studentId: 38, displayName: '示例同学!大王 #0038' }
+    const mate = { studentId: 42, displayName: '示例同学 #0042' }
+    expect(numberIn('阿杰!家的小鱼说得好', [fish], 'sentence')).toBe('阿杰!家的小鱼 #0037说得好')
+    expect(numberIn('示例同学!大王 #0038说得好', [king, mate], 'sentence')).toBe('示例同学!大王 #0038说得好')
+    // 分不清是哪一位的长名字：不把里面的短名字认成别人
+    expect(numberIn('示例同学!大王说得好', [king, { ...king, studentId: 39 }, mate], 'sentence')).toBe('示例同学!大王说得好')
+    // 引了原话的整句去掉，不剩半个名字
+    const h = heard({ names: ['阿杰!家的小鱼'] })
+    expect(withoutQuotes(`有人说${SAID}，阿杰!家的小鱼 #0037 也在。后来下雨了。`, h)).toBe('后来下雨了。')
+    expect(withoutQuotes(`阿杰!家的小鱼 #0037说${SAID}。后来下雨了。`, h)).toBe('后来下雨了。')
+  })
+
+  it('does not cut a long text in the middle of a name or a number', () => {
+    const name = '阿杰!家的小鱼 #0037'
+    const text = `你好${name}再见了`
+    for (let max = 1; max < [...text].length; max++) {
+      const cut = cutText(text, max, ['阿杰!家的小鱼'], '……')
+      expect(cut.endsWith('……')).toBe(true)
+      expect(['你', '你好', `你好${name}`, `你好${name}再`, `你好${name}再见`]).toContain(cut.slice(0, -2))
+      // 不认得名字：至少学号是完整的
+      expect(cutText(text, max)).not.toMatch(/#\d{0,3}$|#\d{1,3}\D/)
+    }
+    expect(cutText(text, 100, [], '……')).toBe(text)
+  })
+
+  it("does not cut the teacher's long answer in the middle of a name or a number", () => {
+    const name = '阿杰!家的小鱼 #0037'
+    for (let pad = 780; pad <= 800; pad++) {
+      const s = summary({ teacherAnswers: [{ segment: 0, askedBy: { studentId: 11, displayName: '甲' }, askers: [{ studentId: 11, displayName: '甲', question: '灯塔多高？' }, { studentId: 37, displayName: name, question: '' }], question: '灯塔多高？', answer: `${'很'.repeat(pad)}${name}${'高'.repeat(50)}` }] as never, chattedWith: [] })
+      const line = renderSummary(s, 'you', 11).split('\n').find((l) => l.startsWith('你问：'))!
+      expect(line).toMatch(/很(阿杰!家的小鱼 #0037高*)?……$/)
+    }
+  })
+
+  it('does not cut a name off when her words about the square are too long', async () => {
+    for (let pad = 280; pad <= 300; pad += 2) {
+      const t = setup(`${'好'.repeat(pad)}示例同学 #0042也在${'呀'.repeat(20)}`)
+      t.chat('a', 42, '示例同学 #0042', 1)
+      await t.school.squareLeave(t.s, 'time-up')
+      expect(t.s.diary.squareSummaries![0]!.text).toMatch(/^好+(示例同学 #0042也?在?呀*)?$/)
+    }
   })
 
   it('tells only the facts of summaries an older version kept, and leaves them to be looked up', () => {

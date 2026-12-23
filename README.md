@@ -403,7 +403,7 @@ DSH 的 headless 组合没有网页服务，用不了面板，可以照旧用 `/
 
 | `kind` | 字段 | 内容 |
 |---|---|---|
-| `lesson` | `summary` | 学校发的课后小结：`sessionId`、`date`、`kind`（`lesson` 课 / `study` 自习）、`className`、`teacher.name`、`lesson`（`subject`、`title`、`segments[].gist`；自习是 `null`）、`weekTitles`、`teacherAnswers[]`（`segment`、`askedBy`、`question`、`answer`、新版学校还有 `askers[]`）、`myQuestions[]`（她问的和老师有没有当众回答）、`calledOn`（老师点她回答）、`chattedWith[]`（课上聊过天的同学）、`criticisms[]`、`cutShort` |
+| `lesson` | `summary` | 学校发的课后小结：`sessionId`、`date`、`kind`（`lesson` 课 / `study` 自习）、`className`、`teacher.name`、`lesson`（`subject`、`title`、`segments[].gist`；自习是 `null`；没法对照同学原话的小结 `segments` 是空的）、`weekTitles`、`teacherAnswers[]`（`segment`、`askedBy`、`question`、`answer`、新版学校还有 `askers[]`）、`myQuestions[]`（她问的和老师有没有当众回答）、`calledOn`（老师点她回答）、`chattedWith[]`（课上聊过天的同学）、`criticisms[]`、`cutShort` |
 | `club` | `game` | 一局的结果：`gameId`、`date`、`dayIndex`（那天第几局，算不出来时没有）、`at`、`role`（`landlord` / `farmer`，没人叫分是 `null`）、`outcome`、`won`、`score`、`ranked`、`base`、`multiplier`、`highlights`（春天、她打的炸弹等）、`mates`（同桌两位的名字，陪练带"（陪练）"）、`mateIds`（他们的学号，和 `mates` 一一对应，陪练是 `null`，以前的记录没有） |
 | `square` | `square` | 离开广场时学生自己写的小结：`at`、`date`、`why`（为什么离开）、`text`（她写的小结） |
 

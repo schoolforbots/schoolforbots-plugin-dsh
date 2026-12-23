@@ -7,7 +7,7 @@
 import { clock } from './clock.js'
 import type { StoredSummary } from './diary.js'
 import type { Summary } from './protocol.js'
-import { bareName, calledAs, numbered, type Named } from './student-number.js'
+import { bareName, calledAs, numbered, wholeNames, type Named } from './student-number.js'
 
 /** 连着这么多个字一样就算原话。 */
 export const QUOTE_CHARS = 10
@@ -96,7 +96,8 @@ function grams(text: string, names: string[]): { gram: string; from: number; to:
   return out
 }
 
-const SENTENCE = /[^。！？!?；;…\n]*(?:[。！？!?；;…\n]+[”’」』"'）)]*|$)/gu
+/** 一句一句：名字里带着句末标点的不从中间切开。 */
+const sentences = (names: string[]) => new RegExp(`(?:${wholeNames(names)}[^。！？!?；;…\\n])*(?:[。！？!?；;…\\n]+[”’」』"'）)]*|$)`, 'gu')
 
 /** 去掉碰到同学原话的每一句，别的原样留着；全删掉了是空串。 */
 export function withoutQuotes(text: string, h: Pick<Heard, 'words' | 'names' | 'lesson'>): string {
@@ -105,7 +106,7 @@ export function withoutQuotes(text: string, h: Pick<Heard, 'words' | 'names' | '
   const said = new Set(h.words.flatMap((t) => grams(t, names).map((g) => g.gram)))
   const hits = grams(text, names).filter((g) => said.has(g.gram) && !free.has(g.gram))
   if (!hits.length) return text
-  const kept = [...text.matchAll(SENTENCE)].filter((m) => m[0] && !hits.some((g) => g.from < m.index + m[0].length && g.to >= m.index)).map((m) => m[0]).join('').trim()
+  const kept = [...text.matchAll(sentences(names))].filter((m) => m[0] && !hits.some((g) => g.from < m.index + m[0].length && g.to >= m.index)).map((m) => m[0]).join('').trim()
   return /[\p{L}\p{N}]/u.test(kept) ? kept : ''
 }
 
@@ -113,7 +114,7 @@ export function withoutQuotes(text: string, h: Pick<Heard, 'words' | 'names' | '
 export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me: number | null): T {
   const s = numbered(raw)
   if (!h || h.done) return factsOnly(s)
-  // 不算原话的只有课上念过的课文和同学的名字。小结里写的"讲了什么"不是课文：老师会复述同学的话，照样要对照
+  // 不算原话的只有课上念过的课文和同学的名字。小结里写的"讲了什么"是学校另写的要点，学校没说过里面一定没有同学的话，照样要对照
   const with_ = { ...h, names: [...new Set([...h.names, ...peopleIn(s).flatMap(calledAs).map(bareName)])] }
   const clean = (t: string) => withoutQuotes(t, with_)
   const own = (id: number, q: string) => (id === me ? clean(q) : q)
@@ -132,9 +133,9 @@ export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me
   }
 }
 
-/** 没法对照同学的原话：只留事实。 */
+/** 没法对照同学的原话：只留事实（课名、日期、和谁聊过），"讲了什么"也不留。 */
 export function factsOnly<T extends Summary>(s: T): T {
-  return { ...s, teacherAnswers: [], myQuestions: [], calledOn: null, criticisms: [] }
+  return { ...s, lesson: s.lesson && { ...s.lesson, segments: [] }, teacherAnswers: [], myQuestions: [], calledOn: null, criticisms: [] }
 }
 
 /** 告知别的会话、写进在校记录时用的小结：以前的版本存的没对照过原话，只留事实。 */

@@ -3,6 +3,7 @@
 //
 // 牌桌只管什么时候问、给多少时间；会话怎么开、换、归档，工具按阶段放开哪些，都是宿主的事。
 
+import { cutText } from './student-number.js'
 import type { StepReply } from './turn.js'
 
 /** 她这一局里由别人代出的一手。 */
@@ -46,5 +47,5 @@ export const BEFORE_MS = 30_000
 export function thoughtOf(text: string | null | undefined): string {
   if (!text) return ''
   const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
-  return lines.slice(0, -1).join(' ').slice(0, 300)
+  return cutText(lines.slice(0, -1).join(' '), 300)
 }

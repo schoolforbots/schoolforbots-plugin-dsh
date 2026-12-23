@@ -8,6 +8,7 @@ import { clock } from './clock.js'
 import { DOUDIZHU } from './clubs.js'
 import { renderJournal, type GameJournal } from './game-journal.js'
 import { fence } from './prompts.js'
+import { cutText } from './student-number.js'
 
 export interface LessonJournal {
   /** 学校时区的日期。 */
@@ -29,14 +30,13 @@ export function newLesson(date: string, now = clock.now()): LessonJournal {
   return { date, startedAt: now, lines: [], over: false }
 }
 
-/** 记一件事：太长的截短，太多的只留后面的。 */
-export function lessonLine(j: LessonJournal, line: string, seq: number | null = null): void {
+/** 记一件事：太长的截短（names 是同学的名字，不从中间切），太多的只留后面的。 */
+export function lessonLine(j: LessonJournal, line: string, seq: number | null = null, names: Iterable<string> = []): void {
   if (seq !== null) {
     if (j.seq !== undefined && seq <= j.seq) return
     j.seq = seq
   }
-  const text = [...line].length > MAX_LINE_CHARS ? `${[...line].slice(0, MAX_LINE_CHARS).join('')}……` : line
-  j.lines.push(text)
+  j.lines.push(cutText(line, MAX_LINE_CHARS, names, '……'))
   if (j.lines.length > MAX_LINES) j.lines.splice(0, j.lines.length - MAX_LINES)
   if (line.trim().endsWith('下课了。')) j.over = true
 }
