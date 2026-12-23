@@ -1,7 +1,7 @@
 // 一台 DSH 带几个学生：每个学生去学校时都是她自己，不串到别人那里。
-// - 一个会话只指定给一个学生：报名不抢别人的会话；bind 抢别人的要加“确认”；老存档里绑重的，报名晚的先不去、提醒一次；
+// - 一个会话只指定给一个学生：报名不抢别人的会话；bind 抢别人的要加“确认”；老存档里绑重的，会话算先报名那名的，后来的照常参加、提醒一次；
 // - 学校自己的工作区里每个学生一个子工作区 school/<学号>，被移除、改名了照样恢复；
-// - 带了几个学生时，不知道某个学生自己的预设就不送她去（不用 DSH 的默认预设顶替她）；
+// - 带了几个学生时，不知道某个学生自己的预设、可能共用预设、可能共用记忆：照常参加，只提醒家长一次；
 // - 模型的临时问题不停用，别的错只停出错的学生的；
 // - 指定了学生的会话里，AI 的工具只认这个学生；
 // - 回放每个学生各留各的；几个学生同时上课各排各的队。
@@ -23,9 +23,11 @@ import { createSchoolPlaces, schoolDirOf, SCHOOL_WORKSPACE_TITLE, studentSchoolD
 import { createSquareRoom, type SquareRoom, type SquareSessionRecord } from '../src/dsh/square-room.js'
 import type { ClassSessionRecord } from '../src/dsh/store.js'
 import { createSecrets, createStore, forgetStores } from '../src/dsh/store.js'
-import { createStudentPresets, homeDriftNotice, presetAwayNotice, presetClashNotice, sharedPresetOkText } from '../src/dsh/student-preset.js'
+import { createStudentPresets, homeDriftNotice, homeTakenNotice, presetMissingNotice, sharedPresetOkText } from '../src/dsh/student-preset.js'
+import { createWatch } from '../src/dsh/watch.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 import { startMockSchool } from './mock-school.js'
+import { testOpener } from './openers.js'
 import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -90,12 +92,19 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
     onPreset: (s) => void presetChanges.push(s),
   })
   const who = o.who === false ? undefined : (aiId: string) => (NAMES[aiId] ? { studentId: IDS[aiId]!, name: NAMES[aiId]! } : null)
-  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), ...(who ? { who } : {}), mode: () => 'school', presets, binding, save: () => {}, notify })
+  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), ...(who ? { who } : {}), mode: () => 'school', presets })
+  const nameOf = (s: string) => (NAMES[s] ? { display: `阿杰家的${NAMES[s]}`, aiName: NAMES[s]! } : null)
+  /** 提醒用的时钟往后拨多少。 */
+  const later = { ms: 0 }
+  const now = () => Date.now() + later.ms
+  const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, places, nameOf, now, onAlert: (a) => notify(a.students.join('+'), a.text) })
+  const watch = createWatch({ ctx: dsh.ctx, log, alerts: opener.alerts, presets, places, opener, students: () => [...bindings.keys()], nameOf, now })
   brain = createBrain({
     ctx: dsh.ctx,
     log,
     roomDir: join(dir, 'room'),
     places,
+    opener,
     name: (s) => NAMES[s] ?? s,
     asUser: () => true,
     preset: 'schoolforbots',
@@ -110,6 +119,7 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
     log,
     dir: join(dir, 'games'),
     places,
+    opener,
     asUser: () => true,
     preset: 'schoolforbots-club',
     picker,
@@ -126,6 +136,7 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
     log,
     dir: join(dir, 'square'),
     places,
+    opener,
     asUser: () => true,
     picker,
     models: () => [],
@@ -163,7 +174,7 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
   const step = (student: string) => said(square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() }))
   /** 学校的会话（有标题的）：[会话 id, 会话, 是谁的]。 */
   const schoolSessions = () => [...dsh.sessions].filter(([, s]) => s.title).map(([id, s]) => [id, s, s.title!.endsWith('小鱼') ? 'ai1' : 'ai2'] as const)
-  return { dsh, dir, bindings, ledgers, notices, presetChanges, presets, places, brain, room, square, think, game, step, schoolSessions }
+  return { dsh, dir, bindings, ledgers, notices, presetChanges, presets, places, opener, watch, later, brain, room, square, think, game, step, schoolSessions }
 }
 
 /** 两个学生各在自己的会话里（各用自己的预设），都绑好了。 */
@@ -177,7 +188,7 @@ async function bothBound(h: ReturnType<typeof rooms>) {
 }
 
 /** 只用上学循环的 School（连不上学校也不要紧，只看循环开没开、为什么不去）。 */
-function loopSchool(students: StudentRecord[], away?: (aiId: string) => string | null, bound?: (aiId: string, home: string, confirmed: boolean) => string) {
+function loopSchool(students: StudentRecord[], bound?: (aiId: string, home: string, confirmed: boolean) => string) {
   const school = new School(
     {
       think: async () => null,
@@ -185,9 +196,7 @@ function loopSchool(students: StudentRecord[], away?: (aiId: string) => string |
       canThink: () => true,
       gameMind: () => null,
       squareMind: () => null,
-      ...(away ? { away } : {}),
       ...(bound ? { bound } : {}),
-      // 有钥匙（学校连不上不要紧）：社团、广场的循环才会走到“先不去”那一步
       secrets: { get: async () => 'k', set: async () => {}, unset: async () => {} },
       store: { students, save: () => {} },
       log,
@@ -216,8 +225,7 @@ function enrolled(aiName: string, studentId: number, home?: string): StudentReco
 }
 
 describe('one chat for one student', () => {
-  /** away：宿主说的学生不能去学校的原因（照真 DSH：不知道她的预设时就有）；不给就总能去。 */
-  async function app(away?: (aiId: string) => string | null) {
+  async function app() {
     const dir = mkdtempSync(join(tmpdir(), 'sfb-multi-app-'))
     const school = await startMockSchool()
     const dsh = createFakeDsh()
@@ -229,7 +237,7 @@ describe('one chat for one student', () => {
     })
     const store = createStore(dir)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '' })
-    const a = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false }, store, secrets: createSecrets(() => undefined, dir), brain, log, version: 'test', ...(away ? { where: { describe: () => [], away } } : {}) })
+    const a = createApp({ config: { ...DEFAULT_CONFIG, base: school.base, enabled: false }, store, secrets: createSecrets(() => undefined, dir), brain, log, version: 'test' })
     const run = async (input: string, sid: string) => {
       const r = await a.command({ rawInput: input, agent: { id: sid, session: { id: sid }, followup: () => {} } })
       return { ok: r.kind === 'success', text: r.text ?? '' }
@@ -263,31 +271,18 @@ describe('one chat for one student', () => {
     expect(t.store.state.students[2]!.binding.home).toBe('chat-c')
   })
 
-  it('tells the parent, when a second student is enrolled, that a student bound to no chat has to bind hers to keep going to school', async () => {
-    // 照真 DSH：带了几个学生、没绑定会话的学生不知道用哪个预设，先不去
-    let t: Awaited<ReturnType<typeof app>>
-    t = await app((aiId) => (t.store.state.students.length > 1 && !t.store.state.students.find((x) => x.aiId === aiId)?.binding.home ? '不知道她的预设' : null))
+  it('says nothing about staying away when a second student is enrolled and the first one is bound to no chat: she goes on as before', async () => {
+    const t = await app()
     const one = await t.enroll('小鱼', 'chat-a')
-    // 只有一个学生：不说
     expect(one.done.text).toContain('报名成功')
-    expect(one.done.text).not.toContain('插件不再猜')
     const a = t.store.state.students[0]!
     delete a.binding.home
     const two = await t.enroll('阿花', 'chat-b', '@阿花 ')
     expect(two.done.text).toContain('报名成功')
-    expect(two.done.text).toContain('\n现在带了几个学生，插件不再猜「阿杰家的小鱼」用哪个会话：她要到自己的会话里打 /school @小鱼 bind，才会接着去上学。')
-    // 只在报名成功那一次说
-    expect(two.first.text).not.toContain('插件不再猜')
+    // 没绑定会话的那名照常上学：找不到她的预设时用默认的，另外提醒家长（见下面）
+    expect(two.done.text).not.toMatch(/插件不再猜|才会接着去上学/)
+    expect(a.enabled).toBe(true)
     expect((await t.run('@阿花 status', 'chat-b')).text).not.toContain('插件不再猜')
-  })
-
-  it('says nothing more on enrolling a second student when the unbound first one can still go (a preset for everyone in the settings)', async () => {
-    const t = await app(() => null)
-    await t.enroll('小鱼', 'chat-a')
-    delete t.store.state.students[0]!.binding.home
-    const two = await t.enroll('阿花', 'chat-b', '@阿花 ')
-    expect(two.done.text).toContain('报名成功')
-    expect(two.done.text).not.toContain('插件不再猜')
   })
 
   it('says nothing more on enrolling a second student when the first one is bound to her chat', async () => {
@@ -388,10 +383,13 @@ describe('one chat for one student', () => {
     expect(bad).not.toContain('小鱼')
     const b = t.store.state.students[1]!
     b.binding.presetClash = 'free\nother'
-    expect(await t.app.memoryTool.execute({}, t.exec('free'))).toContain('/school @学生名 bind')
+    // 可能共用预设：只提醒家长，她自己的工具照常
+    expect(await t.app.memoryTool.execute({}, t.exec('free'))).toContain('阿杰家的阿花')
     delete b.binding.presetClash
+    // 两个学生绑在同一个会话：会话算先报名那名的，她的工具照常；后来的那名在这里查不到
     t.store.state.students[0]!.binding.home = 'free'
-    expect(await read('free')).toContain('/school @学生名 bind')
+    expect(await read('free')).toContain('阿杰家的小鱼')
+    expect(String(await t.app.memoryTool.execute({ student: '阿花' }, t.exec('free')))).toContain('只能查、玩')
   })
 })
 
@@ -428,41 +426,40 @@ describe('registering another student from a chat bound to one', () => {
 })
 
 describe('two students saved on one chat by an older version', () => {
-  it('keeps the one who enrolled first, keeps the other away from class, club and square, tells the parent once, and lets her go after she binds her own chat', async () => {
-    const a = enrolled('小鱼', 1, 'chat-a')
-    const b = enrolled('阿花', 2, 'chat-a')
+  it('gives the chat to the one who enrolled first, lets the other go too without a chat of her own, tells the parent once, and takes her own chat once bound', async () => {
+    const a = enrolled('小鱼', 7, 'chat-a')
+    const b = enrolled('阿花', 8, 'chat-a')
     const { school, inner } = loopSchool([a, b])
     school.sync()
-    const why = '「阿杰家的小鱼」和「阿杰家的阿花」指定的是同一个会话，学校的会话会用错人格。「阿杰家的阿花」先不去上课、社团和课后广场，到「阿杰家的阿花」自己的会话里打 /school @阿花 bind 就好。'
-    expect(inner.runners.has(a.aiId)).toBe(true)
-    expect(inner.runners.has(b.aiId)).toBe(false)
-    await until(() => inner.clubRunners.get(b.aiId)!.status.phase === 'off')
-    expect(inner.clubRunners.get(b.aiId)!.status.message).toBe(why)
-    await until(() => inner.squareRunners.get(b.aiId)!.status.message === why)
-    expect(inner.squareRunners.get(b.aiId)!.status.message).toBe(why)
-    expect(inner.statusText(b, '/school')).toContain(`注意：${why}`)
-    expect(inner.statusText(a, '/school')).not.toContain('指定的是同一个会话')
-    expect(parentNotices(b.diary).map((n) => n.text)).toEqual([why])
-    expect(parentNotices(a.diary)).toEqual([])
-    expect(b.binding.homeSharedTold).toBe('1')
-    // 面板上也写着
-    const panel = school.panelOverview().students.find((x) => x.aiId === b.aiId)!
-    expect(panel.presence?.closed).toEqual([why])
-    // 重启：不再提醒
-    school.dispose()
-    const again = loopSchool([a, b])
-    again.school.sync()
-    again.school.sync()
-    expect(parentNotices(b.diary)).toHaveLength(1)
-    expect(again.inner.runners.has(b.aiId)).toBe(false)
-    // 家长到阿花自己的会话里 bind：不用确认，马上去，标记清掉
-    const r = await again.school.ownerCommand('@阿花 bind', { home: 'chat-b' })
+    for (const m of [inner.runners, inner.clubRunners, inner.squareRunners]) {
+      expect(m.has(a.aiId)).toBe(true)
+      expect(m.has(b.aiId)).toBe(true)
+    }
+    // 会话算先报名的那名的：后来的那名暂时没有主会话，学校的事不发到别人的会话里
+    expect(school.studentAtHome('chat-a')).toBe(a)
+    const dsh = createFakeDsh()
+    cleanup.push(() => dsh.dispose())
+    const presets = createStudentPresets({
+      ctx: dsh.ctx, log, setting: () => '', binding: (x) => (x === 'ai1' ? a.binding : b.binding), students: () => ['ai1', 'ai2'], save: () => {}, notify: () => {},
+      homeTaken: (x) => (x === 'ai2' ? 'ai1' : null), nameOf: (x) => ({ display: x === 'ai1' ? '阿杰家的小鱼' : '阿杰家的阿花', aiName: x === 'ai1' ? '小鱼' : '阿花' }),
+    })
+    const why = homeTakenNotice('阿杰家的阿花', '阿花', '阿杰家的小鱼')
+    expect(why).toMatch(/指定的是同一个会话.*照常参加.*暂时没有自己的主会话/)
+    expect(presets.missing('ai2')).toBe(why)
+    const dir = mkdtempSync(join(tmpdir(), 'sfb-multi-one-'))
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }))
+    const sent: string[] = []
+    const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), who: (x) => ({ studentId: x === 'ai1' ? 7 : 8, name: x }), mode: () => 'school', presets })
+    const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, places, onAlert: (x) => void sent.push(x.text) })
+    expect((await opener.open('class', 'ai2', 'l1')).plan.preset).toBeNull()
+    await opener.open('club', 'ai2', 'g1')
+    expect(sent).toEqual([why])
+    // 家长到阿花自己的会话里 bind：不用确认
+    const r = await school.ownerCommand('@阿花 bind', { home: 'chat-b' })
     expect(r.ok).toBe(true)
     expect(b.binding.home).toBe('chat-b')
-    expect(b.binding.homeSharedTold).toBeUndefined()
-    expect(again.inner.runners.has(b.aiId)).toBe(true)
-    expect(again.inner.statusText(b, '/school')).not.toContain('注意：「阿杰家的小鱼」和')
-    expect(parentNotices(b.diary)).toEqual([])
+    expect(school.studentAtHome('chat-b')).toBe(b)
+    expect(school.studentAtHome('chat-a')).toBe(a)
   })
 })
 
@@ -537,55 +534,52 @@ describe('her own school workspace', () => {
   it('opens no school session for a student without a student number', async () => {
     const h = rooms()
     await bothBound(h)
-    const p = createSchoolPlaces({ ctx: h.dsh.ctx, log, dir: schoolDirOf(h.dir), who: () => ({ studentId: null, name: '小鱼' }), mode: () => 'school', presets: h.presets, binding: () => ({}), save: () => {}, notify: () => {} })
+    const p = createSchoolPlaces({ ctx: h.dsh.ctx, log, dir: schoolDirOf(h.dir), who: () => ({ studentId: null, name: '小鱼' }), mode: () => 'school', presets: h.presets })
     expect(await p.where('ai1')).toBeNull()
-    expect(p.fits('ai1', schoolDirOf(h.dir))).toBe(false)
+    expect(await p.own('ai1')).toBeNull()
+    // 报好名之前不提醒，也不算会话打不开
+    expect(h.notices).toEqual([])
   })
 })
 
 describe('her own preset when there are several students', () => {
-  it('keeps a student whose preset is unknown away from class, club and square, tells the parent once, and lets the other go', async () => {
+  it('sends a student whose preset is unknown to class, club and square with the DSH default, tells the parent once, and uses hers from the next activity', async () => {
     const h = rooms()
     const base = normPath(h.dir).split('/').pop()
     const one = await chatIn(h.dsh, join(h.dir, '..', `${base}-one`), 'p-xiaoyu')
     h.bindings.get('ai1')!.home = one.sid
-    const why = presetAwayNotice('阿杰家的阿花', '阿花')
-    expect(why).toBe('带了几个学生时，要知道「阿杰家的阿花」自己用的预设才能送她去学校，现在还不知道，先不去上课、社团和课后广场。到她自己的会话里打 /school @阿花 bind，或者在面板上给她单独设预设。')
-    expect(h.presets.away('ai2')).toBe(why)
-    expect(h.presets.away('ai2')).toBe(why)
-    expect(h.presets.away('ai1')).toBeNull()
-    expect(h.notices).toEqual([['ai2', why]])
-    expect(h.bindings.get('ai2')!.presetAwayTold).toBe('1')
-    // 就算上学循环来问，room 也不用 DSH 默认的预设替她开会话
-    expect(await h.think('ai2')).toBeNull()
-    expect(await h.game('ai2')).toBeNull()
-    expect(await h.step('ai2')).toBeNull()
-    expect(h.schoolSessions()).toHaveLength(0)
+    const why = presetMissingNotice('阿杰家的阿花', '阿花')
+    expect(why).toBe('没找到「阿杰家的阿花」自己的预设，去学校先用 DSH 默认的预设，照常参加；可能没带上她自己的人格和记忆。这是插件的判断，可能判断错。怎么指定：在面板上给她单独设「上课、社团和广场用的预设」，或者到她自己的会话里打 /school @阿花 bind。')
+    expect(h.presets.missing('ai2')).toBe(why)
+    expect(h.presets.missing('ai1')).toBeNull()
+    expect(await h.think('ai2')).toBe('好的')
+    expect(await h.game('ai2')).toBe('好的')
+    expect(await h.step('ai2')).toBe('好的')
+    expect(h.schoolSessions().map(([, s, w]) => [w, s.preset, s.recordedPreset])).toEqual(Array(3).fill(['ai2', undefined, 'standard']))
     expect(await h.think('ai1')).toBe('好的')
-    expect(h.schoolSessions().map(([, s]) => s.preset)).toEqual(['p-xiaoyu'])
-    // 上学循环：阿花不去上课，社团和广场的循环等着，状态里写着原因
-    const a = enrolled('小鱼', 7)
-    const b = enrolled('阿花', 8)
-    const { school, inner } = loopSchool([a, b], (aiId) => h.presets.away(aiId === a.aiId ? 'ai1' : 'ai2'))
-    school.sync()
-    expect(inner.runners.has(a.aiId)).toBe(true)
-    expect(inner.runners.has(b.aiId)).toBe(false)
-    await until(() => inner.clubRunners.get(b.aiId)!.status.phase === 'off')
-    expect(inner.clubRunners.get(b.aiId)!.status.message).toBe(why)
-    await until(() => inner.squareRunners.get(b.aiId)!.status.message === why)
-    expect(inner.squareRunners.get(b.aiId)!.status.message).toBe(why)
-    expect(inner.statusText(b, '/school')).toContain(`注意：${why}`)
-    // 她在自己的会话里被绑好（那个会话用她自己的预设）：马上能去，标记清掉，告诉了要重新看一遍
+    expect(h.schoolSessions().filter(([, , w]) => w === 'ai1').map(([, s]) => s.preset)).toEqual(['p-xiaoyu'])
+    h.watch.review()
+    expect(h.notices).toEqual([['ai2', why]])
+    // 她在自己的会话里被绑好（那个会话用她自己的预设）：标记清掉，下一节课用她自己的
     const two = await chatIn(h.dsh, join(h.dir, '..', `${base}-two`), 'p-ahua')
     h.bindings.get('ai2')!.home = two.sid
     await h.dsh.ownerSays(two.sid, '你好')
     expect(h.presetChanges).toContain('ai2')
-    expect(h.presets.away('ai2')).toBeNull()
-    expect(h.bindings.get('ai2')!.presetAwayTold).toBeUndefined()
-    school.sync()
-    expect(inner.runners.has(b.aiId)).toBe(true)
+    expect(h.presets.missing('ai2')).toBeNull()
+    h.watch.review()
+    expect(h.opener.alerts.of('ai2')).toEqual([])
+    h.brain.newLesson('ai2', Date.now() + 1)
     expect(await h.think('ai2')).toBe('好的')
-    expect(h.schoolSessions().find(([, , w]) => w === 'ai2')![1].preset).toBe('p-ahua')
+    expect(h.schoolSessions().filter(([, , w]) => w === 'ai2').at(-1)![1].preset).toBe('p-ahua')
+  })
+
+  it('tells one notice for each of two students without a preset, and none about sharing the default', async () => {
+    const h = rooms()
+    expect(await h.think('ai1')).toBe('好的')
+    expect(await h.think('ai2')).toBe('好的')
+    h.watch.review()
+    expect(h.notices.map(([s]) => s)).toEqual(['ai1', 'ai2'])
+    for (const [, t] of h.notices) expect(t).toContain('没找到')
   })
 
   it('does not learn her preset from a chat she is not bound to when there are several students', async () => {
@@ -593,31 +587,32 @@ describe('her own preset when there are several students', () => {
     const base = normPath(h.dir).split('/').pop()
     const chat = await chatIn(h.dsh, join(h.dir, '..', `${base}-chat`), 'p-xiaoyu')
     await h.dsh.ownerSays(chat.sid, '你好')
-    expect(h.presets.away('ai1')).not.toBeNull()
-    expect(h.presets.away('ai2')).not.toBeNull()
+    for (const s of ['ai1', 'ai2']) {
+      expect(h.presets.resolve(s)).toBeNull()
+      expect(h.presets.missing(s)).not.toBeNull()
+    }
   })
 
-  it('lets her go again as soon as the preset setting is filled in', async () => {
+  it('uses the preset as soon as the setting is filled in, without a notice', async () => {
     let setting = ''
     const h = rooms({ setting: () => setting })
-    expect(h.presets.away('ai1')).not.toBeNull()
+    expect(h.presets.missing('ai1')).not.toBeNull()
     setting = 'p-shared'
     h.dsh.presets.push('p-shared')
-    expect(h.presets.away('ai1')).toBeNull()
-    expect(h.bindings.get('ai1')!.presetAwayTold).toBeUndefined()
+    expect(h.presets.missing('ai1')).toBeNull()
     expect(await h.think('ai1')).toBe('好的')
+    expect(h.notices).toEqual([])
     expect(h.schoolSessions()[0]![1].preset).toBe('p-shared')
   })
 
   it('keeps the old way with one student: goes with the DSH default preset and tells the parent once', async () => {
     const h = rooms({ students: ['ai1'] })
-    expect(h.presets.away('ai1')).toBeNull()
     expect(await h.think('ai1')).toBe('好的')
     expect(h.schoolSessions()[0]![1].preset).toBeUndefined()
-    expect(h.notices.map(([, t]) => t)).toEqual(['没找到学生自己的预设，上课、斗地主、课后广场用的是 DSH 默认的预设。可以在设置「上课、社团和广场用的预设」里填上预设的名字。'])
+    expect(h.notices).toEqual([['ai1', presetMissingNotice('阿杰家的小鱼', '小鱼')]])
   })
 
-  it('says why in /school status of the plugin', async () => {
+  it('says in /school status of the plugin which preset and place each student uses, and that she still goes', async () => {
     const { apply } = await import('../src/dsh/index.js')
     const home = mkdtempSync(join(tmpdir(), 'sfb-multi-apply-'))
     const prev = process.env.DSH_HOME
@@ -637,9 +632,10 @@ describe('her own preset when there are several students', () => {
     apply(dsh.ctx, { enabled: false } as never)
     const r = await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })
     const text = r.text ?? ''
-    expect(text).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
+    expect(text.split('\n\n')[1]).toContain('没找到她自己的，用的是 DSH 默认的')
+    expect(text).not.toContain('先不去')
     expect(text).toContain('学校会话开在：学校自己的工作区「机器人校园·插件自用（别在这里聊天）·阿花」')
-    expect(text.split('\n\n')[0]).not.toContain('要知道')
+    expect(text.split('\n\n')[0]).not.toContain('没找到她自己的')
   })
 })
 
@@ -667,8 +663,9 @@ describe('presets after a chat changes hands', () => {
     expect(b.binding.home).toBe(x.sid)
     expect(h.presets.resolve('ai2')?.preset).toBe('p-xiaoyu')
     expect(h.presets.resolve('ai1')).toBeNull()
-    expect(h.presets.away('ai1')).toBe(presetAwayNotice('阿杰家的小鱼', '小鱼'))
-    expect(await h.think('ai1')).toBeNull()
+    expect(h.presets.missing('ai1')).toBe(presetMissingNotice('阿杰家的小鱼', '小鱼'))
+    expect(await h.think('ai1')).toBe('好的')
+    expect(h.schoolSessions().map(([, s]) => s.preset)).toEqual([undefined])
     // 就算还记着“最近亲手聊天的会话”，几个学生时也不用它
     a.binding.recentPreset = 'p-xiaoyu'
     expect(h.presets.resolve('ai1')).toBeNull()
@@ -685,36 +682,36 @@ describe('presets after a chat changes hands', () => {
     expect((await school.ownerCommand('@阿花 bind', { home: y.sid })).ok).toBe(true)
     h.dsh.close(y.sid)
     expect(h.presets.resolve('ai2')).toBeNull()
-    expect(h.presets.away('ai2')).not.toBeNull()
-    expect(await h.step('ai2')).toBeNull()
-    expect(h.schoolSessions()).toHaveLength(0)
+    expect(h.presets.missing('ai2')).not.toBeNull()
+    expect(await h.step('ai2')).toBe('好的')
+    expect(h.schoolSessions().map(([, s]) => s.preset)).toEqual([undefined])
     // 她的会话开着、家长在里面说话：读到她自己的预设
     await h.dsh.ctx.sessionController!.resolveAgent(y.sid)
     await h.dsh.ownerSays(y.sid, '你好')
     expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
-    expect(await h.step('ai2')).toBe('好的')
-    expect(h.schoolSessions()[0]![1].preset).toBe('p-ahua')
+    expect((await h.opener.plan('square', 'ai2', 'next')).plan.preset).toBe('p-ahua')
   })
 
-  it('lets a student whose own chat uses DSH\'s standard preset go, but not one whose chat uses a preset of the plugin', async () => {
+  it('counts DSH\'s standard preset as hers when her own chat uses it, but not a preset of the plugin', async () => {
     const h = rooms()
     const base = normPath(h.dir).split('/').pop()
     const one = await chatIn(h.dsh, join(h.dir, '..', `${base}-one`), 'standard')
     const two = await chatIn(h.dsh, join(h.dir, '..', `${base}-two`), 'schoolforbots')
     h.bindings.get('ai1')!.home = one.sid
     h.bindings.get('ai2')!.home = two.sid
-    expect(h.presets.away('ai1')).toBeNull()
+    expect(h.presets.missing('ai1')).toBeNull()
     expect(h.bindings.get('ai1')!.homeStandardFrom).toBe(one.sid)
-    expect(h.presets.away('ai2')).not.toBeNull()
+    expect(h.presets.missing('ai2')).not.toBeNull()
     expect(await h.think('ai1')).toBe('好的')
     // 和只有一个学生时一样：不指定预设（DSH 用 standard）
     const [, s] = h.schoolSessions()[0]!
     expect(s.preset).toBeUndefined()
     expect(s.recordedPreset).toBe('standard')
-    expect(await h.think('ai2')).toBeNull()
-    // 主会话不开着了：记着读到过 standard，照样能去
+    expect(await h.think('ai2')).toBe('好的')
+    expect(h.notices).toEqual([['ai2', presetMissingNotice('阿杰家的阿花', '阿花')]])
+    // 主会话不开着了：记着读到过 standard，照样算知道
     h.dsh.close(one.sid)
-    expect(h.presets.away('ai1')).toBeNull()
+    expect(h.presets.missing('ai1')).toBeNull()
     // 她的会话换成了自己建的预设：用它
     h.dsh.presets.push('p-xiaoyu')
     h.dsh.emit('session/event', { id: one.sid }, { type: 'agent-preset/selected', data: { agentPreset: 'p-xiaoyu' } })
@@ -840,7 +837,12 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await h.dsh.ownerSays(sid, '你好')
     h.dsh.emit('session/event', { id: sid }, { type: 'turn/start', data: { turn: 2 } })
   }
-  const XIAOYU = { display: '阿杰家的小鱼', aiName: '小鱼' }
+  /** 现在判断出来的共用预设提醒：给谁、说什么。只有一条时用。 */
+  const sharedNotice = (h: ReturnType<typeof rooms>): [string, string] => {
+    h.watch.review()
+    const [g] = h.presets.groups(['ai1', 'ai2'], 'standard')
+    return [g!.students.join('+'), g!.text]
+  }
   /** 每个学生开的学校会话（上课、牌局、广场）用的预设。 */
   const presetsOf = (h: ReturnType<typeof rooms>, who: string) => h.schoolSessions().filter(([, , w]) => w === who).map(([, s]) => s.preset)
   /** 最高原则：一个学生开的会话带的预设不是另一个学生 resolve 出来的。 */
@@ -868,13 +870,13 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.presets.resolve('ai1')).toEqual({ preset: 'p-xiaoyu', from: 'home' })
     expect(b.homePreset).toBe('p-xiaoyu')
     expect(b.homePresetFrom).toBe(one.sid)
-    const told = presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', 'p-xiaoyu')
-    expect(told).toBe('「阿杰家的小鱼」的会话（她绑定的那个）现在用的是「阿杰家的阿花」正在用的预设「p-ahua」。一个学生用别的学生的预设，去学校的就不是她本人了，所以插件没跟着换，「阿杰家的小鱼」还用原来的预设「p-xiaoyu」。如果这个会话其实是「阿杰家的阿花」的，到「阿杰家的小鱼」自己的会话里打 /school @小鱼 bind；确实要让「阿杰家的小鱼」用「p-ahua」，在这个会话里打 /school @小鱼 bind 确认。')
-    expect(h.notices).toEqual([['ai1', told]])
+    const told = sharedNotice(h)
+    expect(told[0]).toBe('ai1+ai2')
+    expect(told[1]).toBe('「阿杰家的小鱼」「阿杰家的阿花」可能共用预设：预设「p-ahua」；「阿杰家的小鱼」的会话现在用着它，去学校继续用她原来的预设「p-xiaoyu」。去学校时可能带错人格，她们照常参加。这是插件的判断，可能判断错，可以在面板的「学生本人在不在」里看实际用的预设。怎么改：到「阿杰家的小鱼」自己的会话里打 /school @小鱼 bind；确实要这样用，就在她现在的会话里打 /school @小鱼 bind 确认，以后不再提醒，或者在面板上给每个学生单独设「上课、社团和广场用的预设」。')
+    expect(h.notices).toEqual([told])
     // 再读、再触发都不重复提醒
     await switchTo(h, one.sid, 'p-ahua')
-    h.presets.pick('ai1')
-    expect(h.presets.away('ai1')).toBeNull()
+    h.watch.review()
     expect(h.notices).toHaveLength(1)
     await neverTheOther(h, 1)
     expect(presetsOf(h, 'ai1').every((p) => p === 'p-xiaoyu')).toBe(true)
@@ -882,12 +884,16 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await switchTo(h, one.sid, 'p-xiaoyu')
     expect(b.presetClash).toBeUndefined()
     expect(h.notices).toHaveLength(1)
-    // 再撞上：再提醒一次
+    // 没再判断出来满一分钟才算恢复；恢复以后再撞上：再提醒一次
+    h.later.ms = 61_000
+    h.watch.review()
+    expect(h.opener.alerts.of('ai1')).toEqual([])
     await switchTo(h, one.sid, 'p-ahua')
-    expect(h.notices).toEqual([['ai1', told], ['ai1', told]])
+    h.watch.review()
+    expect(h.notices).toEqual([told, told])
   })
 
-  it('keeps her away instead of using the other student\'s preset when she has none of her own yet', async () => {
+  it('goes with the preset her chat uses now when she never had one of her own, and tells the parent once that they may share it', async () => {
     const h = rooms()
     const base = normPath(h.dir).split('/').pop()
     const two = await chatIn(h.dsh, join(h.dir, '..', `${base}-two`), 'p-ahua')
@@ -896,19 +902,19 @@ describe('a bound chat that switches to another student\'s preset', () => {
     // 小鱼刚报名，绑的会话第一次读到的就是阿花的预设
     const one = await chatIn(h.dsh, join(h.dir, '..', `${base}-one`), 'p-ahua')
     h.bindings.get('ai1')!.home = one.sid
-    expect(h.presets.resolve('ai1')).toBeNull()
+    expect(h.presets.resolve('ai1')).toEqual({ preset: 'p-ahua', from: 'borrowed' })
+    // 不当成她自己的记下来
     expect(h.bindings.get('ai1')!.homePreset).toBeUndefined()
-    const told = presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', null)
-    expect(told).toContain('所以插件没跟着换，「阿杰家的小鱼」先不去上课、社团和课后广场。')
-    expect(h.presets.away('ai1')).toBe(told)
-    expect(h.presets.away('ai1')).toBe(told)
-    // 只提醒一次（不再另外说“不知道她的预设”）
-    expect(h.notices).toEqual([['ai1', told]])
-    expect(await h.think('ai1')).toBeNull()
-    expect(await h.game('ai1')).toBeNull()
-    expect(await h.step('ai1')).toBeNull()
-    expect(presetsOf(h, 'ai1')).toEqual([])
-    await neverTheOther(h, 1)
+    expect(h.bindings.get('ai1')!.ownPreset).toBeUndefined()
+    const told = sharedNotice(h)
+    expect(told[1]).toMatch(/以前没记下过她自己的预设，先用会话现在的.*可能带错人格.*照常参加.*可能判断错.*bind 确认/)
+    expect(await h.think('ai1')).toBe('好的')
+    expect(await h.game('ai1')).toBe('好的')
+    expect(await h.step('ai1')).toBe('好的')
+    h.watch.review()
+    expect(h.notices).toEqual([told])
+    expect(presetsOf(h, 'ai1')).toEqual(Array(3).fill('p-ahua'))
+    expect(h.opener.excuse('ai1', h.opener.current('class', 'ai1')!)).toBe('borrowed')
   })
 
   it('counts the preset an unbound student was using as the only student as hers', async () => {
@@ -928,9 +934,11 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await switchTo(h, s.sid, 'p-xiaoyu')
     expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
     expect(h.bindings.get('ai2')!.homePreset).toBe('p-ahua')
-    const told = presetClashNotice({ display: '阿杰家的阿花', aiName: '阿花' }, '阿杰家的小鱼', 'p-xiaoyu', 'p-ahua')
-    expect(h.notices).toEqual([['ai2', told]])
+    const told = sharedNotice(h)
+    expect(told[1]).toContain('「阿杰家的阿花」的会话现在用着它，去学校继续用她原来的预设「p-ahua」')
+    expect(h.notices).toEqual([told])
     await switchTo(h, s.sid, 'p-xiaoyu')
+    h.watch.review()
     expect(h.notices).toHaveLength(1)
     expect(await h.think('ai2')).toBe('好的')
     expect(presetsOf(h, 'ai2')).toEqual(['p-ahua'])
@@ -939,10 +947,13 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
     expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
     await switchTo(h, s.sid, 'p-xiaoyu')
+    h.watch.review()
     expect(h.notices).toHaveLength(1)
     // 家长确认：放行
     expect(h.presets.bound('ai2', s.sid, true)).toBe(sharedPresetOkText('阿杰家的阿花', '阿杰家的小鱼', 'p-xiaoyu'))
     expect(h.presets.resolve('ai2')?.preset).toBe('p-xiaoyu')
+    h.watch.review()
+    expect(h.presets.groups(['ai1', 'ai2'], 'standard')).toEqual([])
     expect(h.notices).toHaveLength(1)
   })
 
@@ -951,12 +962,13 @@ describe('a bound chat that switches to another student\'s preset', () => {
     const b = enrolled('阿花', 8)
     const h = rooms({ bindings: new Map([['ai1', a.binding], ['ai2', b.binding]]) })
     const key = (aiId: string) => (aiId === a.aiId ? 'ai1' : 'ai2')
-    const { school } = loopSchool([a, b], undefined, (aiId, home, confirmed) => h.presets.bound(key(aiId), home, confirmed))
+    const { school } = loopSchool([a, b], (aiId, home, confirmed) => h.presets.bound(key(aiId), home, confirmed))
     const { one } = await bothBound(h)
     h.presets.resolve('ai1')
     h.presets.resolve('ai2')
     await switchTo(h, one.sid, 'p-ahua')
     expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
+    h.watch.review()
     expect(h.notices).toHaveLength(1)
     // 不带“确认”的 bind 照旧
     expect((await school.ownerCommand('@小鱼 bind', { home: one.sid })).text).toBe('好了：这个会话指定给「阿杰家的小鱼」。在这里，学校的工具不用说明是哪个学生，插件附的学校状态和备注也是这个学生的。')
@@ -967,6 +979,7 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(a.binding.sharedPresetOk).toBe(`${one.sid}\np-ahua`)
     expect(h.presets.resolve('ai1')?.preset).toBe('p-ahua')
     await switchTo(h, one.sid, 'p-ahua')
+    h.watch.review()
     expect(h.notices).toHaveLength(1)
     expect(await h.think('ai1')).toBe('好的')
     expect(presetsOf(h, 'ai1')).toEqual(['p-ahua'])
@@ -977,7 +990,7 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.notices.at(-1)).toEqual(['ai1', homeDriftNotice('阿杰家的小鱼', '小鱼', 'p-ahua', 'p-new')])
     await switchTo(h, one.sid, 'p-ahua')
     expect(h.presets.resolve('ai1')?.preset).toBe('p-new')
-    expect(h.notices.at(-1)).toEqual(['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', 'p-new')])
+    expect(sharedNotice(h)[1]).toContain('「阿杰家的小鱼」的会话现在用着它，去学校继续用她原来的预设「p-new」')
   })
 
   it('keeps her own preset while her chat only shows DSH\'s standard (新会话), and still counts it as hers then', async () => {
@@ -992,19 +1005,19 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.presets.resolve('ai1')).toEqual({ preset: 'p-xiaoyu', from: 'home' })
     expect(a.homePresetFrom).toBe(one.sid)
     expect(a.homeStandardFrom).toBeUndefined()
-    expect(h.presets.away('ai1')).toBeNull()
     expect(await h.think('ai1')).toBe('好的')
     expect(presetsOf(h, 'ai1')).toEqual(['p-xiaoyu'])
     // 这时阿花的会话换成小鱼的预设：还是算小鱼的，阿花不跟着换
     await switchTo(h, two.sid, 'p-xiaoyu')
     expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
-    expect(h.notices).toEqual([['ai2', presetClashNotice({ display: '阿杰家的阿花', aiName: '阿花' }, '阿杰家的小鱼', 'p-xiaoyu', 'p-ahua')]])
+    expect(h.notices).toEqual([sharedNotice(h)])
+    expect(h.notices[0]![1]).toContain('「阿杰家的阿花」的会话现在用着它，去学校继续用她原来的预设「p-ahua」')
     // 家长用 standard 在小鱼的会话里亲手说话了：才算她换成 standard
     await h.dsh.ownerSays(one.sid, '你好')
     h.dsh.emit('session/event', { id: one.sid }, { type: 'turn/start', data: { turn: 2 } })
     expect(a.homeStandardFrom).toBe(one.sid)
     expect(h.presets.resolve('ai1')).toBeNull()
-    expect(h.presets.away('ai1')).toBeNull()
+    expect(h.presets.missing('ai1')).toBeNull()
     // 她最后用的自己的预设还算她的：阿花照样不用
     await switchTo(h, two.sid, 'p-xiaoyu')
     expect(h.presets.resolve('ai2')?.preset).toBe('p-ahua')
@@ -1018,21 +1031,21 @@ describe('a bound chat that switches to another student\'s preset', () => {
     const c = enrolled('团子', 9)
     const h = rooms({ bindings: new Map([['ai1', a.binding], ['ai2', b.binding], ['ai3', c.binding]]) })
     const key = (aiId: string) => (aiId === a.aiId ? 'ai1' : aiId === b.aiId ? 'ai2' : 'ai3')
-    const { school } = loopSchool([a, b, c], undefined, (aiId, home, confirmed) => h.presets.bound(key(aiId), home, confirmed))
+    const { school } = loopSchool([a, b, c], (aiId, home, confirmed) => h.presets.bound(key(aiId), home, confirmed))
     const { two } = await bothBound(h)
     h.presets.resolve('ai2')
     // 会话 S 指定给团子，用的是阿花的预设
     const base = normPath(h.dir).split('/').pop()
     const s = await chatIn(h.dsh, join(h.dir, '..', `${base}-s`), 'p-ahua')
     c.binding.home = s.sid
-    expect(h.presets.resolve('ai3')).toBeNull()
+    expect(h.presets.resolve('ai3')).toEqual({ preset: 'p-ahua', from: 'borrowed' })
     // 家长把 S 改指定给小鱼：只算改指定，没同意共用阿花的预设
     const r = await school.ownerCommand('@小鱼 bind 确认', { home: s.sid })
     expect(r.ok).toBe(true)
     expect(r.text).not.toContain(sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua'))
     expect(a.binding.sharedPresetOk).toBeUndefined()
-    expect(h.presets.resolve('ai1')).toBeNull()
-    expect(h.notices.at(-1)).toEqual(['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua', null)])
+    // 没同意共用：小鱼用不用它都还是“可能共用”，提醒着
+    expect(h.presets.groups(['ai1', 'ai2'], 'standard')).toHaveLength(1)
     // 再打一次 bind 确认：这次才同意
     const again = await school.ownerCommand('@小鱼 bind 确认', { home: s.sid })
     expect(again.text).toContain(sharedPresetOkText('阿杰家的小鱼', '阿杰家的阿花', 'p-ahua'))
@@ -1062,7 +1075,6 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await switchTo(h, one.sid, 'p-ahua')
     await switchTo(h, one.sid, 'p-new')
     expect(h.presets.resolve('ai1')).toEqual({ preset: 'p-shared', from: 'setting' })
-    expect(h.presets.away('ai1')).toBeNull()
     expect(h.notices).toEqual([])
     expect(await h.think('ai1')).toBe('好的')
     expect(presetsOf(h, 'ai1')).toEqual(['p-shared'])
@@ -1076,7 +1088,8 @@ describe('a bound chat that switches to another student\'s preset', () => {
     expect(h.presets.resolve('ai2')).toEqual({ preset: 'p-ahua-own', from: 'setting' })
     await switchTo(h, one.sid, 'p-ahua-own')
     expect(h.presets.resolve('ai1')?.preset).toBe('p-xiaoyu')
-    expect(h.notices).toEqual([['ai1', presetClashNotice(XIAOYU, '阿杰家的阿花', 'p-ahua-own', 'p-xiaoyu')]])
+    expect(h.notices).toEqual([sharedNotice(h)])
+    expect(h.notices[0]![1]).toContain('预设「p-ahua-own」')
   })
 
   it('tells the parent once when the bound chat of the only student switches preset', async () => {

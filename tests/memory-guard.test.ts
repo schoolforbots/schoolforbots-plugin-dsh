@@ -7,7 +7,7 @@ import { apply } from '../src/dsh/index.js'
 import { createStore, forgetStores } from '../src/dsh/store.js'
 import { createFakeDsh } from './fake-dsh.js'
 
-it('checks the active memory configuration for each student and rechecks changes', async () => {
+it('tells only the parent when the memory plugins may share memory, rechecks changes, and stops nothing of hers', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'sfb-memory-'))
   vi.stubEnv('DSH_HOME', dir)
   const dsh = createFakeDsh()
@@ -39,46 +39,56 @@ it('checks the active memory configuration for each student and rechecks changes
     dsh.ctx.get = (k) => services[k] ?? get?.(k)
     apply(dsh.ctx, { enabled: false })
     const status = async () => (await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })).text
-    expect(await status()).not.toContain('暂停多学生')
+    expect(await status()).not.toContain('Prime Memory')
     store.state.students.push(students[1]!)
-    expect(await status()).toMatch(/暂停多学生.*Prime Memory/)
+    expect(await status()).toMatch(/记忆插件：.*Prime Memory/)
+    expect(await status()).not.toMatch(/暂停|先不去/)
     const memory = async () => String(await dsh.tools.get('school_memory')!.execute({}, {
       agent: { id: 'home', session: { id: 'home' }, followup: () => {} },
     }))
-    expect(await memory()).toContain('暂停多学生')
-    expect(await dsh.ownerSays('class', '活动', { kind: 'plugin:schoolforbots' })).toEqual([])
-    expect(await dsh.ownerSays('class', '家长接手')).not.toEqual([])
-    const mixed = await dsh.preStep({ id: 'class', followup: () => {} }, [
-      { id: 'a', role: 'user', content: [], source: { kind: 'plugin:schoolforbots' } },
-      { id: 'b', role: 'user', content: [], source: { kind: 'user' } },
+    // 她的工具照常，回的话里没有这件事
+    expect(await memory()).toContain('家长家的甲')
+    expect(await memory()).not.toContain('Prime Memory')
+    // 学校的会话照常走一步，消息里也没有
+    const entered = await dsh.preStep({ id: 'class', followup: () => {} }, [
+      { id: 'a', role: 'user', content: [{ type: 'text', text: '活动' }], source: { kind: 'schoolforbots' } },
     ])
-    expect(mixed.kind).toBe('reject')
+    expect(entered.kind).toBe('enter')
+    expect(JSON.stringify(entered)).toContain('活动')
+    expect(JSON.stringify(entered)).not.toMatch(/Prime Memory|共用记忆/)
+    expect(await dsh.ownerSays('class', '家长接手')).not.toEqual([])
     memento.disabled = false
-    expect(await status()).toMatch(/暂停多学生.*Prime Memory/)
+    // 几项都有问题：逐项列全
+    expect(await status()).toMatch(/记忆插件：.*Prime Memory.*historyAgents/)
     prime.disabled = true
-    expect(await status()).toMatch(/暂停多学生.*historyAgents/)
+    expect(await status()).toMatch(/记忆插件：.*historyAgents/)
+    expect(await status()).not.toContain('Prime Memory')
     config.recall.historyAgents = 'current'
     expect(await status()).toContain('按预设检查')
     expect(await memory()).toContain('家长家的甲')
-    expect(await status()).not.toContain('暂停多学生')
+    expect(await status()).not.toMatch(/historyAgents|sharedUserGlobals/)
     expect(query).toHaveBeenCalledWith({ limit: 1 }, { agentKey: '', bump: false })
     shared = 1
-    expect(await status()).toMatch(/暂停多学生.*共享/)
+    expect(await status()).toMatch(/记忆插件：.*仍有共享记忆/)
     shared = 0
     config.sharedUserGlobals = true
-    expect(await status()).toMatch(/暂停多学生.*sharedUserGlobals/)
+    expect(await status()).toMatch(/记忆插件：.*sharedUserGlobals/)
     config.sharedUserGlobals = false
+    // 预设重复、两份记忆：各是一条提醒，后台复查时提醒家长，她照常参加
+    const watched = async (re: RegExp) => {
+      await vi.waitFor(async () => expect(await status()).toMatch(re), { timeout: 8000, interval: 100 })
+      expect(await memory()).toContain('家长家的甲')
+      expect(await memory()).not.toMatch(/共用|两份/)
+    }
     students[1]!.settings = { studentPreset: '甲' }
-    expect(await status()).toMatch(/暂停多学生.*同一个预设/)
+    await watched(/「家长家的甲」「家长家的乙」可能共用预设.*照常参加.*可能判断错/)
     students[1]!.settings = { studentPreset: '乙' }
-    students[0]!.binding.homePreset = '乙'
-    expect(await status()).toMatch(/暂停多学生.*同一个预设/)
     students[0]!.binding.homePreset = '丙'
-    expect(await status()).toMatch(/暂停多学生.*主会话/)
+    await watched(/「家长家的甲」的主会话和上学用的预设不一样.*记成两份.*照常参加.*可能判断错/)
     students[0]!.binding.homePreset = '甲'
+    await vi.waitFor(async () => expect(await status()).not.toContain('记成两份'), { timeout: 8000, interval: 100 })
     memento.disabled = true
     delete services.memory
-    expect(await status()).not.toContain('暂停多学生')
     // 组合树不可见，已激活的子插件仍能从 Cordis 注册表识别。
     delete services.loader
     prime.disabled = false
@@ -90,4 +100,4 @@ it('checks the active memory configuration for each student and rechecks changes
     vi.unstubAllEnvs()
     rmSync(dir, { recursive: true, force: true })
   }
-})
+}, 40_000)

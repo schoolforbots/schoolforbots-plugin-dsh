@@ -39,6 +39,8 @@ export interface ClubAttendanceDeps {
    * 坐在牌桌上但还没开打的，poke 时离开牌桌。变了要 poke。
    */
   paused?: () => string | null
+  /** 去社团前先把下一局的会话真正打开：打不开返回 false，先不去，一分钟后再试。还坐在牌桌上（重连）时不问。 */
+  ready?: () => Promise<boolean>
   /** 学校时区的这一天已经打了几局。 */
   gamesOn: (date: string) => number
   gamesPerDay: () => number
@@ -282,6 +284,12 @@ export class ClubAttendance {
         return Math.min(at.next - now, HOUR)
       }
     }
+    // 先把下一局的会话真正打开：打不开就不去（原因只告诉家长）。还坐在牌桌上的（断线、重启回来）照样回去把这一局打完
+    if (!this.d.loadResume() && this.d.ready && !(await this.d.ready())) {
+      this.set('waiting', '现在没在打牌。')
+      return MIN
+    }
+    if (this.stopped) return MIN
     return this.play(key)
   }
 

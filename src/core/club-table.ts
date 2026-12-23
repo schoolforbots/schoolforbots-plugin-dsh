@@ -298,6 +298,8 @@ export class ClubTable {
     this.next = null
     try {
       // 赛前准备（牌局会话）：第一局坐满就开打，要在进房前做；接受邀请时来不及，跳过
+      if (!(await this.canSit())) return this.finish()
+      if (this.stopped) return
       if (this.d.mind && next?.kind !== 'invite') await this.d.mind.before(this.now() + BEFORE_MS)
       if (this.stopped) return
       const msg: ClubOutgoing =
@@ -336,6 +338,14 @@ export class ClubTable {
     if (!this.inRoom && !this.stopped) void this.join()
   }
 
+  /** 入座、准备之前：下一局的会话真正打开了才坐。 */
+  private async canSit(): Promise<boolean> {
+    if (!this.d.mind?.ready) return true
+    const ok = await this.d.mind.ready().catch(() => false)
+    if (!ok) this.log('她自己的会话打不开，先不坐')
+    return ok
+  }
+
   private async afterLeft(pause: number): Promise<void> {
     if (this.stopped) return
     if (!this.d.wantMore()) return this.finish()
@@ -367,6 +377,8 @@ export class ClubTable {
         return
       }
       if (await this.switchTable()) return
+      if (!(await this.canSit())) return void this.leaveTable()
+      if (this.stopped) return
       if (this.d.mind) await this.d.mind.before(this.now() + BEFORE_MS)
       if (this.stopped) return
       const ack = await this.d.send({ type: 'room.ready' })

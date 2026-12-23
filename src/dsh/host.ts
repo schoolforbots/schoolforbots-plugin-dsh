@@ -50,7 +50,7 @@ export interface SessionEvent {
 }
 
 export interface SessionController {
-  create(req: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string }>
+  create(req: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string; /** 实际用的预设。 */ agentPreset?: string }>
   resolveAgent(sessionId: string): Promise<{ agent?: Agent; error?: { message?: string } }>
   rename(req: { sessionId: string; title: string }): Promise<unknown>
   cancel?(req: { sessionId: string }): unknown

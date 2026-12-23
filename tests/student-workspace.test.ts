@@ -1,7 +1,7 @@
 // 学校的会话开在哪（设置「学校会话开在哪」）和送进去的消息用什么来源（设置「让只认家长消息的记忆插件也在学校里工作」）：
 // - 学校自己的工作区：每个学生的上课、牌局、广场都开在她自己的子工作区 school/<学号>「机器人校园·插件自用（别在这里聊天）·名字」，
 //   标题「上课·MM-DD·名字」这样，同一个学生、同一类最多留 3 个，开第 4 个时归档最旧的；
-// - 学生所在的工作区：开在她主会话所在的工作区，每类只留一个会话一直接着用（重启后也是）；不知道她在哪时不去，提醒一次；
+// - 学生所在的工作区：开在她主会话所在的工作区，每类只留一个会话一直接着用（重启后也是）；不知道她在哪时先开在 school/<学号>、照常参加，提醒一次；
 //   两个学生在两个工作区时各进各的；
 // - user 来源：用 sessionController.prompt 送，rpcId 是插件起的，每条开头带标注；插件不把它当成家长亲手打的，
 //   不从学校的会话里学预设和工作区；关着时和以前一样。
@@ -15,13 +15,15 @@ import { createGameRoom, type GameRoom, type GameSessionRecord } from '../src/ds
 import { isOwnerTyped, SCHOOL_RPC_PREFIX } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
 import { createOwnerTurns } from '../src/dsh/owner-turn.js'
-import { createSchoolPlaces, schoolDirOf, sessionTitle, studentSchoolDir, studentWorkspaceTitle, WORKSPACE_MISSING_NOTICE, type PlaceMode } from '../src/dsh/school-place.js'
+import { createSchoolPlaces, schoolDirOf, sessionTitle, studentSchoolDir, studentWorkspaceTitle, workspaceMissingNotice, type PlaceMode } from '../src/dsh/school-place.js'
 import { createSquareRoom, type SquareRoom, type SquareSessionRecord } from '../src/dsh/square-room.js'
 import type { ClassSessionRecord } from '../src/dsh/store.js'
 import { createStudentPresets } from '../src/dsh/student-preset.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import { newStudent } from '../src/core/students.js'
+import { createWatch } from '../src/dsh/watch.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { keep, testOpener, type Kept } from './openers.js'
 import { said } from './said.js'
 
 const dbg = (t: string) => (...a: unknown[]) => void (process.env.SFB_DEBUG && process.stderr.write(`${t} ${a.map(String).join(' ')}${String.fromCharCode(10)}`))
@@ -44,7 +46,7 @@ afterEach(async () => {
   for (const c of cleanup.splice(0).reverse()) await c()
 })
 
-function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; students?: string[]; dsh?: FakeDsh; dir?: string; ledgers?: Ledgers; bindings?: Map<string, Record<string, string>>; clock?: { t: number } } = {}) {
+function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; students?: string[]; dsh?: FakeDsh; dir?: string; ledgers?: Ledgers; bindings?: Map<string, Record<string, string>>; clock?: { t: number }; kept?: Kept } = {}) {
   const dsh = o.dsh ?? createFakeDsh()
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), 'sfb-ws-'))
   if (!o.dsh) cleanup.push(() => dsh.dispose(), () => rmSync(dir, { recursive: true, force: true }))
@@ -76,13 +78,15 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     workspaceMatters: () => cfg.mode === 'student',
   })
   const who = (aiId: string) => (NAMES[aiId] ? { studentId: IDS[aiId]!, name: NAMES[aiId]! } : null)
-  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), who, mode: () => cfg.mode, presets, binding, save: () => {}, notify, students: () => [...bindings.keys()] })
+  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), who, mode: () => cfg.mode, presets, students: () => [...bindings.keys()] })
+  const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, places, onAlert: (a) => notify(a.students[0]!, a.text), nameOf: (s) => ({ display: NAMES[s] ?? s, aiName: NAMES[s] ?? s }), ...(o.kept ? { kept: o.kept } : {}) })
   const asUser = () => cfg.asUser
   brain = createBrain({
     ctx: dsh.ctx,
     log,
     roomDir: join(dir, 'room'),
     places,
+    opener,
     name: (s) => NAMES[s] ?? s,
     asUser,
     preset: 'schoolforbots',
@@ -96,6 +100,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     log,
     dir: join(dir, 'games'),
     places,
+    opener,
     asUser,
     preset: 'schoolforbots-club',
     picker,
@@ -113,6 +118,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     log,
     dir: join(dir, 'square'),
     places,
+    opener,
     asUser,
     picker,
     models: () => [],
@@ -152,7 +158,7 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     return r
   }
   const step = (student = 'ai1') => said(square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() }))
-  return { dsh, dir, bindings, ledgers, cfg, clock, notices, learned, ownerCalls, presets, places, brain, room, square, owner, think, game, step }
+  return { dsh, dir, bindings, ledgers, cfg, clock, notices, learned, ownerCalls, presets, places, opener, brain, room, square, owner, think, game, step }
 }
 
 /** 家长在一个工作区里的聊天会话（开着）。 */
@@ -276,25 +282,73 @@ describe('sessions in the student\'s own workspace', () => {
     expect(a.dsh.sessions.size).toBe(before)
   })
 
-  it('does not go to class, club or square while her workspace is unknown, tells the parent once, and goes once she is seen', async () => {
+  it('goes to class, club and square in her own school workspace while hers is unknown, tells the parent once, and moves back from the next activity', async () => {
     const h = harness({ mode: 'student' })
-    expect(await h.think()).toBeNull()
-    expect(await h.game()).toBeNull()
-    expect(await h.step()).toBeNull()
-    expect(h.dsh.sessions.size).toBe(0)
-    expect(h.places.away('ai1')).toContain('还不知道她在哪个工作区')
-    h.places.away('ai1')
-    expect(h.notices).toEqual([['ai1', WORKSPACE_MISSING_NOTICE]])
-    expect(h.places.describe('ai1')).toContain('还不知道她在哪个工作区')
+    expect(await h.think()).toBe('好的')
+    expect(await h.game()).toBe('好的')
+    expect(await h.step()).toBe('好的')
+    const own = normPath(join(schoolDirOf(h.dir), '7'))
+    for (const s of h.dsh.sessions.values()) expect(normPath(h.dsh.workspaces.find((w) => w.id === s.workspaceId)!.path)).toBe(own)
+    // 预设也没找到：和工作区合成一条
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]![1]).toContain(workspaceMissingNotice('小鱼', '小鱼'))
+    expect(h.notices[0]![1]).toMatch(/照常参加.*从下一次活动起改回她的工作区/)
+    expect(h.places.describe('ai1')).toContain('还没找到她在哪个工作区')
     // 家长在一个工作区的会话里亲手说一句话：记下她在那里（只有一个学生时记给她）
     const home = await homeIn(h.dsh, join(h.dir, '..', `${normPath(h.dir).split('/').pop()}-home`))
     await h.dsh.ownerSays(home.sid, '你好')
     expect(h.learned).toEqual(['ai1'])
-    expect(h.places.away('ai1')).toBeNull()
-    expect(h.bindings.get('ai1')!.workspaceMissingTold).toBeUndefined()
+    expect(h.places.found('ai1')).toBe(true)
+    // 这节课接着用定下的，下一节课改回来
+    const size = h.dsh.sessions.size
+    await h.think()
+    expect(h.dsh.sessions.size).toBe(size)
+    h.brain.newLesson('ai1', Date.now() + 1)
     expect(await h.think()).toBe('好的')
-    expect([...h.dsh.sessions].find(([id]) => id !== home.sid)![1].workspaceId).toBe(home.wsId)
+    expect([...h.dsh.sessions.values()].at(-1)!.workspaceId).toBe(home.wsId)
     expect(h.places.describe('ai1')).toContain('学生所在的工作区')
+    expect(h.notices).toHaveLength(1)
+  })
+
+  it('goes on in the school workspace when hers is deleted in the middle of an activity, and tells the parent once', async () => {
+    const h = harness({ mode: 'student' })
+    const home = await chatIn(h.dsh, join(h.dir, '..', `${normPath(h.dir).split('/').pop()}-home`), 'jingjing')
+    h.bindings.get('ai1')!.home = home.sid
+    await h.think()
+    expect(h.notices).toEqual([])
+    h.dsh.workspaces.splice(h.dsh.workspaces.findIndex((w) => w.id === home.wsId), 1)
+    const [first] = ofKind(h.dsh, '上课')[0]!
+    h.dsh.archived.push(first)
+    expect(await h.think()).toBe('好的')
+    const [, again] = ofKind(h.dsh, '上课')[1]!
+    expect(again.preset).toBe('jingjing')
+    expect(normPath(h.dsh.workspaces.find((w) => w.id === again.workspaceId)!.path)).toBe(normPath(join(schoolDirOf(h.dir), '7')))
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]![1]).toContain('没找到「小鱼」在哪个工作区')
+  })
+
+  it('keeps the preset and the place it fixed for a lesson through a restart, and looks again from the next one', async () => {
+    const kept = keep()
+    const a = harness({ mode: 'student', kept })
+    const at = Date.now()
+    a.brain.newLesson('ai1', at)
+    await a.think()
+    const home = await chatIn(a.dsh, join(a.dir, '..', `${normPath(a.dir).split('/').pop()}-home`), 'jingjing')
+    a.bindings.get('ai1')!.home = home.sid
+    const [first, one] = ofKind(a.dsh, '上课')[0]!
+    a.dsh.archived.push(first)
+    const b = harness({ mode: 'student', dsh: a.dsh, dir: a.dir, ledgers: a.ledgers, bindings: a.bindings, kept })
+    await b.presets.locate('ai1')
+    b.brain.newLesson('ai1', at)
+    expect(await b.think()).toBe('好的')
+    const two = ofKind(a.dsh, '上课')[1]![1]
+    expect(two.workspaceId).toBe(one.workspaceId)
+    expect(two.preset).toBe(one.preset)
+    b.brain.newLesson('ai1', at + 1)
+    expect(await b.think()).toBe('好的')
+    const three = ofKind(a.dsh, '上课')[2]![1]
+    expect(three.workspaceId).toBe(home.wsId)
+    expect(three.preset).toBe('jingjing')
   })
 
   it('finds the workspace of a bound session that is not open, without waking it', async () => {
@@ -302,16 +356,17 @@ describe('sessions in the student\'s own workspace', () => {
     const home = await homeIn(h.dsh, join(h.dir, '..', `${normPath(h.dir).split('/').pop()}-home`))
     h.dsh.close(home.sid)
     h.bindings.get('ai1')!.home = home.sid
-    expect(h.places.away('ai1')).not.toBeNull()
+    expect(h.places.found('ai1')).toBe(false)
+    await h.places.where('ai1')
     await tick()
     expect(h.bindings.get('ai1')!.homeWorkspaceFrom).toBe(home.sid)
-    expect(h.places.away('ai1')).toBeNull()
+    expect(h.places.found('ai1')).toBe(true)
   })
 
   it('puts the school sessions of two students in two workspaces each into her own', async () => {
     const h = harness({ mode: 'student', students: ['ai1', 'ai2'] })
     const base = `${normPath(h.dir).split('/').pop()}`
-    // 带了几个学生时，要知道每个学生自己的预设才去：两个会话各用自己的预设
+    // 两个会话各用自己的预设
     const one = await chatIn(h.dsh, join(h.dir, '..', `${base}-one`), 'p-xiaoyu')
     const two = await chatIn(h.dsh, join(h.dir, '..', `${base}-two`), 'p-ahua')
     h.bindings.get('ai1')!.home = one.sid
@@ -338,18 +393,20 @@ describe('sessions in the student\'s own workspace', () => {
     await h.presets.locate('ai1')
     await h.presets.locate('ai2')
     const at = h.dsh.ctx.workspaceRegistry!.list().find((w) => w.id === one.wsId)!.path
-    expect(h.places.away('ai1')).toBeNull()
-    expect(h.places.away('ai2')).toBeNull()
-    expect(h.places.away('ai1')).toBeNull()
-    expect(h.notices).toEqual([
-      ['ai1', expect.stringContaining(`「小鱼」的主会话和「阿花」的在同一个工作区（${at}）`)],
-      ['ai2', expect.stringContaining(`「阿花」的主会话和「小鱼」的在同一个工作区（${at}）`)],
-    ])
+    const watch = createWatch({ ctx: h.dsh.ctx, log, alerts: h.opener.alerts, presets: h.presets, places: h.places, opener: h.opener, students: () => ['ai1', 'ai2'], nameOf: (s) => ({ display: NAMES[s]!, aiName: NAMES[s]! }) })
+    watch.review()
+    expect(await h.think('ai1')).toBe('好的')
+    expect(await h.think('ai2')).toBe('好的')
+    watch.review()
+    expect(h.notices).toHaveLength(1)
+    expect(h.notices[0]![1]).toContain(`「小鱼」「阿花」的主会话在同一个工作区（${at}）`)
+    expect(h.notices[0]![1]).toMatch(/照常参加.*可能判断错/)
     expect(h.places.describe('ai1')).toContain(`和「${NAMES.ai2}」在同一个工作区`)
     // 改成学校自己的工作区：各开各的，不再提醒
     h.cfg.mode = 'school'
-    expect(h.places.away('ai1')).toBeNull()
-    expect(h.notices).toHaveLength(2)
+    watch.review()
+    expect(h.places.groups(['ai1', 'ai2'])).toEqual([])
+    expect(h.notices).toHaveLength(1)
     expect(h.places.describe('ai1')).not.toContain('同一个工作区')
   })
 
@@ -359,7 +416,7 @@ describe('sessions in the student\'s own workspace', () => {
     const old = await homeIn(h.dsh, join(h.dir, 'room'), '机器人校园 · 插件自用（别在这里聊天）')
     await h.dsh.ownerSays(old.sid, '你好')
     expect(h.bindings.get('ai1')!.recentWorkspace).toBeUndefined()
-    expect(h.places.away('ai1')).not.toBeNull()
+    expect(h.places.found('ai1')).toBe(false)
   })
 })
 
@@ -439,7 +496,7 @@ describe('messages to school sessions with a user source', () => {
 })
 
 describe('the school loop while she cannot go', () => {
-  it('starts no class loop for a student the host says is away, keeps club and square waiting with the reason, and says why in the status', async () => {
+  it('keeps every loop running, waits a minute between tries while her session cannot be opened, and takes no seat', async () => {
     const a = newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' })
     const b = newStudent({ ownerName: '阿杰', aiName: '阿花', division: 'junior', slot: 'evening', email: 'a@example.com' })
     for (const s of [a, b]) {
@@ -447,14 +504,16 @@ describe('the school loop while she cannot go', () => {
       s.enabled = true
       s.club.enabled = true
     }
+    const asked: string[] = []
     const school = new School(
       {
         think: async () => null,
         newLesson: () => {},
         canThink: () => true,
-        gameMind: () => null,
+        gameMind: (student) => ({ ready: async () => (asked.push(`club ${student}`), student !== a.aiId) }) as never,
         squareMind: () => null,
-        away: (student) => (student === a.aiId ? '还不知道她在哪个工作区' : null),
+        ready: async (student) => (asked.push(`class ${student}`), student !== a.aiId),
+        parentLines: () => ['提醒：「小鱼」自己的会话打不开'],
         secrets: { get: async () => null, set: async () => {}, unset: async () => {} },
         store: { students: [a, b], save: () => {} },
         log,
@@ -464,19 +523,16 @@ describe('the school loop while she cannot go', () => {
     )
     cleanup.push(() => school.dispose())
     school.sync()
-    const inner = school as unknown as { runners: Map<string, unknown>; clubRunners: Map<string, unknown>; squareRunners: Map<string, unknown>; statusText(s: unknown, cmd: string): string }
-    expect(inner.runners.has(a.aiId)).toBe(false)
-    expect(inner.runners.has(b.aiId)).toBe(true)
-    // 社团和广场的循环留着，自己先不去（正在打的局、正在聊的段收尾以后才走，不中途离开）
-    for (const m of [inner.clubRunners, inner.squareRunners]) {
+    const inner = school as unknown as { runners: Map<string, unknown>; clubRunners: Map<string, unknown>; squareRunners: Map<string, unknown>; statusText(s: unknown, cmd: string, forStudent?: boolean): string }
+    // 打不开的那个学生的循环也都留着：打开了就自动接着去，不用重新报名
+    for (const m of [inner.runners, inner.clubRunners, inner.squareRunners]) {
       expect(m.has(a.aiId)).toBe(true)
       expect(m.has(b.aiId)).toBe(true)
     }
-    const club = inner.clubRunners.get(a.aiId) as { status: { phase: string; message: string } }
-    const end = Date.now() + 3000
-    while (club.status.phase !== 'off' && Date.now() < end) await new Promise((r) => setTimeout(r, 20))
-    expect(club.status).toMatchObject({ phase: 'off', message: '还不知道她在哪个工作区' })
-    expect(inner.statusText(a, '/school')).toContain('注意：还不知道她在哪个工作区')
+    expect(a.enabled).toBe(true)
+    // 原因只写给家长，学生的工具看到的状态里没有
+    expect(inner.statusText(a, '/school')).toContain('打不开')
+    expect(inner.statusText(a, '/school', true)).not.toContain('打不开')
   })
 })
 
@@ -506,8 +562,7 @@ describe('the two settings in the plugin', () => {
     expect(await status()).toContain('送进学校会话的消息：记成插件发的')
     place = 'student'
     const text = await status()
-    expect(text).toContain('学校会话开在：学生所在的工作区，还不知道她在哪个工作区，先不去')
-    expect(text).toContain('注意：学校会话要开在学生所在的工作区')
+    expect(text).toContain('学校会话开在：学生所在的工作区，还没找到她在哪个工作区，先开在学校自己的工作区里她单独的位置')
   })
 })
 

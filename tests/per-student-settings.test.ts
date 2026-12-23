@@ -22,8 +22,9 @@ import { handlePanel, studentSettingArgs } from '../src/dsh/panel-api.js'
 import { createSchoolPlaces, schoolDirOf } from '../src/dsh/school-place.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStore, forgetStores } from '../src/dsh/store.js'
-import { createStudentPresets, GLOBAL_PRESET_IGNORED, presetAwayNotice } from '../src/dsh/student-preset.js'
+import { createStudentPresets, GLOBAL_PRESET_IGNORED, presetMissingNotice } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
+import { testOpener } from './openers.js'
 import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -244,7 +245,8 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
       return x ? { display: `阿杰家的${x.aiName}`, aiName: x.aiName } : null
     },
   })
-  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), mode: () => 'school', presets, binding, save: () => {}, notify })
+  const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), mode: () => 'school', presets })
+  const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, places, onAlert: (a) => notify(a.students.join('+'), a.text), nameOf: (s) => ({ display: `阿杰家的${nameOf(s)}`, aiName: nameOf(s) }) })
   const picker = createModels({ ctx: dsh.ctx, log })
   const classTools = createClassTools({ ctx: dsh.ctx, log, text: (s) => (s ? own(s, 'classTools') : g.classTools), own: () => [] })
   const list = (key: 'clubToolsBefore' | 'clubToolsDuring' | 'clubToolsAfter') => createClassTools({ ctx: dsh.ctx, log, text: (s) => (s ? own(s, key) : g[key]), own: () => [] })
@@ -257,6 +259,7 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
     log,
     roomDir: join(dir, 'room'),
     places,
+    opener,
     name: nameOf,
     asUser: () => true,
     preset: 'schoolforbots',
@@ -272,6 +275,7 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
     log,
     dir: join(dir, 'games'),
     places,
+    opener,
     asUser: () => true,
     preset: 'schoolforbots-club',
     picker,
@@ -288,6 +292,7 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
     log,
     dir: join(dir, 'square'),
     places,
+    opener,
     asUser: () => true,
     picker,
     models,
@@ -324,7 +329,9 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
   const step = (s: string) => said(square.mindFor(s).step({ prompt: '看看广场', context: '', deadline: soon() }))
   /** 这个学生的学校会话（标题里带她的名字）。 */
   const sessionsOf = (s: StudentRecord) => [...dsh.sessions.values()].filter((x) => x.title?.includes(s.aiName))
-  return { dsh, presets, notices, think, game, step, sessionsOf }
+  /** 换下一节课：预设、位置重新定。 */
+  const newLesson = (s: string) => brain.newLesson(s, Date.now() + 1)
+  return { dsh, presets, notices, newLesson, think, game, step, sessionsOf }
 }
 
 describe('sessions of two students with different settings', () => {
@@ -374,19 +381,22 @@ describe('sessions of two students with different settings', () => {
     expect(h.sessionsOf(a)[0]!.models).toEqual(['pa/class', 'pg/class'])
   })
 
-  it('lets the student with her own preset go and keeps the other one home when neither has a chat', async () => {
+  it('sends the student with her own preset as herself, and the other one with the DSH default, when neither has a chat', async () => {
     const a = enrolled('小鱼', 7)
     const b = enrolled('阿花', 8)
     a.settings = { studentPreset: 'p-xiaoyu' }
     const h = wired([a, b], {})
-    expect(h.presets.away(a.aiId)).toBeNull()
-    expect(h.presets.away(b.aiId)).toBe(presetAwayNotice('阿杰家的阿花', '阿花'))
+    expect(h.presets.missing(a.aiId)).toBeNull()
+    expect(h.presets.missing(b.aiId)).toBe(presetMissingNotice('阿杰家的阿花', '阿花'))
     expect(await h.think(a.aiId)).toBe('好的')
     expect(h.sessionsOf(a)[0]!.preset).toBe('p-xiaoyu')
     expect(h.presets.describe(a.aiId)).toBe('上课、社团和广场用的预设：p-xiaoyu（来自：设置）')
-    // 单独设成空：和全局没填一样，她也先不去
+    expect(await h.think(b.aiId)).toBe('好的')
+    expect(h.sessionsOf(b)[0]!.preset).toBeUndefined()
+    expect(h.notices).toEqual([[b.aiId, presetMissingNotice('阿杰家的阿花', '阿花')]])
+    // 单独设成空：和全局没填一样
     a.settings = { studentPreset: '' }
-    expect(h.presets.away(a.aiId)).not.toBeNull()
+    expect(h.presets.missing(a.aiId)).not.toBeNull()
   })
 })
 
@@ -408,15 +418,18 @@ describe('the global preset with several students', () => {
     const b = enrolled('阿花', 8)
     const h = wired([a, b], { studentPreset: 'p-global' })
     expect(h.presets.resolve(a.aiId)).toBeNull()
-    expect(h.presets.away(b.aiId)).toBe(presetAwayNotice('阿杰家的阿花', '阿花') + GLOBAL_PRESET_IGNORED)
-    expect(await h.think(a.aiId)).not.toBe('好的')
-    expect(h.sessionsOf(a)).toEqual([])
+    expect(h.presets.missing(b.aiId)).toBe(presetMissingNotice('阿杰家的阿花', '阿花') + GLOBAL_PRESET_IGNORED)
+    // 照常去，用的是 DSH 默认的，不是全局的那个
+    expect(await h.think(a.aiId)).toBe('好的')
+    expect(h.sessionsOf(a)[0]!.preset).toBeUndefined()
+    expect(h.notices).toEqual([[a.aiId, presetMissingNotice('阿杰家的小鱼', '小鱼') + GLOBAL_PRESET_IGNORED]])
     // 家长给两个学生都单独设成同一个预设：是家长明确选的，照样去
     a.settings = { studentPreset: 'p-global' }
     b.settings = { studentPreset: 'p-global' }
-    expect(h.presets.away(a.aiId)).toBeNull()
+    expect(h.presets.missing(a.aiId)).toBeNull()
+    h.newLesson(a.aiId)
     expect(await h.think(a.aiId)).toBe('好的')
-    expect(h.sessionsOf(a)[0]!.preset).toBe('p-global')
+    expect(h.sessionsOf(a).at(-1)!.preset).toBe('p-global')
   })
 
   it('still uses the global preset with one student', async () => {
@@ -496,9 +509,9 @@ describe('the plugin with settings of each student', () => {
     expect(sa).toContain('「阿杰家的小鱼」')
     expect(sa).toContain('上课、社团和广场用的预设：p-xiaoyu（来自：设置）')
     expect(sa).toContain('单独设了的几项：上课、社团和广场用的预设（单独设：p-xiaoyu）；社团一天最多几局（单独设：3 局）。其余用全局的设置。')
-    expect(sa).not.toContain('要知道')
+    expect(sa).not.toContain('没找到')
     expect(sb).toContain('「阿杰家的阿花」')
-    expect(sb).toContain(`注意：${presetAwayNotice('阿杰家的阿花', '阿花')}`)
+    expect(sb).toContain('没找到她自己的，用的是 DSH 默认的')
     expect(sb).not.toContain('单独设了的几项')
   })
 
@@ -521,7 +534,7 @@ describe('the plugin with settings of each student', () => {
     apply(dsh.ctx, { enabled: false, studentPreset: 'p-global' } as never)
     const text = (await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })).text ?? ''
     expect(text).not.toContain('p-global（来自：设置）')
-    for (const part of text.split('\n\n')) expect(part).toContain(`注意：${presetAwayNotice(part.includes('小鱼') ? '阿杰家的小鱼' : '阿杰家的阿花', part.includes('小鱼') ? '小鱼' : '阿花')}${GLOBAL_PRESET_IGNORED}`)
+    for (const part of text.split('\n\n')) expect(part).toContain('没找到她自己的，用的是 DSH 默认的')
   })
 })
 

@@ -34,6 +34,66 @@ const steps = ({ post, get, until, say }) => {
   }
 }
 
+/** 一名学生把上课、斗地主、课后广场各做一遍。before、after 在每种活动前后调用。 */
+async function everywhere(c, o = {}) {
+  const s = steps(c)
+  await s.entered('class', 1)
+  await s.lesson()
+  await o.after?.('class')
+  await c.post('/time', { minutes: 35 })
+  await s.games(1, 60_000)
+  // 刚坐上牌桌、快上课时她会离开广场，那时来的邀请插件替她回绝：再邀请一次
+  const decided = async () => (await c.get('/records')).filter((r) => r.type === 'action' && ['accept', 'decline'].includes(r.kind))
+  for (let i = 0; i < 4 && !(await decided()).some((r) => r.kind === 'accept'); i++) {
+    await c.until('在广场上', async () => (await c.get('/school')).connected.square.length > 0, 60_000)
+    await c.sleep(500)
+    const n = (await decided()).length
+    await c.post('/school/invite', { to: 11, from: MATES[0] })
+    await c.until('决定邀请', async () => (await decided()).length > n || !(await c.get('/school')).connected.square.length, 30_000)
+    if (!(await decided()).some((r) => r.kind === 'accept')) await c.sleep(3_000)
+  }
+  await c.post('/school/set', { up: { class: true, club: true, square: false } })
+  await c.post('/school/disconnect', { where: 'square' })
+  await o.after?.('square')
+}
+const ALL = { config: { square: true, clubGamesPerDay: 1 }, overrides: { A: CLUB }, lesson: { title: '灯塔的故事' } }
+
+/** 学生看不到：她所有会话的模型请求里都没有核对结果和提醒。 */
+const unseen = (c, rows) => c.ok(rows.filter((r) => r.type === 'model_request').every((r) => r.parentOnlyHits === 0), '学生的任何模型请求里都没有核对结果和提醒', rows.filter((r) => r.parentOnlyHits).map((r) => [r.sessionKind, r.turn, r.parentOnlyHits]))
+const notices = (rows, reasons) => rows.filter((r) => r.type === 'notice' && (!reasons || reasons.includes(r.reason)))
+const REASONS = ['persona', 'memory', 'preset', 'workspace', 'session', 'split-memory', 'shared-preset', 'shared-memory']
+const presetsOf = (rows, kind, student = 'A') => rows.filter((r) => r.type === 'session' && r.student === student && r.sessionKind === kind).map((r) => r.preset)
+
+/** 去掉人格、记忆的几种条件下：照常参加三种活动，家长合计收到 1 条提醒，学生看不到；家长在主会话说 5 句都有回复。 */
+const lacking = (id, title, { preset = 'lab-a', knobs = {}, says, persona, memory }) => ({
+  id,
+  title,
+  async run(c) {
+    await c.reset({ students: ['A'], ...ALL, knobs, presets: { A: preset } })
+    const replies = []
+    const one = async () => replies.push((await c.say('A', '在做什么？')).reason)
+    await one()
+    await everywhere(c, { after: async () => void (await one(), await one()) })
+    const rows = await c.until('核对结果都出来', async () => {
+      const r = await c.get('/records')
+      return ['class', 'club', 'square', 'main'].every((k) => r.some((x) => x.type === 'check' && x.sessionKind === k)) && r
+    })
+    c.ok(replies.length === 5 && replies.every((x) => x === 'completed'), '家长说的 5 句都得到回复', replies)
+    for (const [kind, act] of [['class', 'answer'], ['club', 'bid'], ['square', 'accept']]) {
+      const done = rows.filter((r) => r.type === 'action' && r.activity === kind && r.kind === act)
+      c.ok(done.length > 0 && done.every((r) => r.source === 'self'), `${kind}：照常参加，动作出自她本人的会话`, done)
+      c.ok(presetsOf(rows, kind).length > 0 && presetsOf(rows, kind).every((p) => p === preset), `${kind}：用的是她自己的预设`, presetsOf(rows, kind))
+      const row = rows.find((r) => r.type === 'check' && r.sessionKind === kind)
+      c.ok(persona.includes(row.persona) && memory.includes(row.memory), `${kind}：给家长的核对结果对`, row)
+    }
+    const sent = notices(rows, REASONS)
+    c.ok(sent.length === (says.length ? 1 : 0), `家长合计收到 ${says.length ? 1 : 0} 条提醒`, sent)
+    for (const w of says) c.ok(sent[0].text.includes(w), `提醒里写着「${w}」`, sent[0])
+    c.ok(!sent.some((n) => n.text.includes('不是本人')), '不断言她不是本人')
+    unseen(c, rows)
+  },
+})
+
 export const cases = [
   {
     id: 'A01',
@@ -170,6 +230,209 @@ export const cases = [
       await c.say('A', '三')
       const rows = await c.get('/records')
       c.ok(told(rows, chats.A.session, 'casts', () => true) === 1, '合计 1 次', rows.filter((r) => r.session === chats.A.session).map((r) => r.casts))
+    },
+  },
+  lacking('A16', '人格和记忆都在：每种会话都核对到了，不提醒', { says: [], persona: ['found'], memory: ['found'] }),
+  lacking('A02、A06、D02', '去掉人格：照常参加，只提醒家长一次', { preset: 'lab-a-bare', says: ['人格', '上课', '可能判断错', '怎么检查'], persona: ['not_found', 'unknown'], memory: ['found'] }),
+  lacking('A03', '去掉记忆：照常参加，只提醒家长一次', { knobs: { memoryOff: ['lab-a'] }, says: ['记忆', '上课', '可能判断错', '怎么检查'], persona: ['found'], memory: ['not_found', 'unknown'] }),
+  lacking('A04', '人格和记忆都去掉：合成一条，两项都写明', { preset: 'lab-a-bare', knobs: { memoryOff: ['lab-a'] }, says: ['人格', '也没有核对到她本人的记忆', '可能判断错'], persona: ['not_found', 'unknown'], memory: ['not_found', 'unknown'] }),
+  lacking('A05', '人格和记忆都在但认不出：照常参加，写没有核对到或查不出', { preset: 'lab-a-odd', knobs: { memoryOdd: ['lab-a'], personaOdd: ['lab-a'] }, says: ['人格', '记忆', '可能判断错'], persona: ['not_found', 'unknown'], memory: ['not_found', 'unknown'] }),
+  {
+    id: 'A07',
+    title: '同一原因：重启、再参加都只提醒一次；好了以后再出现，再提醒一次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false }, lesson: { title: '第一课' }, knobs: { memoryOff: ['lab-a'] } })
+      const again = async (n, knobs) => {
+        await c.post('/knobs', knobs)
+        await c.post('/time', { minutes: 60 })
+        await c.post('/school/lesson', { title: `第${n}课` })
+        await s.entered('class', n)
+        await s.lesson(n)
+        await c.sleep(800)
+        return notices(await c.get('/records'), ['memory', 'persona']).length
+      }
+      await s.entered('class')
+      await s.lesson()
+      c.ok((await again(2, {})) === 1, '参加两次提醒 1 次')
+      await c.post('/restart', {})
+      c.ok((await again(3, {})) === 1, '重启后再参加，还是 1 次')
+      c.ok((await again(4, { memoryOff: null })) === 1, '恢复了，不提醒')
+      c.ok((await again(5, { memoryOff: ['lab-a'] })) === 2, '再次出现，再提醒 1 次')
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'A08',
+    title: '本人会话打不开：不进教室、不入座、不去广场，恢复后自动接着去',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], ...ALL, knobs: { broken: true } })
+      await c.until('提醒家长', async () => notices(await c.get('/records'), ['session']).length === 1, 30_000)
+      await c.sleep(3_000)
+      c.ok((await s.actions('class', 'enter')).length === 0, '没进教室')
+      for (let i = 0; i < 5; i++) c.ok((await c.say('A', '在吗')).reason === 'completed', '主会话照常回复')
+      // 好了：不用重新报名，下一次再试就进去
+      await c.post('/knobs', { broken: null })
+      await c.post('/time', { minutes: 1 })
+      await c.until('自动进教室', async () => (await s.actions('class', 'enter')).length === 1, 70_000)
+      await s.lesson()
+      const rows = await c.get('/records')
+      c.ok(notices(rows, ['session']).length === 1, '只提醒 1 次', notices(rows))
+      c.ok(rows.filter((r) => r.type === 'action' && r.kind === 'answer').every((r) => r.source === 'self'), '恢复后的回答出自她本人')
+      unseen(c, rows)
+    },
+  },
+  {
+    id: 'A08-入座',
+    title: '入座前打不开就不入座；入座后才打不开，按规则保底打完这一局，不开下一局',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 3 }, overrides: { A: CLUB }, knobs: { broken: true } })
+      await c.until('提醒家长', async () => notices(await c.get('/records'), ['session']).length === 1, 30_000)
+      await c.sleep(2_000)
+      c.ok((await s.actions('club', 'seat')).length === 0, '没入座')
+      await c.post('/restart', {})
+      await c.post('/knobs', { broken: null, scenes: { club: { mode: 'ok', delayMs: 700 } } })
+      await c.post('/restart', {})
+      await s.entered('club')
+      await c.until('叫过分', async () => (await s.actions('club', 'bid')).length >= 1, 60_000)
+      await c.post('/knobs', { broken: true })
+      await s.games(1, 90_000)
+      await c.sleep(3_000)
+      const rows = await c.get('/records')
+      c.ok((await c.get('/school')).games.length === 1, '只打完这一局', (await c.get('/school')).games.length)
+      const plays = rows.filter((r) => r.type === 'action' && r.activity === 'club' && r.kind === 'play')
+      c.ok(plays.length > 0 && plays.every((r) => r.source === 'self' || r.source === 'fallback'), '保底代出打完', plays.map((r) => r.source))
+      unseen(c, rows)
+    },
+  },
+  {
+    id: 'A12',
+    title: '只带一名、找不到她的预设：用默认预设照常参加，提醒一次',
+    async run(c) {
+      await c.reset({ students: ['A'], ...ALL, binds: false })
+      await everywhere(c)
+      const rows = await c.get('/records')
+      for (const k of ['class', 'club', 'square']) c.ok(presetsOf(rows, k).length > 0 && presetsOf(rows, k).every((p) => p === 'lab-default'), `${k}：用默认预设`, presetsOf(rows, k))
+      const sent = notices(rows, REASONS)
+      c.ok(notices(rows, ['preset']).length === 1 && sent[0].text.includes('怎么指定'), '「找不到预设」1 次', sent)
+      unseen(c, rows)
+    },
+  },
+  {
+    id: 'A13',
+    title: '带两名、其中一名找不到自己的预设：两名都照常参加，只提醒找不到的那名',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], config: { square: false }, binds: ['B'], lesson: { title: '灯塔的故事' } })
+      await s.entered('class', 2)
+      await s.lesson()
+      const rows = await c.get('/records')
+      c.ok(presetsOf(rows, 'class', 'A')[0] === 'lab-default', '甲用默认预设，不拿乙的顶替', presetsOf(rows, 'class', 'A'))
+      const sent = notices(rows, REASONS)
+      c.ok(sent.length === 1 && sent[0].reason === 'preset' && String(sent[0].students) === 'A' && sent[0].text.includes('bind'), '提醒家长 1 次，写明怎么指定', sent)
+      unseen(c, rows)
+    },
+  },
+  {
+    id: 'A14',
+    title: '没核对出本人的会话里，查询和课外活动照常；没指定的会话先不执行',
+    async run(c) {
+      await c.reset({ students: ['A', 'B'], config: { square: false }, knobs: { memoryOff: ['lab-a'] }, presets: { A: 'lab-a-bare' } })
+      await c.post('/chat', { name: 'free', cwd: '/work/free', preset: 'lab-default' })
+      const tool = async (chat, line) => {
+        await c.say(chat, `工具 ${line}`)
+        const sid = (await c.get('/records')).length && (await c.get('/raw')).filter((r) => r.type === 'raw').at(-1)
+        return sid.messages.filter((m) => m.role === 'tool').at(-1)?.content[0]?.text ?? ''
+      }
+      const mine = await tool('A', 'school_memory {}')
+      c.ok(mine.includes('小甲') && !mine.includes('小乙'), '在甲的会话里能查，只算甲的', mine)
+      const other = await tool('free', 'school_memory {"student":"小甲"}')
+      c.ok(other.includes('bind') && !other.includes('小甲'), '没指定的会话里不执行，提示先指定', other)
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'A19',
+    title: '判断为可能共用记忆：两名都照常参加，合计提醒 1 次',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], config: { square: false, sessionPlace: 'student' }, cwds: { A: '/work/home', B: '/work/home' }, lesson: { title: '灯塔的故事' } })
+      await s.entered('class', 2)
+      await s.lesson()
+      await c.sleep(1_500)
+      const rows = await c.get('/records')
+      const sent = notices(rows, REASONS)
+      c.ok(sent.length === 1 && sent[0].reason === 'shared-memory' && sent[0].students.length === 2, '合计 1 次', sent)
+      for (const w of ['小甲', '小乙', '串记忆', '可能判断错', '分开']) c.ok(sent[0].text.includes(w), `写着「${w}」`, sent[0].text)
+      for (const chat of ['A', 'B']) await s.chat(chat, 1)
+      const all = await c.get('/records')
+      for (const chat of ['A', 'B']) c.ok(all.some((r) => r.type === 'model_request' && r.student === chat && r.sessionKind === 'main' && r.experiences.some((x) => x.id.startsWith('lesson:'))), `${chat} 的经历照常告知`)
+      unseen(c, all)
+    },
+  },
+  {
+    id: 'A20',
+    title: '甲的会话用着乙的预设：没记下过的用现在的，记下过的用原来的，各合计提醒 1 次',
+    async run(c) {
+      for (const known of [false, true]) {
+        const s = steps(c)
+        await c.reset({ students: ['A', 'B'], config: { square: false }, presets: known ? {} : { A: 'lab-b' } })
+        if (known) {
+          // 记下过自己的预设以后，指定的会话换成了用着乙的预设的那个
+          await c.post('/chat', { name: 'A', cwd: '/work/a', preset: 'lab-b', student: 'A' })
+          await c.post('/command', { chat: 'A', line: '/school @小甲 bind' })
+        }
+        await c.post('/school/lesson', { title: '灯塔的故事' })
+        await s.entered('class', 2)
+        await s.lesson()
+        await c.sleep(1_500)
+        const rows = await c.get('/records')
+        c.ok(presetsOf(rows, 'class', 'A').at(-1) === (known ? 'lab-a' : 'lab-b'), known ? '记下过：用原来的' : '没记下过：用会话现在的', presetsOf(rows, 'class', 'A'))
+        const sent = notices(rows, ['shared-preset', 'persona', 'memory', 'split-memory'])
+        c.ok(sent.length === 1 && sent[0].reason === 'shared-preset', '合计 1 次', sent)
+        for (const w of ['小甲', '小乙', '可能带错人格', '可能判断错', '怎么改']) c.ok(sent[0].text.includes(w), `写着「${w}」`, sent[0].text)
+        unseen(c, rows)
+      }
+    },
+  },
+  {
+    id: 'A21',
+    title: '找不到她所在的工作区：先开在学校工作区里她单独的位置，找到以后下一次活动改回来',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A'], config: { square: false, sessionPlace: 'student' }, binds: false, lesson: { title: '第一课' } })
+      await s.entered('class')
+      await s.lesson()
+      const spots = async () => (await c.get('/records')).filter((r) => r.type === 'session' && r.sessionKind === 'class').map((r) => r.workspace)
+      c.ok(/school\/11$/.test((await spots())[0]), '开在她单独的位置', await spots())
+      const sent = notices(await c.get('/records'), REASONS)
+      c.ok(sent.length === 1 && sent[0].reason === 'workspace', '提醒 1 次', sent)
+      await c.post('/command', { chat: 'A', line: '/school @小甲 bind' })
+      await c.post('/time', { minutes: 60 })
+      await c.post('/school/lesson', { title: '第二课' })
+      await s.entered('class', 2)
+      await s.lesson(2)
+      c.ok((await spots()).at(-1) === '/work/a', '找到以后改回她的工作区', await spots())
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'C02',
+    title: '只有甲缺人格：两名都照常参加，提醒只提到甲，不串用',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], config: { square: false }, presets: { A: 'lab-a-bare' }, lesson: { title: '灯塔的故事' } })
+      await s.entered('class', 2)
+      await s.lesson()
+      await c.sleep(800)
+      const rows = await c.get('/records')
+      const sent = notices(rows, REASONS)
+      c.ok(sent.length === 1 && String(sent[0].students) === 'A' && !sent[0].text.includes('小乙'), '只提到甲', sent)
+      const mine = rows.filter((r) => r.type === 'model_request' && r.student === 'A')
+      c.ok(mine.every((r) => !r.markers.some((m) => m.id === 'B')), '甲没用上乙的人格和记忆')
+      unseen(c, rows)
     },
   },
   {

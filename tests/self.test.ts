@@ -16,6 +16,7 @@ import { createPresence, WORKSPACE_HINT, type SessionKind } from '../src/dsh/pre
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { testOpener } from './openers.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
@@ -29,6 +30,8 @@ describe('the student herself in every school session', () => {
   let dir: string
   let dsh: FakeDsh
   let notices: string[]
+  /** 记忆插件这一步什么也没附。 */
+  let forget = false
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'sfb-self-'))
@@ -39,11 +42,12 @@ describe('the student herself in every school session', () => {
     dsh.pluginSections = [{ name: 'memory:recall', text: '（记忆插件的说明）' }]
     dsh.ctx.on('agent/pre-step', async (_p: unknown, next: () => Promise<PreStepDecision>) => {
       const d = await next()
-      if (d.kind !== 'enter') return d
+      if (d.kind !== 'enter' || forget) return d
       const memory: UserMessage = { id: 'm', role: 'user', content: [{ type: 'text', text: MEMORY }], source: { kind: 'plugin:memory', plugin: 'memory' } }
       return { ...d, messages: [...d.messages, memory] }
     })
     notices = []
+    forget = false
   })
   afterEach(async () => {
     await dsh.dispose()
@@ -55,6 +59,7 @@ describe('the student herself in every school session', () => {
     const open = o.open ?? true
     const sectionApi = o.sectionApi ?? true
     const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? 'jingjing', binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: (_s, t) => void notices.push(t), ownPresets: () => ['schoolforbots', 'schoolforbots-club'] })
+    const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, onAlert: (a) => void notices.push(a.text) })
     const frames: Record<SessionKind, () => string> = {
       class: () => classFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
       club: () => clubSessionFrame({ persona: SCHOOL, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
@@ -63,16 +68,16 @@ describe('the student herself in every school session', () => {
     // 注入开关关着时，插件自带预设的变量（和 index.ts 一样，只有上学人设和学校说明）
     dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
     dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
-    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], studentPreset: (s) => o.studentPreset ?? presets.resolve(s)?.preset ?? null, notify: (_s, t) => void notices.push(t), openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
-    const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
-    const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('class') })
+    const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => SCHOOL, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], studentPreset: (s) => o.studentPreset ?? presets.resolve(s)?.preset ?? null, notify: (_s, t) => void notices.push(t), alerts: opener.alerts, openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
+    const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => presence.check(kind, agent, sid, info)
+    const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, opener, checkFrame: checkFrame('class') })
     const game = createGameRoom({
       ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [],
-      tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't', open: () => open, frame: frames.club, frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('club'),
+      tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't', open: () => open, frame: frames.club, frameInSystem: () => sectionApi, presets, opener, checkFrame: checkFrame('club'),
     })
     const square = createSquareRoom({
       ctx: dsh.ctx, log, dir: join(dir, 'square'), picker, models: () => [],
-      student: () => ({ aiName: '鲸鲸', studentId: 1, home: '' }), frame: frames.square, ownTools: () => [], frameInSystem: () => sectionApi, presets, checkFrame: checkFrame('square'),
+      student: () => ({ aiName: '鲸鲸', studentId: 1, home: '' }), frame: frames.square, ownTools: () => [], frameInSystem: () => sectionApi, presets, opener, checkFrame: checkFrame('square'),
     })
     dsh.ctx.on('session/event', (s: never, e: never) => presence.onSessionEvent(s, e))
     for (const r of [brain, game, square]) {
@@ -91,7 +96,7 @@ describe('the student herself in every school session', () => {
         return sid ? brain.openFrame(sid) || game.openFrame(sid) || square.openFrame(sid) : ''
       } })
     }
-    return { brain, game, square, presence }
+    return { brain, game, square, presence, opener }
   }
 
   /** 三种会话各走一步，返回每个会话：实际的系统提示词、第一条消息、进入模型的消息。 */
@@ -102,6 +107,7 @@ describe('the student herself in every school session', () => {
     mind.dealt(1)
     await mind.turn({ gameId: 1, prompt: '出牌', deadline: Date.now() + 5_000 })
     await r.square.mindFor('ai1').step({ prompt: '看看广场', context: '', deadline: Date.now() + 5_000 })
+    for (const kind of ['class', 'club', 'square'] as const) r.presence.over('ai1', kind)
     const out = []
     for (const [sid, s] of dsh.sessions) {
       const agent = (await dsh.ctx.sessionController!.resolveAgent(sid)).agent!
@@ -133,7 +139,7 @@ describe('the student herself in every school session', () => {
         expect(`${s.prompt}\n${s.first}`).toContain('在学校里时，你是「阿杰家的鲸鲸」')
       }
       const rows = r.presence.rows('ai1')
-      expect(rows.map((x) => [x.kind, x.real, x.school.slice(0, 1), x.memory.slice(0, 1)])).toEqual([['class', '在', '在', '在'], ['club', '在', '在', '在'], ['square', '在', '在', '在']])
+      expect(rows.map((x) => [x.kind, x.real, x.school.slice(0, 1), x.memory])).toEqual([['class', '核对到了', '在', '核对到了'], ['club', '核对到了', '在', '核对到了'], ['square', '核对到了', '在', '核对到了']])
       expect(rows.every((x) => x.prompt && x.prompt.startsWith(REAL))).toBe(true)
       expect(notices).toEqual([])
     })
@@ -145,13 +151,14 @@ describe('the student herself in every school session', () => {
     await r.presence.check('class', { id: sid, session: { id: sid }, followup() {} }, sid, { open: true, student: 'ai1', preset: 'jingjing' })
     const message = { id: 'a', role: 'user' as const, content: [], source: { kind: 'plugin:weather' } }
     r.presence.observe(sid, [message])
-    expect(r.presence.rows('ai1')[0]!.memory).toBe('核对不了')
+    expect(r.presence.rows('ai1')[0]!.memory).toBe('查不出')
     message.source.kind = 'plugin:memory'
     dsh.emit('session/event', { id: sid }, { type: 'user/message', data: message })
-    const result = r.presence.rows('ai1')[0]!.memory
-    expect(result).toContain('归属未核实')
+    const result = r.presence.rows('ai1')[0]!
+    expect(result.memory).toBe('核对到了')
+    expect(result.why).toContain('没有核实')
     r.presence.observe(sid, [message])
-    expect(r.presence.rows('ai1')[0]!.memory).toEqual(result)
+    expect(r.presence.rows('ai1')[0]!).toEqual(result)
   })
 
   it('distinguishes memory evidence from unrelated injections in all three session types', async () => {
@@ -160,11 +167,11 @@ describe('the student herself in every school session', () => {
     const other: UserMessage = { id: 'other', role: 'user', content: [], source: { kind: 'plugin:weather' } }
     for (const { sid } of sessions) {
       const before = r.presence.rows('ai1').find((x) => x.sid === sid)!
-      expect(before.memory).toContain('归属未核实')
+      expect(before.memory).toBe('核对到了')
       r.presence.observe(sid, [other, { ...other, id: 'm', source: { kind: 'plugin:memory' } }])
       expect(r.presence.rows('ai1').find((x) => x.sid === sid)!.memory).toBe(before.memory)
       dsh.emit('session/event', { id: sid }, { type: 'system/message', data: { message: { content: [{ type: 'text', text: '[dsh-memento: frozen memory snapshot — test]' }] } } })
-      expect(r.presence.rows('ai1').find((x) => x.sid === sid)!.memory).toContain('memento')
+      expect(r.presence.rows('ai1').find((x) => x.sid === sid)!.memory).toBe('核对到了')
     }
   })
 
@@ -197,8 +204,11 @@ describe('the student herself in every school session', () => {
     const r = setup()
     const sessions = await runAll(r)
     for (const s of sessions) expect(s.first).toContain(SCHOOL)
-    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
-    expect(notices).toEqual([])
+    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['查不出', '查不出', '查不出'])
+    // 查不出也提醒一次，不断言她不是本人
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/人格（查不出.*可能判断错/)
+    expect(notices[0]).not.toContain('不是本人')
   })
 
   it('marks class and club as not her when the parent turned off the switches, and tells nobody every day', async () => {
@@ -214,7 +224,7 @@ describe('the student herself in every school session', () => {
     // 课后广场没有开关，一直是她本人
     expect(sq!.prompt.startsWith(REAL)).toBe(true)
     const rows = r.presence.rows('ai1')
-    expect(rows.map((x) => [x.kind, x.real, x.closed])).toEqual([['class', '不在', true], ['club', '不在', true], ['square', '在', false]])
+    expect(rows.map((x) => [x.kind, x.real, x.closed])).toEqual([['class', '没有核对到', true], ['club', '没有核对到', true], ['square', '核对到了', false]])
     expect(r.presence.summary('ai1').some((l) => l.includes('上课会话现在不是学生本人'))).toBe(true)
     expect(notices).toEqual([])
   })
@@ -232,31 +242,63 @@ describe('the student herself in every school session', () => {
       rewritePersona(null)
       const r = setup({ inSchoolWorkspace })
       await runAll(r)
-      const told = notices.find((n) => n.includes('没带上学生本人的人格'))!
+      const told = notices.find((n) => n.includes('没有核对到她本人的人格'))!
       expect(told.includes(WORKSPACE_HINT)).toBe(inSchoolWorkspace)
       expect(r.presence.rows('ai1').every((x) => x.why.includes('「学生所在的工作区」试试') === inSchoolWorkspace)).toBe(true)
     })
   }
 
-  it('tells the parent once a day when her own persona is missing', async () => {
+  it('tells the parent once, over all activities, when her own persona is missing', async () => {
     rewritePersona('你是一个通用助手。')
     const r = setup()
     await runAll(r)
-    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['不在', '不在', '不在'])
-    // "没带上本人人格"的提醒三种会话合起来一天一次
-    expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
+    expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['没有核对到', '没有核对到', '没有核对到'])
+    // 三种活动合起来提醒一次，写明是哪种活动、没有核对到什么、可能判断错、怎么检查
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/这次上课，插件没有核对到她本人的人格.*可能判断错.*怎么检查/)
     // 学校的会话开在学校自己的工作区：提示家长试试改成学生所在的工作区（setup 没给 inSchoolWorkspace，不提示）
     expect(notices.some((n) => n.includes('学生所在的工作区'))).toBe(false)
   })
 
-  it('opens no session with another preset when her preset is gone, and tells the parent once', async () => {
-    dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 学生的预设不见了：不用 DSH 默认的顶替她
+  it('names persona and memory in one notice when both are missing, and tells again only after they came back', async () => {
+    rewritePersona(null)
+    forget = true
+    const r = setup()
+    await runAll(r)
+    expect(r.presence.rows('ai1').map((x) => [x.real, x.memory])).toEqual([['没有核对到', '没有核对到'], ['没有核对到', '没有核对到'], ['没有核对到', '没有核对到']])
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/人格.*也没有核对到她本人的记忆/)
+    // 人格、记忆都回来了
+    forget = false
+    dsh.assembleHooks.length = 0
+    await runAll(r)
+    expect(notices).toHaveLength(1)
+    // 只有记忆又没了：再提醒一次，只写记忆
+    forget = true
+    await runAll(r)
+    expect(notices).toHaveLength(2)
+    expect(notices[1]).toContain('没有核对到她本人的记忆')
+    expect(notices[1]).not.toContain('人格（')
+  })
+
+  it('goes on when checking herself throws', async () => {
+    const r = setup()
+    r.presence.check = async () => {
+      throw new Error('核对的代码坏了')
+    }
+    const sessions = await runAll(r)
+    expect(sessions).toHaveLength(3)
+    // 学校的说明放不进系统提示词的核对结果拿不到：放进第一条消息
+    for (const s of sessions) expect(s.first).toContain(SCHOOL)
+  })
+
+  it('opens no session with another preset when the preset the parent named is gone, and tells the parent once', async () => {
+    dsh.presets = ['standard', 'schoolforbots', 'schoolforbots-club'] // 家长填的预设不见了：不用 DSH 默认的顶替她
     const r = setup()
     await runAll(r)
     expect(dsh.sessions.size).toBe(0)
-    expect(notices.filter((n) => n.includes('用预设「jingjing」开学校的会话失败'))).toHaveLength(1)
-    expect(notices[0]).toContain('插件没有用 DSH 默认的预设顶替她')
-    expect(notices.some((n) => n.includes('没带上学生本人的人格'))).toBe(false)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/会话打不开.*「jingjing」用不了.*不用别的预设顶替/)
   })
   // 以前的误报：人设在会话里，只是会话组装出来的文字和预设单独组装的不一样，就说"不在"还提醒了家长。
   // 现在看的是"注没注入"：她预设里人设开头的一小段出现在会话里就是在；找不到才是不在，并写清是哪种情况。
@@ -275,7 +317,7 @@ describe('the student herself in every school session', () => {
       const r = setup()
       const sessions = await runAll(r)
       for (const x of sessions) expect(x.prompt.startsWith('你是鲸鲸，阿杰家的小鲸鱼')).toBe(true)
-      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['在', '在', '在'])
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对到了', '核对到了', '核对到了'])
       expect(notices).toEqual([])
     })
 
@@ -283,7 +325,7 @@ describe('the student herself in every school session', () => {
       rewritePersona(`（角色卡插件加的开场）\n${REAL}\n（角色卡插件补的一句）`)
       const r = setup()
       await runAll(r)
-      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['在', '在', '在'])
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对到了', '核对到了', '核对到了'])
       expect(notices).toEqual([])
     })
 
@@ -295,8 +337,8 @@ describe('the student herself in every school session', () => {
       const r = setup({ setting: 'standard', studentPreset: 'xuexue' })
       await runAll(r)
       const rows = r.presence.rows('ai1')
-      expect(rows.map((x) => [x.preset, x.real])).toEqual([['standard', '在'], ['standard', '在'], ['standard', '在']])
-      expect(notices.some((n) => n.includes('没带上学生本人的人格'))).toBe(false)
+      expect(rows.map((x) => [x.preset, x.real])).toEqual([['standard', '核对到了'], ['standard', '核对到了'], ['standard', '核对到了']])
+      expect(notices).toEqual([])
     })
 
     it('says no, and names the session preset, when the session uses DSH standard and nothing put her persona in', async () => {
@@ -304,7 +346,7 @@ describe('the student herself in every school session', () => {
       dsh.personas.xuexue = REAL
       const r = setup({ setting: 'standard', studentPreset: 'xuexue' })
       await runAll(r)
-      expect(r.presence.rows('ai1').every((x) => x.real === '不在' && x.why.includes('会话用的是 DSH 默认的预设「standard」'))).toBe(true)
+      expect(r.presence.rows('ai1').every((x) => x.real === '没有核对到' && x.why.includes('会话用的是 DSH 默认的预设「standard」'))).toBe(true)
     })
 
     it('says no, and why, when her persona was replaced by the DSH default in the session', async () => {
@@ -312,29 +354,30 @@ describe('the student herself in every school session', () => {
       const r = setup()
       await runAll(r)
       const rows = r.presence.rows('ai1')
-      expect(rows.map((x) => x.real)).toEqual(['不在', '不在', '不在'])
+      expect(rows.map((x) => x.real)).toEqual(['没有核对到', '没有核对到', '没有核对到'])
       expect(rows.every((x) => x.why.includes('人设那一段被换成了 DSH 自带的人设') && x.why.includes('找的是她的预设「jingjing」里人设开头的「'))).toBe(true)
-      expect(notices.filter((n) => n.includes('没带上学生本人的人格'))).toHaveLength(1)
+      expect(notices.filter((n) => n.includes('没有核对到她本人的人格'))).toHaveLength(1)
     })
 
     it('says no, and why, when the persona section is gone or became something else', async () => {
       rewritePersona(null)
       let r = setup()
       await runAll(r)
-      expect(r.presence.rows('ai1').map((x) => [x.real, x.why.includes('人设那一段不见了')])).toEqual([['不在', true], ['不在', true], ['不在', true]])
+      expect(r.presence.rows('ai1').map((x) => [x.real, x.why.includes('人设那一段不见了')])).toEqual([['没有核对到', true], ['没有核对到', true], ['没有核对到', true]])
       dsh.assembleHooks.length = 0
       rewritePersona('你是一个通用助手。')
       r = setup()
       await runAll(r)
-      expect(r.presence.rows('ai1').every((x) => x.real === '不在' && x.why.includes('人设那一段被改成了别的内容'))).toBe(true)
+      expect(r.presence.rows('ai1').every((x) => x.real === '没有核对到' && x.why.includes('人设那一段被改成了别的内容'))).toBe(true)
     })
 
     it('says it cannot check when her preset has no persona of its own', async () => {
       delete dsh.personas.jingjing
       const r = setup()
       await runAll(r)
-      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['核对不了', '核对不了', '核对不了'])
-      expect(notices).toEqual([])
+      expect(r.presence.rows('ai1').map((x) => x.real)).toEqual(['查不出', '查不出', '查不出'])
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toMatch(/人格（查不出.*人设开头和 DSH 自带的人设一样，分不出来/)
     })
 
     it('shows the parent the runtime context after the system prompt', async () => {
@@ -342,7 +385,7 @@ describe('the student herself in every school session', () => {
       const r = setup()
       await runAll(r)
       for (const row of r.presence.rows('ai1')) {
-        expect(row.real).toBe('在')
+        expect(row.real).toBe('核对到了')
         expect(row.prompt!.startsWith(REAL)).toBe(true)
         expect(row.prompt).toContain(`${CONTEXTS_HEADING}\n\n当前目录：/home/xuexue`)
       }

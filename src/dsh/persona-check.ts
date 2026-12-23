@@ -14,7 +14,7 @@
 // - 在：找到了。
 // - 不在（会提醒家长，只给家长看）：找不到；原因写清是哪种情况（会话用了 DSH 默认的预设、插件自带的预设、别的预设，
 //   或者用了她的预设但人设那一段不见了、被换成 DSH 自带的、被改成别的），方便家长反馈时排查。
-// - 核对不了（不提醒，原因写给家长）：不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样）；读不到。
+// - 查不出（不提醒，原因写给家长）：不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样）；读不到。
 // 会话用的是哪个预设不决定结果：她的人格也可能是别的插件注入的。
 import { service, type Agent, type DshContext } from './host.js'
 import { DSH_STANDARD_PRESET, SCHOOL_FRAME_SECTION } from './student-preset.js'
@@ -160,6 +160,8 @@ export interface PresenceInput {
   messageFrame?: string
   /** 插件自己的预设：不算学生自己的。 */
   ownPresets?: string[]
+  /** 会话正用着别的学生的预设：核对到的可能是别人的，人格只能写查不出。 */
+  borrowed?: boolean
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
   studentPreset?: string | null
 }
@@ -193,7 +195,7 @@ function notFoundWhy(preset: string | null, ref: string, own: string[], session:
  * 固定的检查：给定一个插件开的会话，读出它实际组装好的系统提示词，看学生本人的真实人格和上学人设在不在。
  * - 真实人格：看的是“注没注入”，不是“一不一样”。拿学生自己的预设里人设开头的一小段（featureOf），
  *   去会话的系统提示词和运行时上下文里找：找到了是在；找不到是不在，写明是哪种情况，给家长反馈、给我们排查；
- *   不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样、读不到）是核对不了。
+ *   不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样、读不到）是查不出。
  *   会话用的是哪个预设只写进原因，不决定结果：她的人格也可能是别的插件注入的。
  * - 上学人设：/school persona 的文字在系统提示词里；系统提示词里放不进、改放在第一条消息里的也算在。
  */
@@ -222,22 +224,25 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   if (!session || prompt === null) {
     real = 'unknown'
     why.push('读不到这个会话组装好的系统提示词')
+  } else if (i.borrowed) {
+    real = 'unknown'
+    why.push('这个会话用的是别的学生的预设，分不出人格是谁的')
   } else if (!ref) {
     real = 'unknown'
-    why.push('不知道学生自己的预设是哪个（设置「上课、社团和广场用的预设」没填，也没见过她自己的会话用的预设），不知道她的人设长什么样，核对不了；请在面板里看系统提示词')
+    why.push('不知道学生自己的预设是哪个（设置「上课、社团和广场用的预设」没填，也没见过她自己的会话用的预设），不知道她的人设长什么样，查不出；请在面板里看系统提示词')
   } else {
     const mine = await presetPrompt(i.ctx, ref)
     const base = await globalPersona(i.ctx)
     const feature = mine ? featureOf(mine.persona) : null
     if (!mine) {
       real = 'unknown'
-      why.push(`读不到学生的预设「${ref}」，不知道她的人设长什么样，核对不了；请在面板里看系统提示词`)
+      why.push(`读不到学生的预设「${ref}」，不知道她的人设长什么样，查不出；请在面板里看系统提示词`)
     } else if (!feature) {
       real = 'unknown'
-      why.push(`学生的预设「${ref}」没有写自己的人设（或者人设开头只有变量），核对不了；请在面板里看系统提示词`)
+      why.push(`学生的预设「${ref}」没有写自己的人设（或者人设开头只有变量），查不出；请在面板里看系统提示词`)
     } else if (base !== null && normalize(base).includes(feature)) {
       real = 'unknown'
-      why.push(`学生的预设「${ref}」的人设开头和 DSH 自带的人设一样，分不出来，核对不了；请在面板里看系统提示词`)
+      why.push(`学生的预设「${ref}」的人设开头和 DSH 自带的人设一样，分不出来，查不出；请在面板里看系统提示词`)
     } else if (normalize(prompt).includes(feature)) {
       real = 'yes'
     } else {
@@ -259,5 +264,5 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   return { preset, real, school, why: why.join('；'), prompt, inMessage }
 }
 
-export const REAL_TEXT: Record<RealPersona, string> = { yes: '在', no: '不在', unknown: '核对不了' }
+export const REAL_TEXT: Record<RealPersona, string> = { yes: '核对到了', no: '没有核对到', unknown: '查不出' }
 export const SCHOOL_TEXT: Record<SchoolPersona, string> = { yes: '在', no: '不在', unwritten: '没写' }

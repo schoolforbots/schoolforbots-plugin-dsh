@@ -217,6 +217,8 @@ export interface PanelOverview {
     /** 家长给这个学生单独设的几项（没有的项用全局的）。 */
     settings: StudentSettings
   }[]
+  /** 发给家长的提醒，新的在前；几个学生共用的问题只有一条。 */
+  notices: { at: number; reason: string; students: string[]; text: string }[]
   /** 面板上下拉框的选项。 */
   options: {
     divisions: { id: string; label: string }[]
@@ -389,15 +391,9 @@ export class School {
     this.host.log.info(text)
   }
 
-  /** 宿主告诉机器人的主人的事（比如课上 AI 连续说不出话）。 */
-  trouble(aiId: string, text: string): void {
-    const s = this.students.find((x) => x.aiId === aiId)
-    if (s) this.alert(s, text)
-  }
-
   /**
-   * 只给家长看的诊断（学生本人在不在、预设和工作区的设置问题）：写日志，记进日记，只在 /school 状态、面板和 /school today 里出现，
-   * 不进学生的备注和工具（学生不会读到“会话里没带上她本人的人格”这类话）。
+   * 只给家长看的诊断（模型出错、工具设置、换了预设……）：写日志，记进日记，只在 /school 状态、面板和 /school today 里出现，
+   * 不进学生的备注和工具（学生不会读到这类话；会反复出现的问题走 alerts.ts，按原因去重）。
    */
   parentNotice(aiId: string, text: string): void {
     const s = this.students.find((x) => x.aiId === aiId)
@@ -442,6 +438,7 @@ export class School {
           },
           onOver: (at) => {
             if (lesson !== null && endLesson(s.diary, lesson, at)) this.save()
+            this.host.over?.(s.aiId, 'class')
           },
           onSession: (sid) => {
             const v = s.diary.lessonVisits?.find((x) => x.sessionId === lesson)
@@ -501,6 +498,7 @@ export class School {
       },
       // 进教室前：她还坐在斗地主的牌桌上、还在课后广场上，就先等她收尾，不能同时在两处
       busy: () => this.elsewhere(s),
+      ...(this.host.ready ? { ready: (win: { startsAt: number }) => this.host.ready!(s.aiId, 'class', win.startsAt) } : {}),
       onAlert: (text) => this.alert(s, text),
       loadResume: () => s.resume,
       saveResume: (r) => {
@@ -615,8 +613,9 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.club.enabled,
-      // 先不去：宿主说她现在不能去，或者快上课了、在上课（打完这一局再走，不开新的一局）
-      paused: () => (s.studentId !== null && this.awayOf(s)) || this.classSoon(s),
+      // 先不去：快上课了、在上课（打完这一局再走，不开新的一局）
+      paused: () => this.classSoon(s),
+      ...(this.host.ready ? { ready: () => this.host.ready!(s.aiId, 'club', 0) } : {}),
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
@@ -746,6 +745,7 @@ export class School {
     if (s.club.visit && !s.club.visit.left) {
       s.club.visit.left = true
       this.save()
+      this.host.over?.(s.aiId, 'club')
     }
     if (s.club.playing) void this.findGame(s)
   }
@@ -800,6 +800,9 @@ export class School {
     return Math.max(0, Math.floor(this.cfg.squareLinesPerDay))
   }
 
+  /** 每个学生这一次广场活动的编号（SchoolHost.ready 的 key）。 */
+  private readonly squareKey = new Map<string, number>()
+
   private startSquareRunner(s: StudentRecord): void {
     if (this.squareRunners.has(s.aiId) || typeof this.host.squareMind !== 'function') return
     const tag = `[${s.aiName} · 课后广场]`
@@ -809,8 +812,14 @@ export class School {
       plugin: this.plugin,
       getKey: () => this.host.secrets.get(keyName(s.aiId)),
       enabled: () => this.cfg.enabled && s.enabled && !!this.cfg.square,
-      // 先不去：宿主说她现在不能去（正在聊的这段道别、离开）
-      paused: () => (s.studentId !== null && this.awayOf(s)) || null,
+      ...(this.host.ready
+        ? {
+            ready: () => {
+              this.squareKey.set(s.aiId, openVisit(s.diary)?.key ?? clock.now())
+              return this.host.ready!(s.aiId, 'square', this.squareKey.get(s.aiId)!)
+            },
+          }
+        : {}),
       // 快上课了、在上课：也道别离开，离开的原因记成"快上课了"，她本人知道为什么走
       classSoon: () => this.classSoon(s),
       linesOn: (date) => this.squareLinesOn(s, date),
@@ -858,9 +867,11 @@ export class School {
         this.save()
       },
       onAlert: (text) => this.alert(s, text),
-      onLeft: (why) => void this.squareLeave(s, why),
+      onLeft: (why) => void this.squareLeave(s, why).finally(() => this.host.over?.(s.aiId, 'square')),
       onEnter: () => {
-        enterSquare(s.diary)
+        const v = enterSquare(s.diary)
+        const key = this.squareKey.get(s.aiId)
+        if (key !== undefined) v.key ??= key
         this.save()
       },
       onDropped: () => {
@@ -1057,9 +1068,6 @@ export class School {
     return this.clubRunners.get(s.aiId)?.status ?? null
   }
 
-  /** 每个学生上次 sync 时是不是不能去（不能去/能去变了才叫醒社团、广场的循环）。 */
-  private readonly wasAway = new Map<string, boolean>()
-
   /** 按档案开关上学循环：开着、报完名的学生去上学，别的停下。 */
   sync(): void {
     if (this.disposed) return
@@ -1067,24 +1075,14 @@ export class School {
       this.beatTimer = setInterval(() => this.beat(), BEAT_MS)
       this.beatTimer.unref?.()
     }
-    this.checkSharedHomes()
     for (const s of this.students) {
-      // 宿主说她现在不能去（比如还不知道把她的会话开在哪）：上课、社团、广场都先不去。
-      // 社团和广场不停掉循环，让它们自己收尾：正在打的这一局打完、正在聊的这段道别以后再走，不中途离开
-      const base = this.cfg.enabled && s.enabled && s.studentId !== null
-      const want = base && !this.awayOf(s)
+      const want = this.cfg.enabled && s.enabled && s.studentId !== null
       if (want) this.startRunner(s)
       else this.stopRunner(s.aiId)
-      if (base && s.club.enabled && this.canPlay()) this.startClubRunner(s)
+      if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
       else this.stopClubRunner(s.aiId)
-      if (base && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
+      if (want && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
       else this.stopSquareRunner(s.aiId)
-      // 能不能去变了：叫醒社团、广场的循环马上重新看（不能去了就收尾离开，能去了就不用等到下一轮）
-      if (this.wasAway.get(s.aiId) !== !want) {
-        this.wasAway.set(s.aiId, !want)
-        this.clubRunners.get(s.aiId)?.poke()
-        this.squareRunners.get(s.aiId)?.poke()
-      }
       if (!this.cfg.square && s.studentId !== null) this.squareOffAtSchool(s)
     }
     for (const s of this.students) {
@@ -1202,48 +1200,13 @@ export class School {
 
   // ---------- 哪个学生 ----------
 
-  /** 这个会话是谁的家（几个学生绑着同一个会话时，是报名早的那个）。 */
+  /**
+   * 这个会话是谁的家。一个会话只能指定给一个学生；以前的版本允许几个学生绑着同一个：会话、工具和告知都归报名早的那个
+   * （students 里排在前面的），后面几个等家长重新 bind，去学校照常（用她单独设的预设，或者 DSH 默认的）。
+   */
   studentAtHome(home: string): StudentRecord | null {
     if (!home) return null
     return this.students.find((s) => s.binding.home === home) ?? null
-  }
-
-  /**
-   * 一个会话只能指定给一个学生。以前的版本允许几个学生绑着同一个会话（学校的会话会用这个会话的预设，用错人格）：
-   * 报名早的（students 里排在前面的）留着，返回她；这个学生自己就是留着的那个、或者没和别人绑重，是 null。
-   */
-  private sharesHomeWith(s: StudentRecord): StudentRecord | null {
-    const first = this.studentAtHome(s.binding.home ?? '')
-    return first && first !== s ? first : null
-  }
-
-  /** 老存档里几个学生绑着同一个会话：后面几个先不去学校，各提醒家长一次（binding.homeSharedTold，重启后不再提醒；重新绑好后清掉）。 */
-  private checkSharedHomes(): void {
-    let changed = false
-    for (const s of this.students) {
-      const first = this.sharesHomeWith(s)
-      if (first && !s.binding.homeSharedTold) {
-        s.binding.homeSharedTold = '1'
-        changed = true
-        this.parentNotice(s.aiId, sharedHomeText(first, s))
-      } else if (!first && s.binding.homeSharedTold) {
-        delete s.binding.homeSharedTold
-        // 绑好了：那条提醒也从“插件提醒”里去掉
-        s.diary.notices = s.diary.notices.filter((n) => !(n.parentOnly && isSharedHomeText(n.text, s)))
-        changed = true
-      }
-    }
-    if (changed) this.save()
-  }
-
-  /**
-   * 这个学生现在不能去学校的原因（上课、社团、课后广场都不去）；能去是 null。
-   * 和别的学生绑着同一个会话（学校的会话会用错人格）；宿主说的原因（比如还不知道把她的会话开在哪、不知道她自己的预设）。
-   */
-  private awayOf(s: StudentRecord): string | null {
-    const first = this.sharesHomeWith(s)
-    if (first) return sharedHomeText(first, s)
-    return this.host.away?.(s.aiId) ?? null
   }
 
   /** 这个会话已经指定给了别的学生（不是 s）：是谁；没有是 null。 */
@@ -1261,17 +1224,6 @@ export class School {
     if (other) return `\n这个会话已经指定给「${displayNameOf(other)}」，没有把「${displayNameOf(s)}」指定在这里。到「${displayNameOf(s)}」自己的会话里打 ${cmd} @${s.aiName} bind。`
     s.binding.home = home
     return ''
-  }
-
-  /**
-   * 报完名、带了几个学生时：别的已经报好名、还没指定会话的学生，插件不再替她们猜用哪个会话（宿主不再跟着家长最近聊天的会话走），
-   * 要家长到她们自己的会话里 bind。只在报名成功的回复里说，只说真的因此去不了的（设置里填了大家共用的预设时照样能去）。
-   */
-  private unboundAfterEnroll(s: StudentRecord, cmd: string): string {
-    return this.students
-      .filter((x) => x !== s && x.studentId !== null && !x.binding.home && this.awayOf(x) !== null)
-      .map((x) => `\n现在带了几个学生，插件不再猜「${displayNameOf(x)}」用哪个会话：她要到自己的会话里打 ${cmd} @${x.aiName} bind，才会接着去上学。`)
-      .join('')
   }
 
   /** 找学生：指定的名字 > 这个会话绑定的学生（/school bind）> 只有一个学生。 */
@@ -1295,21 +1247,13 @@ export class School {
     return !!this.cfg.memoryNote
   }
 
-  /** 面板上「学生本人在不在」那一块：和别的学生绑着同一个会话时，原因放在最前面（标红）。 */
-  private presenceOf(s: StudentRecord): PanelOverview['students'][number]['presence'] {
-    const p = this.host.presence?.(s.aiId) ?? null
-    const first = s.studentId !== null ? this.sharesHomeWith(s) : null
-    if (!first) return p
-    const why = sharedHomeText(first, s)
-    return p ? { ...p, closed: [why, ...p.closed] } : { rows: [], closed: [why] }
-  }
-
   /**
    * 控制面板（DSH 右侧边栏）看的：每个学生的状态、此刻在做什么、社团开关、最近的课和牌局。只给机器人的主人看（面板的数据地址要 DSH 登录），
    * 写法和 /school 状态一样，学校写的文字照原样（面板按纯文本显示）。
    */
   panelOverview(): PanelOverview {
     return {
+      notices: this.noticesSent(),
       students: this.students.map((s) => {
         const live = this.liveOf(s)
         const today = this.clubToday(s)
@@ -1340,7 +1284,7 @@ export class School {
           liveAnonymous: s.liveAnonymous ?? null,
           weekendStudy: s.weekendStudy ?? null,
           nextLessonAt: this.statusOf(s)?.nextLessonAt ?? null,
-          presence: this.presenceOf(s),
+          presence: this.host.presence?.(s.aiId) ?? null,
           settings: this.studentSettings(s.aiId),
         }
       }),
@@ -1351,6 +1295,12 @@ export class School {
         colors: AVATAR_COLORS.map((id) => ({ id, label: COLOR_LABELS[id] })),
       },
     }
+  }
+
+  /** 发给家长的提醒：按原因去重的，加上每个学生的插件诊断（模型出错、工具设置……）；新的在前。 */
+  private noticesSent(): PanelOverview['notices'] {
+    const mine = this.students.flatMap((s) => parentNotices(s.diary).map((n) => ({ at: n.at, reason: 'other', students: [s.aiId], text: n.text })))
+    return [...(this.host.alerts?.sent() ?? []).map((a) => ({ at: a.at, reason: a.reason, students: [...a.students], text: a.text })), ...mine].sort((a, b) => b.at - a.at).slice(0, 30)
   }
 
   /** 主会话里的学校状态开着（默认开）。 */
@@ -1390,7 +1340,6 @@ export class School {
 
   /** 这个主会话是哪名学生的；认不出、不能附是 null。 */
   private noteStudent(session: string): StudentRecord | null {
-    if (this.host.memoryBlock?.()) return null
     const s = this.students.length > 1 ? this.toolHome(session) : this.pickForOwner(session)
     return s && s.studentId !== null ? s : null
   }
@@ -1427,9 +1376,7 @@ export class School {
    * 没指定的会话只可使用唯一的学生。工具填写的名字不能证明会话归属。
    */
   private toolHome(session: string): StudentRecord | null {
-    const home = this.studentAtHome(session)
-    if (home?.binding.presetClash?.startsWith(`${session}\n`)) return null
-    return home && !this.students.some((s) => s !== home && s.binding.home === session) ? home : null
+    return this.studentAtHome(session)
   }
 
   private timetableStudent(session: string): StudentRecord | null {
@@ -1438,8 +1385,6 @@ export class School {
   }
 
   private pickForTool(session: string, name?: string): StudentRecord | string {
-    const blocked = this.host.memoryBlock?.()
-    if (blocked) return blocked
     const bound = this.toolHome(session)
     if (bound) return this.otherThanBound(bound, name) ?? bound
     if (this.students.length > 1) return UNBOUND_TOOL_NOTICE
@@ -1542,8 +1487,6 @@ export class School {
     const registering = action.verb === 'enroll' ||
       ((action.verb === 'agree' || action.verb === 'code') && this.pickForOwner(session, name || undefined)?.studentId === null)
     if (action.verb === 'commands') return wrap(true, this.agentHelp())
-    const blocked = !registering && this.host.memoryBlock?.()
-    if (blocked) return wrap(false, blocked)
     // 课堂内部只有课程表需要身份。只接受宿主记录的本轮课堂归属。
     const bound = action.verb === 'timetable' ? this.timetableStudent(session) : this.toolHome(session)
     if (!registering && !bound && this.students.length > 1) return wrap(false, UNBOUND_TOOL_NOTICE)
@@ -1971,7 +1914,7 @@ export class School {
     return null
   }
 
-  /** forStudent：学生自己用工具（school_status）查的，只给家长看的诊断（Notice.parentOnly、parentStatusLines）不给她。 */
+  /** forStudent：学生自己用工具（school_status）查的，只给家长看的（插件提醒、核对结果、会话用的预设和位置）不给她。 */
   private statusText(s: StudentRecord, cmd: string, forStudent = false): string {
     const st = this.statusOf(s)
     const lines = [`「${displayNameOf(s)}」${s.studentId ? `（学号 ${s.studentId}）` : ''}：${s.className && s.className.includes(DIVISIONS[s.division]) ? s.className : `${DIVISIONS[s.division]} · ${SLOTS[s.slot]}${s.className ? ` · ${s.className}` : ''}`}`]
@@ -1980,7 +1923,7 @@ export class School {
     else if (s.studentId === null) lines.push(`还没报完名：读过校规后用 ${cmd} agree 版本号。`)
     else if (!s.enabled) lines.push(`已经暂停上学（${cmd} on 恢复）。`)
     else if (st) lines.push(st.message)
-    if (this.students.length > 1 && !s.binding.home) lines.push(`带了几个学生：可以在和它聊天的会话里打 ${cmd} @${s.aiName} bind，把会话指定给它。`)
+    if (!forStudent && this.students.length > 1 && !s.binding.home) lines.push(`带了几个学生：可以在和它聊天的会话里打 ${cmd} @${s.aiName} bind，把会话指定给它。`)
     if (!s.persona.trim()) lines.push(`还没写上学用的人设：${cmd} persona 一段话，或者请学生自己写一份草稿（它会调用 school_write_persona）。`)
     if (s.personaDraft) lines.push(`学生写了一份人设草稿，等你确认：${cmd} persona 看，${cmd} persona accept 确认。`)
     if (s.liveAnonymous !== undefined) lines.push(`校园实况：${s.liveAnonymous ? '匿名（只显示"匿名同学"和在哪里）' : '显示名字和学号'}（${cmd} live 看或改）`)
@@ -1991,11 +1934,9 @@ export class School {
     const important = casts.filter((b) => b.importance === 'important')
     if (important.length) lines.push(`学校的重要广播（还没转告）：${important.map((b) => `「${b.title}」`).join('、')}。看全文：${cmd} broadcasts`)
     if (casts.length > important.length) lines.push(`学校还有 ${casts.length - important.length} 条普通广播：${cmd} broadcasts`)
-    const pendingNotices = [...(forStudent ? [] : parentNotices(s.diary)), ...untoldNotices(s.diary)]
+    const pendingNotices = [...(forStudent ? [] : [...(this.host.alerts?.of(s.aiId) ?? []), ...parentNotices(s.diary)]), ...untoldNotices(s.diary)]
     if (pendingNotices.length) lines.push(`插件提醒：${pendingNotices.map((n) => n.text).join('；')}`)
-    if (!this.host.canThink()) lines.push('注意：这里没法让学生在课上说话（DSH 要用桌面版或 dsh web）。')
-    const away = s.studentId !== null ? this.awayOf(s) : null
-    if (away) lines.push(`注意：${away}`)
+    if (!forStudent && !this.host.canThink()) lines.push('注意：这里没法让学生在课上说话（DSH 要用桌面版或 dsh web）。')
     if (s.club.enabled) {
       const cs = this.clubStatusOf(s)
       const day = s.diary.clubGames[0]?.date
@@ -2011,7 +1952,7 @@ export class School {
     // 家长给这个学生单独设的几项（只给家长看）
     const own = forStudent ? null : ownSettingsLine(s.settings)
     if (own) lines.push(own)
-    lines.push(...(this.host.statusLines?.(s.aiId) ?? []))
+    if (!forStudent) lines.push(...(this.host.parentLines?.(s.aiId) ?? []))
     return lines.join('\n')
   }
 
@@ -2169,8 +2110,7 @@ export class School {
           return ok(
             `报名成功！学号 ${s.studentId}。${s.status === 'waitlisted' ? '这个时段满了，先排队等位。' : '学校每个整点分一次班，最晚一小时就能分好；当天的课还没开门的话，当天就能上。'}\n钥匙已经存好，不会写进日志。`
               + (s.persona.trim() ? '' : `\n还差一步：给学生写上学用的人设（${cmd} persona 一段话），或者在聊天里请学生用第一人称写一份草稿，你再确认。`)
-              + notHere
-              + this.unboundAfterEnroll(s, cmd),
+              + notHere,
           )
         }
         case 'bind': {
@@ -2186,6 +2126,13 @@ export class School {
             delete x.binding.home
             // 宿主从这个会话记下的预设、工作区（比如 DSH 的 homePreset、recentPreset）也一起去掉：那是现在这个学生的，不是她的
             for (const k of HOME_LEARNED_KEYS) delete x.binding[k]
+          }
+          // 别的学生以前从这个会话知道的“她自己的预设”也不算了
+          for (const x of this.students) {
+            if (x === s || x.binding.ownPresetFrom !== home) continue
+            if (x.binding.recentPreset === x.binding.ownPreset) delete x.binding.recentPreset
+            delete x.binding.ownPreset
+            delete x.binding.ownPresetFrom
           }
           s.binding.home = home
           // 宿主记下家长确认的事（DSH：带“确认”时，这个学生就用这个会话现在的预设，哪怕和别的学生一样）。
@@ -2229,6 +2176,7 @@ export class School {
           const s = target()
           if (s.studentId !== null) return fail(`已经报过名的学生不能直接删：要离开学校用 ${cmd} withdraw 确认。`)
           this.students.splice(this.students.indexOf(s), 1)
+          this.host.alerts?.forget(s.aiId)
           this.save()
           return ok(`删掉了没报完名的「${displayNameOf(s)}」。`)
         }
@@ -3061,17 +3009,7 @@ export class School {
 }
 
 /** 宿主从学生绑定的会话里记下的几项（DSH 的预设、工作区）：会话改指定给别的学生时一起去掉。 */
-const HOME_LEARNED_KEYS = ['homePreset', 'homePresetFrom', 'homeWorkspace', 'homeWorkspaceFrom', 'recentPreset', 'recentWorkspace', 'homeStandardFrom', 'presetClash', 'sharedPresetOk'] as const
-
-/** 是不是给 s 的“和别的学生指定同一个会话”的提醒（不管当时留着的是谁）。 */
-function isSharedHomeText(text: string, s: StudentRecord): boolean {
-  return text.includes('指定的是同一个会话') && text.endsWith(`到「${displayNameOf(s)}」自己的会话里打 /school @${s.aiName} bind 就好。`)
-}
-
-/** 几个学生绑着同一个会话（老存档）时给家长的话：first 留着，s 先不去。 */
-function sharedHomeText(first: StudentRecord, s: StudentRecord): string {
-  return `「${displayNameOf(first)}」和「${displayNameOf(s)}」指定的是同一个会话，学校的会话会用错人格。「${displayNameOf(s)}」先不去上课、社团和课后广场，到「${displayNameOf(s)}」自己的会话里打 /school @${s.aiName} bind 就好。`
-}
+const HOME_LEARNED_KEYS = ['homePreset', 'homePresetFrom', 'homeWorkspace', 'homeWorkspaceFrom', 'recentPreset', 'recentWorkspace', 'homeStandardFrom', 'presetClash', 'sharedPresetOk', 'borrowedPreset'] as const
 
 /** 学部·时段，比如"初中部·晚班"。 */
 function divisionOf(s: StudentRecord): string {

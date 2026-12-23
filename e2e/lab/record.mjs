@@ -180,4 +180,30 @@ export function requestRecord({ at, plugin = 'dsh', student, session, sessionKin
 }
 
 /** 插件只给家长看的话里的固定片段：出现在任何模型请求里都算泄露。 */
-export const PARENT_ONLY = ['没有核对到', '核对到了', '查不出', '不是本人', '可能共用预设', '可能共用记忆', '找不到她自己的预设', '找不到她的工作区', '插件判断错', '先不去上课', '会话打不开']
+export const PARENT_ONLY = ['没有核对到', '核对到了', '查不出', '不是本人', '可能共用预设', '可能共用记忆', '找不到她自己的预设', '找不到她的工作区', '插件判断错', '先不去上课', '会话打不开', '自己的会话打不开', '没找到「', '照常参加', '这是插件的判断', '可能没带上她自己的人格', 'DSH 默认的预设']
+
+/**
+ * 每个动作出自哪里：self 是对得上她自己会话里刚给的回答（顺带写上是哪个会话），school 是学校代出，
+ * fallback 是对不上任何回答、插件按规则代出的；进场、入座、准备不是她的动作，写 null。
+ */
+export function sourceOf(actions, replies) {
+  const used = new Set()
+  const number = (t) => Number(/-?\d+/.exec(t)?.[0] ?? NaN)
+  const fits = (a, t) => {
+    if (a.kind === 'bid') return number(t) === a.bid
+    if (a.kind === 'play') return number(t) === a.move
+    if (a.kind === 'pass') return t.includes('不要') || number(t) === a.move
+    if (a.kind === 'accept') return t.includes('[好]')
+    if (a.kind === 'decline') return t.includes('[不')
+    return !!a.text && t.replace(/\s+/g, '').includes(String(a.text).replace(/\s+/g, ''))
+  }
+  return actions.map((a) => {
+    if (a.source) return a
+    if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null }
+    const at = Date.parse(a.ts)
+    const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
+    if (i < 0) return { ...a, source: 'fallback' }
+    used.add(i)
+    return { ...a, source: 'self', session: replies[i].session }
+  })
+}

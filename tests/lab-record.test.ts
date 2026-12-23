@@ -1,7 +1,7 @@
 // 测试环境的对照记录：字段、新附上还是历史带入、合成一行的牌局逐局核对。
 import { describe, expect, it } from 'vitest'
 // @ts-expect-error 测试环境的脚本是普通的 mjs，没有类型
-import { matchDaily, quoteHits, requestRecord } from '../e2e/lab/record.mjs'
+import { matchDaily, quoteHits, requestRecord, sourceOf } from '../e2e/lab/record.mjs'
 
 const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
 const NOTE = '【机器人校园 · 插件附的】你最近上的课：语文课《灯塔下的第七夜》'
@@ -43,5 +43,16 @@ describe('lab records', () => {
     expect(quoteHits('她说第七个雨夜，忽然唱起了歌', book.said)).toBe(1)
     expect(quoteHits('她讲了一个关于灯塔的故事', book.said)).toBe(0)
     expect(quoteHits('第七个雨夜忽然唱起了歌谣', book.said, ['第七个雨夜忽然唱起了歌谣'])).toBe(0)
+  })
+
+  it('finds the session an action came from, uses each reply once, and calls the rest fallback', () => {
+    const at = Date.parse('2026-12-20T11:00:00.000Z')
+    const act = (kind: string, ms: number, more = {}) => ({ type: 'action', ts: new Date(at + ms).toISOString(), student: 'A', activity: 'club', kind, accepted: true, ...more })
+    const reply = (text: string, ms: number, scene = 'club', student = 'A') => ({ at: at + ms, scene, student, session: `${scene}-1`, text })
+    const got = sourceOf(
+      [act('seat', 0), act('bid', 100, { bid: 1 }), act('play', 200, { move: 3 }), act('play', 300, { move: 3 }), act('play', 400, { move: 1, source: 'school' }), { ...act('answer', 500, { text: '我觉得很好。' }), activity: 'class' }],
+      [reply('1', 90), reply('3', 190), reply('3', 250, 'club', 'B'), reply('我觉得很好。', 490, 'class')],
+    ).map((x: { source: string | null; session?: string }) => [x.source, x.session])
+    expect(got).toEqual([[null, undefined], ['self', 'club-1'], ['self', 'club-1'], ['fallback', undefined], ['school', undefined], ['self', 'class-1']])
   })
 })

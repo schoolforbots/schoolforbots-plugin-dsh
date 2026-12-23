@@ -24,6 +24,7 @@ import { fence } from '../core/prompts.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
+import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
 import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Models } from './models.js'
@@ -69,6 +70,8 @@ export interface GameSessionRecord {
   frameInMessage?: true
   /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
   stay?: true
+  /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
+  with?: OpenedWith
 }
 
 export interface GameRoomOptions {
@@ -106,6 +109,8 @@ export interface GameRoomOptions {
   ownTools?: () => string[]
   /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /** 开会话：用哪个预设、开在哪、打不开怎么办（opening.ts，三种学校会话共用）。不给就按 places、presets 自己建一个。 */
+  opener?: Opener
   /**
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
@@ -114,7 +119,7 @@ export interface GameRoomOptions {
    * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。brings：这一步正文本身就在告诉她的经历。
@@ -138,6 +143,10 @@ interface Seat {
   fresh: boolean
   /** 这个会话里讲过规则了。 */
   rulesSent: boolean
+  /** 这一局的编号：同一局用同一个预设和位置（opening.ts）。还没开打时是 next:…，开打后是 game:牌局编号。 */
+  activity: string
+  /** 这一局做过赛前准备了。 */
+  prepped: boolean
 }
 
 export function createGameRoom(o: GameRoomOptions) {
@@ -160,7 +169,7 @@ export function createGameRoom(o: GameRoomOptions) {
   for (const r of records) ours.add(r.sid)
   const places =
     o.places ??
-    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
+    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null } })
   const turns = createTurns({
     ctx: o.ctx,
     log: o.log,
@@ -179,7 +188,7 @@ export function createGameRoom(o: GameRoomOptions) {
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
   const seatOf = (student: string): Seat => {
     let s = seats.get(student)
-    if (!s) seats.set(student, (s = { sid: null, gameId: null, phase: null, used: false, thoughts: [], fresh: true, rulesSent: false }))
+    if (!s) seats.set(student, (s = { sid: null, gameId: null, phase: null, used: false, thoughts: [], fresh: true, rulesSent: false, activity: '', prepped: false }))
     return s
   }
   const recordOf = (sid: string) => records.find((r) => r.sid === sid)
@@ -241,37 +250,64 @@ export function createGameRoom(o: GameRoomOptions) {
     }
   }
 
+  const opener = o.opener ?? createOpener({ ctx: o.ctx, log: o.log, places, ...(o.presets ? { presets: o.presets } : {}) })
+  const activityOf = (seat: Seat) => (seat.activity ||= seat.gameId !== null ? `game:${seat.gameId}` : `next:${now()}`)
+  const planOf = (student: string) => opener.plan('club', student, activityOf(seatOf(student)), o.open?.() ? undefined : o.preset)
+  /** 知道是第几号牌局了：这一局定下的预设和位置记到它名下（插件重启后接着用）。 */
+  function inGame(student: string, seat: Seat, gameId: number): void {
+    seat.gameId = gameId
+    const to = `game:${gameId}`
+    if (seat.activity === to) return
+    if (seat.activity.startsWith('next:')) opener.name('club', student, seat.activity, to)
+    seat.activity = to
+  }
+  /** 准备下一局：换新的会话。还没开打的那个会话接着用。 */
+  function nextGame(student: string): void {
+    const seat = seatOf(student)
+    if (seat.sid && !seat.used) return
+    seat.gameId = null
+    seat.thoughts = []
+    seat.sid = null
+    seat.used = false
+    seat.rulesSent = false
+    seat.prepped = false
+    seat.activity = `next:${now()}`
+  }
+  /** 核对学校说明和学生本人；核对时出错不影响她打牌，按放不进系统提示词处理。 */
+  async function check(agent: Agent, sid: string, student: string, p: ActivityPlan): Promise<boolean> {
+    if (!o.checkFrame) return true
+    const excuse = opener.excuse(student, p)
+    try {
+      return await o.checkFrame(agent, sid, { student, ...(p.preset ? { preset: p.preset } : {}), open: !p.closed, ...(excuse ? { excuse } : {}) })
+    } catch (error) {
+      o.log.warn('核对学生本人时出错，照常打牌：', (error as Error)?.message ?? error)
+      return false
+    }
+  }
+
   /** 给这个学生开一个新的牌局会话（旧的留着，按上限归档）。开不了抛错。 */
   async function open(student: string): Promise<{ sid: string; agent: Agent }> {
-    const ws = await places.where(student)
-    if (!ws) throw new Error('还不知道学生所在的工作区，不去社团')
-    if (ws.student) {
-      const kept = await reuseStay(student)
+    const { plan: p, place } = await planOf(student)
+    if (place.student) {
+      const kept = await reuseStay(student, p)
       if (kept) return kept
     }
-    const openMode = !!o.open?.()
-    // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的社团预设
-    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
-    if (openMode && o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不去社团')
-    const preset = openMode ? o.presets?.pick(student) : o.preset
-    const r = openMode
-      ? o.presets
-        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset)
-        : await controller()!.create({ workspaceId: ws.id })
-      : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
-    const sid = String(r.sessionId)
+    // 允许别的插件注入时用学生自己的预设（找不到就用 DSH 默认的）；关着时用插件自带的社团预设
+    const r = await opener.open('club', student, activityOf(seatOf(student)), o.open?.() ? undefined : o.preset)
+    const openMode = !r.plan.closed
+    const sid = r.sid
     ours.add(sid)
     const seat = seatOf(student)
     const allTools = openMode && !!o.openTools?.()
     const openedAt = now()
-    records.push({ sid, student, openedAt, ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), ...(ws.student ? { stay: true as const } : {}) })
+    records.push({ sid, student, openedAt, ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), ...(r.place.student ? { stay: true as const } : {}), with: r.with })
     save()
     const agent = await agentOf(sid)
     if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) {
       retire(sid)
       throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
     }
-    const landed = o.checkFrame ? await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open: openMode }) : true
+    const landed = await check(agent, sid, student, r.plan)
     if (openMode && o.frameInSystem?.() && !landed) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
@@ -286,24 +322,25 @@ export function createGameRoom(o: GameRoomOptions) {
     return { sid, agent }
   }
 
-  /** 这个会话在不在该在的地方、还能不能接着用（家长归档、删除了的不再用：DSH 不让它再跑）。 */
-  const fitsHere = (student: string, sid: string, agent: Agent) => places.fits(student, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !isArchived(o.ctx, sid)
+  /** 这个会话是不是开在这一局定下的位置、用着定下的预设，还能不能接着用（家长归档、删除了的不再用：DSH 不让它再跑）。 */
+  const fitsHere = (p: ActivityPlan, sid: string, agent: Agent) => opener.matches(p, recordOf(sid) ?? NEW_RECORD, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !isArchived(o.ctx, sid)
 
   /**
    * 学生所在的工作区里一直接着用的那个牌局会话（插件重启前开的也算）：拿得到、还在她的工作区里就接着用（算最新的，不归档）。
    * 每一局从头再讲一次规则、补上开场（学校说明放不进系统提示词时也再放一次）。
    */
-  async function reuseStay(student: string): Promise<{ sid: string; agent: Agent } | null> {
+  async function reuseStay(student: string, p: ActivityPlan): Promise<{ sid: string; agent: Agent } | null> {
     const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.retired && !r.yielded && r.ownerAt === undefined)
     if (!rec) return null
     try {
       const agent = await agentOf(rec.sid)
-      if (!fitsHere(student, rec.sid, agent) || !restrict(agent, !!rec.openTools, student)) {
+      if (!fitsHere(p, rec.sid, agent) || !restrict(agent, !!rec.openTools, student)) {
         retire(rec.sid)
         return null
       }
       rec.openedAt = now()
       save()
+      await check(agent, rec.sid, student, p)
       const seat = seatOf(student)
       seat.sid = rec.sid
       seat.used = false
@@ -318,13 +355,16 @@ export function createGameRoom(o: GameRoomOptions) {
   }
 
   /** 现在的会话（没有、用不了就开新的）。 */
-  async function current(student: string): Promise<{ sid: string; agent: Agent }> {
+  const current = (student: string) => opener.guard('club', student, () => currentNow(student))
+
+  async function currentNow(student: string): Promise<{ sid: string; agent: Agent }> {
     const seat = seatOf(student)
     if (seat.sid) {
+      const { plan: p } = await planOf(student)
       try {
         const agent = await agentOf(seat.sid)
-        if (fitsHere(student, seat.sid, agent)) return { sid: seat.sid, agent }
-        o.log.info('牌局会话不在该在的工作区里，换一个新会话')
+        if (fitsHere(p, seat.sid, agent)) return { sid: seat.sid, agent }
+        o.log.info('牌局会话和这一局定下的预设、位置不一样，换一个新会话')
       } catch (error) {
         o.log.info(`牌局会话恢复不了（${(error as Error).message}），新开一个`)
       }
@@ -469,14 +509,23 @@ export function createGameRoom(o: GameRoomOptions) {
 
   function mindFor(student: string): GameMind {
     return {
+      async ready() {
+        if (disposed) return false
+        nextGame(student)
+        try {
+          await current(student)
+          return true
+        } catch (error) {
+          o.log.warn('牌局会话打不开，先不入座：', (error as Error)?.message ?? error)
+          return false
+        }
+      },
       async before(deadline) {
+        nextGame(student)
         const seat = seatOf(student)
         // 同一个会话还没开打（进房后没打成）：不重做
-        if (seat.sid && !seat.used) return
-        seat.gameId = null
-        seat.thoughts = []
-        seat.sid = null
-        seat.rulesSent = false
+        if (seat.prepped) return
+        seat.prepped = true
         const tools = o.tools(student, false).before
         if (!tools.length && !allOpen()) return // 赛前名单空：不多问模型，第一步时再开会话
         try {
@@ -491,7 +540,7 @@ export function createGameRoom(o: GameRoomOptions) {
       dealt(gameId) {
         const seat = seatOf(student)
         const again = seat.gameId === gameId
-        seat.gameId = gameId
+        inGame(student, seat, gameId)
         seat.used = true
         if (again || !seat.sid) return
         const rec = recordOf(seat.sid)
@@ -503,7 +552,7 @@ export function createGameRoom(o: GameRoomOptions) {
       async turn(req): Promise<StepResult> {
         const seat = seatOf(student)
         seat.used = true
-        if (seat.gameId === null) seat.gameId = req.gameId
+        if (seat.gameId === null) inGame(student, seat, req.gameId)
         try {
           // 主人放开了打牌时的工具才提一句；三份名单都空着时不写
           const t = o.tools(student, false)

@@ -7,9 +7,11 @@ import { createBrain } from '../src/dsh/brain.js'
 import { createGameRoom } from '../src/dsh/game-room.js'
 import type { Models } from '../src/dsh/models.js'
 import { createOwnerTurns } from '../src/dsh/owner-turn.js'
+import { createSchoolPlaces } from '../src/dsh/school-place.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
-import { createStudentPresets, frameLands, presetFailedNotice, PRESET_MISSING_NOTICE, SCHOOL_FRAME_SECTION, type StudentPresets } from '../src/dsh/student-preset.js'
+import { createStudentPresets, frameLands, presetMissingNotice, SCHOOL_FRAME_SECTION, type StudentPresets } from '../src/dsh/student-preset.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { keep, testOpener, type Kept } from './openers.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
@@ -22,6 +24,8 @@ describe('the student preset for class, club and square sessions', () => {
   let bindings: Map<string, Record<string, string>>
   let notices: string[]
   let presets: StudentPresets
+  let kept: Kept
+  const opener = () => testOpener({ ctx: dsh.ctx, log, dir, presets, kept, onAlert: (a) => void notices.push(a.text) })
 
   function makePresets(): StudentPresets {
     return createStudentPresets({
@@ -43,6 +47,7 @@ describe('the student preset for class, club and square sessions', () => {
     setting = ''
     bindings = new Map([['ai1', {}]])
     notices = []
+    kept = keep()
     presets = makePresets()
     dsh.ctx.on('session/event', (s: never, e: never) => presets.onSessionEvent(s, e))
     // 家长亲手发起一轮时学预设（和 index.ts 一样接在 owner-turn 上）
@@ -66,7 +71,7 @@ describe('the student preset for class, club and square sessions', () => {
   }
 
   function brainWith(open: boolean) {
-    const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: () => '学校的说明', frameInSystem: () => true, presets })
+    const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: () => '学校的说明', frameInSystem: () => true, presets, opener: opener() })
     dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
     brain.attach(dsh.ctx)
     return brain
@@ -107,8 +112,9 @@ describe('the student preset for class, club and square sessions', () => {
     expect(b.homePreset).toBe('jingjing')
     dsh.close(sid)
     expect((await classSession()).session[1].preset).toBe('jingjing')
+    // 换绑到别的会话、还读不到它的预设：以前确认过是她自己的仍算
     b.home = 'another'
-    expect(presets.resolve('ai1')).toBeNull()
+    expect(presets.resolve('ai1')).toEqual({ preset: 'jingjing', from: 'own' })
   })
 
   it('picks up a preset switch of the main chat', async () => {
@@ -118,7 +124,7 @@ describe('the student preset for class, club and square sessions', () => {
     dsh.close(sid)
     dsh.emit('session/event', { id: sid }, { type: 'agent-preset/selected', data: { agentPreset: 'xiaoming' } })
     expect(b.homePreset).toBe('xiaoming')
-    expect(presets.pick('ai1')).toBe('xiaoming')
+    expect(presets.resolve('ai1')?.preset).toBe('xiaoming')
   })
 
   it('learns the preset from the chat the parent last typed in when nothing is bound', async () => {
@@ -169,23 +175,30 @@ describe('the student preset for class, club and square sessions', () => {
     const saved = JSON.parse(JSON.stringify([...bindings])) as [string, Record<string, string>][]
     bindings = new Map(saved)
     presets = makePresets()
-    expect(presets.pick('ai1')).toBe('jingjing')
+    expect(presets.resolve('ai1')?.preset).toBe('jingjing')
   })
 
   it('names no preset when there is nothing to follow, and tells the parent once, even after a restart', async () => {
-    const { session: [, s] } = await classSession()
+    const { session: [, s], brain } = await classSession()
     expect(s.preset).toBeUndefined()
     expect(s.recordedPreset).toBe('standard')
-    expect(notices).toEqual([PRESET_MISSING_NOTICE])
-    expect(presets.describe('ai1')).toBe('上课、社团和广场用的预设：没找到，用的是 DSH 默认的')
-    presets.pick('ai1')
+    expect(notices).toEqual([presetMissingNotice('ai1', 'ai1')])
+    expect(notices[0]).toContain('照常参加')
+    expect(presets.describe('ai1')).toBe('上课、社团和广场用的预设：没找到她自己的，用的是 DSH 默认的')
+    brain.dispose()
     presets = makePresets()
-    presets.pick('ai1')
+    expect((await classSession()).session[1].recordedPreset).toBe('standard')
     expect(notices).toHaveLength(1)
+    // 找到了，再丢：再提醒一次
+    setting = 'jingjing'
+    await classSession()
+    setting = ''
+    await classSession()
+    expect(notices).toHaveLength(2)
     // 没有预设注册表的 DSH：也不指定
     dsh.noPresets = true
     bindings.get('ai1')!.home = await chat('jingjing')
-    expect(presets.pick('ai1')).toBeUndefined()
+    expect(presets.resolve('ai1')).toBeNull()
   })
 
   it('opens no session with another preset when the preset does not exist, and tells the parent once', async () => {
@@ -194,6 +207,7 @@ describe('the student preset for class, club and square sessions', () => {
     expect(dsh.sessions.size).toBe(0)
     expect(notices).toHaveLength(1)
     expect(notices[0]).toContain('nobody')
+    expect(notices[0]).toContain('不用重新报名')
     brain.newLesson('ai1', Date.now() + 1)
     await brain.think('ai1', 't', { purpose: 'answer', text: '下一节', deadline: Date.now() + 5_000 })
     expect(notices).toHaveLength(1)
@@ -334,23 +348,67 @@ describe('school instructions with a preset that makes its persona the whole sys
 })
 
 describe('a preset that cannot be used where the school sessions open', () => {
-  for (const inSchoolWorkspace of [true, false]) {
-    it(`says so plainly and suggests the student's workspace only while sessions open in the school's own (${inSchoolWorkspace})`, async () => {
-      const dsh = createFakeDsh()
-      const notices: string[] = []
-      const presets = createStudentPresets({
-        ctx: dsh.ctx, log, setting: () => 'xuexue', binding: () => ({}), students: () => ['ai1'], save: () => {},
-        notify: (_s, t) => void notices.push(t), inSchoolWorkspace: () => inSchoolWorkspace,
-      })
-      // 预设 xuexue 在这里没有：DSH 抛 agent-preset/not-found，插件不用 DSH 的默认预设顶替她，抛错
-      await expect(presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')).rejects.toThrow('不用别的预设顶替')
-      expect(dsh.sessions.size).toBe(0)
-      await expect(presets.create(dsh.ctx.sessionController!, 'ai1', {}, 'xuexue')).rejects.toThrow()
-      expect(notices).toHaveLength(1)
-      expect(notices[0]).toBe(presetFailedNotice('xuexue', notices[0]!.match(/失败（(.*?)）。/)![1]!, inSchoolWorkspace))
-      expect(notices[0]!.includes('预设「xuexue」在那里用不了')).toBe(inSchoolWorkspace)
-      expect(notices[0]!.includes('「学校会话开在哪」改成「学生所在的工作区」')).toBe(inSchoolWorkspace)
-      await dsh.dispose()
-    })
+  let dir: string
+  let dsh: FakeDsh
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'sfb-preset-gone-'))
+    dsh = createFakeDsh()
+  })
+  afterEach(async () => {
+    await dsh.dispose()
+    rmSync(dir, { recursive: true, force: true })
+  })
+  function opening(o: { setting?: string; binding?: Record<string, string>; place?: 'school' | 'student' }) {
+    const notices: string[] = []
+    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? '', binding: () => o.binding ?? {}, students: () => ['ai1'], save: () => {}, notify: () => {} })
+    const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir, who: () => ({ studentId: 7, name: '小鱼' }), mode: () => o.place ?? 'school', presets })
+    return { notices, opener: testOpener({ ctx: dsh.ctx, log, dir, presets, places, onAlert: (a) => void notices.push(a.text), nameOf: () => ({ display: '小鱼', aiName: '小鱼' }) }) }
   }
+  const go = (opener: ReturnType<typeof opening>['opener'], activity: string) => opener.guard('class', 'ai1', () => opener.open('class', 'ai1', activity))
+
+  it('stops for a preset the parent named that does not work, and says why once', async () => {
+    const { opener, notices } = opening({ setting: 'xuexue' })
+    await expect(go(opener, 'a')).rejects.toThrow('不用别的预设顶替')
+    await expect(go(opener, 'b')).rejects.toThrow()
+    expect(dsh.sessions.size).toBe(0)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/会话打不开.*「xuexue」用不了/)
+    // 预设有了：自动恢复，再坏时再提醒一次
+    dsh.presets.push('xuexue')
+    expect((await go(opener, 'c')).plan.preset).toBe('xuexue')
+    dsh.presets.splice(dsh.presets.indexOf('xuexue'), 1)
+    await expect(go(opener, 'd')).rejects.toThrow()
+    expect(notices).toHaveLength(2)
+  })
+
+  it('goes with the DSH default when the remembered preset no longer works, and goes back once it does', async () => {
+    const { opener, notices } = opening({ binding: { recentPreset: 'xuexue' } })
+    const a = await go(opener, 'a')
+    expect(a.plan).toMatchObject({ preset: null, lost: 'xuexue', used: 'standard' })
+    await go(opener, 'b')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/「xuexue」现在用不了.*照常参加/)
+    dsh.presets.push('xuexue')
+    // 这次活动已经定下了：不换；下一次活动改回来
+    expect((await go(opener, 'b')).plan.preset).toBeNull()
+    expect((await go(opener, 'c')).plan).toMatchObject({ preset: 'xuexue' })
+  })
+
+  it('blames the missing workspace when even the preset the parent named does not work in the school workspace: one notice, both reasons', async () => {
+    const { opener, notices } = opening({ setting: 'xuexue', place: 'student' })
+    const r = await go(opener, 'a')
+    expect(r.plan).toMatchObject({ preset: null, lost: 'xuexue', moved: true })
+    expect(r.plan.path.replace(/\\/g, '/')).toMatch(/\/7$/)
+    expect(notices).toHaveLength(1)
+    expect(notices[0]).toMatch(/没找到「小鱼」在哪个工作区.*「xuexue」在那里也用不了/)
+  })
+
+  it('names a session that cannot be opened at all, and not the preset', async () => {
+    const { opener, notices } = opening({})
+    dsh.ctx.sessionController!.create = async () => {
+      throw new Error('磁盘满了')
+    }
+    await expect(go(opener, 'a')).rejects.toThrow('磁盘满了')
+    expect(notices).toEqual([expect.stringMatching(/会话打不开.*磁盘满了/)])
+  })
 })

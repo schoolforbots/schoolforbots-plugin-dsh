@@ -417,7 +417,6 @@ describe('a whole school day on Saturday', () => {
     await waitUntil(() => t.square().status.phase === 'waiting', 6000, '离开广场')
     expect(t.square().status.message).toBe('快上课了，下课再去')
     expect(t.ws.class).toHaveLength(0)
-    expect(t.square().d.paused()).toBeNull()
     setClock(bj('2026-12-05T19:46:01'))
     app!.pokeAll()
     await waitUntil(() => t.ws.class.length === 1, 6000, '进教室')

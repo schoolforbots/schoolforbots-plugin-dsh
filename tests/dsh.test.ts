@@ -2,11 +2,11 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { memoryQuery, type StoredSummary } from '../src/core/diary.js'
+import { addNotice, memoryQuery, type StoredSummary } from '../src/core/diary.js'
 import { keyName, newStudent } from '../src/core/students.js'
 import { createApp, DEFAULT_CONFIG } from '../src/dsh/app.js'
-import { WORKSPACE_MISSING_NOTICE } from '../src/dsh/school-place.js'
-import { driftNotice, PRESET_MISSING_NOTICE, presetFailedNotice } from '../src/dsh/student-preset.js'
+import { workspaceMissingNotice } from '../src/dsh/school-place.js'
+import { driftNotice, presetLostNotice, presetMissingNotice } from '../src/dsh/student-preset.js'
 import { createBrain } from '../src/dsh/brain.js'
 import type { Credentials } from '../src/dsh/host.js'
 import { attachNote } from '../src/dsh/note.js'
@@ -298,7 +298,7 @@ describe('the after-school note', () => {
     await enroll(run)
     const s = store.state.students[0]!
     s.diary.summaries.push(summary())
-    app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
+    addNotice(s.diary, '课上有一句话被老师拦下了：……', true)
     const msgs = await dsh.ownerSays('home', '今天怎么样')
     expect(msgs).toHaveLength(2)
     const text = msgs[1]!.content[0]!.text
@@ -358,7 +358,7 @@ describe('the after-school note', () => {
     const { store, app, run } = setup({ note: true })
     await enroll(run)
     const s = store.state.students[0]!
-    app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
+    addNotice(s.diary, '课上有一句话被老师拦下了：……', true)
     const msgs = await dsh.ownerSays('home', '在吗')
     expect(msgs[1]!.content[0]!.text).toContain('转告你的家长')
     expect(msgs[1]!.content[0]!.text).toContain('拦下')
@@ -371,10 +371,10 @@ describe('diagnostics for the parent only', () => {
   const DIAGNOSTICS = [
     '广场会话里没带上学生本人的人格（会话用的是学生的预设「xuexue」，但人设那一段被换成了 DSH 自带的人设）。',
     '上课会话里没带上学生的上学人设（系统提示词里没有上学人设）。',
-    PRESET_MISSING_NOTICE,
-    presetFailedNotice('xuexue', 'agent-preset/not-found', true),
+    presetMissingNotice('小鱼', '小鱼'),
+    presetLostNotice('小鱼', '小鱼', 'xuexue', '在 DSH 里找不到'),
     driftNotice({ preset: ['a', 'b'] }),
-    WORKSPACE_MISSING_NOTICE,
+    workspaceMissingNotice('小鱼', '小鱼'),
   ]
 
   it('shows them in /school status and the panel, never in the student main-session note, her tools or her status tool', async () => {
@@ -383,7 +383,7 @@ describe('diagnostics for the parent only', () => {
     const s = store.state.students[0]!
     for (const t of DIAGNOSTICS) app.school.parentNotice(s.aiId, t)
     // 平常要转告家长的事（比如美术社的结果、话被拦下）照旧由学生转告
-    app.school.trouble(s.aiId, '课上有一句话被老师拦下了：……')
+    addNotice(s.diary, '课上有一句话被老师拦下了：……', true)
     const status = (await run('status')).text ?? ''
     const panel = app.school.panelOverview().students[0]!.status
     for (const t of DIAGNOSTICS) {

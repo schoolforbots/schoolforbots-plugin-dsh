@@ -29,8 +29,10 @@ export interface SquareAttendanceDeps {
   getKey: () => Promise<string | null>
   /** 主人打开了「去课后广场」（也要在上学）。 */
   enabled: () => boolean
-  /** 现在先不去（比如还不知道把她的会话开在哪、快上课了）：返回原因。正在聊的这段说一句道别再走。变了要 poke。 */
+  /** 现在先不去（比如快上课了）：返回原因。正在聊的这段说一句道别再走。变了要 poke。 */
   paused?: () => string | null
+  /** 进广场前先把会话真正打开：打不开返回 false，先不去，一分钟后再试。断线重连时不问。 */
+  ready?: () => Promise<boolean>
   /**
    * 快上课了、在上课：返回原因。和 paused 一样道别、离开，只是离开的原因记成"快上课了"（她本人要知道为什么走）。
    * paused 也有原因时按 paused 的算。变了要 poke。
@@ -278,6 +280,12 @@ export class SquareAttendance {
       this.d.onServerFlag?.(r.enabled)
       this.log(`课后广场：${r.message}`)
     } else if (me.squareEnabled === true) this.d.onServerFlag?.(true)
+    // 先把广场的会话真正打开：打不开就不去（原因只告诉家长）
+    if (this.d.ready && !(await this.d.ready())) {
+      this.set('waiting', '现在没在课后广场。')
+      return MIN
+    }
+    if (this.stopped) return MIN
     return this.visit(key)
   }
 

@@ -375,7 +375,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       const fits = g && g.toAct === 0 && m.turn === g.turn && (m.type === 'bid') === (g.phase === 'bidding')
       const card = m.type === 'play' && fits ? (m.moveId !== undefined ? turnMessage(r).moves.find((x) => x.id === m.moveId)?.cards[0] : m.cards?.[0]) : null
       const accepted = !!fits && (m.type !== 'play' || g.hands[0].includes(card))
-      act(s, 'club', m.type, { accepted, turn: m.turn, gameId: g?.gameId ?? null, bid: m.bid, card })
+      act(s, 'club', m.type, { accepted, turn: m.turn, gameId: g?.gameId ?? null, bid: m.bid, move: m.moveId ?? null, card })
       if (S.dropAcks.club > 0) {
         S.dropAcks.club--
         if (accepted) step()
@@ -567,6 +567,10 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
 
   /** 控制接口：run.mjs 按名字调。 */
   const control = {
+    /** 上一个场景留下的房间、聊天、邀请都不要。 */
+    clear: () => {
+      for (const m of [rooms, convs, invites]) m.clear()
+    },
     addStudent: (o) => addStudent(o),
     /** 清理学生：断开连接，学校名册里删掉。 */
     removeStudent: ({ studentId }) => {
