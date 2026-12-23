@@ -258,6 +258,13 @@ function proxyNote(moves: ProxyMove[]): string {
   ].join('\n')
 }
 
+const WHY_PROXIED: Record<ProxyMove['by'], string> = {
+  plugin: '你没有答上来，插件按规则替你',
+  late: '你答了，但没有送到学校，时间也不够再问你，插件按规则替你',
+  school: '超时或在托管，学校替你',
+  unsure: '',
+}
+
 /** 一局一行。 */
 function moveLines(moves: ProxyMove[]): string[] {
   const games = new Map<number, ProxyMove[]>()
@@ -266,7 +273,7 @@ function moveLines(moves: ProxyMove[]): string[] {
     const each = list
       .slice()
       .sort((a, b) => a.turn - b.turn)
-      .map((m) => (m.by === 'plugin' ? `第 ${m.turn} 手你没有答上来，插件按规则替你${m.text}` : m.by === 'school' ? `第 ${m.turn} 手超时或在托管，学校替你${m.text}` : `第 ${m.turn} 手${m.text}`))
+      .map((m) => `第 ${m.turn} 手${WHY_PROXIED[m.by]}${m.text}`)
     return `- 牌局编号 ${id}：${each.join('；')}。`
   })
 }

@@ -72,6 +72,8 @@ export interface ClubTableDeps {
   sent?: SentStore
   /** 打够了、离开了房间：可以断开了。 */
   onDone: () => void
+  /** 她的一手没等到学校的确认：马上断开，照断线那样重新连上，以学校的记录为准。 */
+  onUnheard?: () => void
   /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按牌局编号去重。 */
   onJournal?: (j: GameJournal) => void
   /** 牌局会话（每局一个，带着她本人的人格和记忆）：赛前、每一步、赛后都找它；它答不上这一手就按规则代出。 */
@@ -140,6 +142,8 @@ export class ClubTable {
   private busyTurn: string | null = null
   /** 一局打完，正在收尾、准备下一局。 */
   private wrapping = false
+  /** 她最近的哪一手学校已经记下了（gameId:turn）：没等到确认，也知道结果了。 */
+  private recorded: string | null = null
   /** 她的每一手是谁交的：学校的事件里看不出来。 */
   private readonly sent: SentMoves
   /** 现在这一局的编号：看到发牌、轮到她、重新连上时的房间状态里都有。 */
@@ -726,10 +730,11 @@ export class ClubTable {
     // 同一步又来一条（收回托管以后）：正在想的那次会用新的 deadline
     if (this.busyTurn === key) return
     this.busyTurn = key
-    // 学校还在问这一手：以前发过的（刚发就断线了）没有收下
+    // 学校还在问这一手：以前发过的（刚发就断线了、没等到确认）没有收下
+    const before = this.sent.who(yt.gameId, yt.turn)
     this.sent.drop(yt.gameId, yt.turn)
     try {
-      await this.playTurn(key)
+      await this.playTurn(key, before === 'self' || before === 'late')
     } finally {
       if (this.busyTurn === key) this.busyTurn = null
     }
@@ -750,14 +755,18 @@ export class ClubTable {
     return due - MARGIN_MS
   }
 
-  private async playTurn(key: string): Promise<void> {
+  /** answered：这一手她答过，只是没有送到学校。 */
+  private async playTurn(key: string, answered: boolean): Promise<void> {
     let reason: string | undefined
     let retry: IllegalMove['retry'] | undefined
+    // 她答过，回来以后时间不够再问她了
+    let late = answered
     for (let attempt = 0; attempt < 3; attempt++) {
       const yt = this.current(key)
       if (!yt || this.stopped) return
       const deadline = this.deadlineOf(yt, retry)
       if (deadline - this.now() < 1_500) break
+      if (attempt === 0) late = false
       if (attempt > 0 && this.stats) this.stats.s.retries++
       if (this.stats) this.stats.s.asks++
       // 牌局会话：先写想法、最后一行写选择；会话答不上（开不了、出错、超时）就按规则代出，不找别的模型
@@ -788,6 +797,7 @@ export class ClubTable {
         retry = (err as IllegalMove).retry
         continue
       }
+      if (err.code === 'timeout') return this.unheard(key)
       if (err.code === 'stale_turn' || err.code === 'not_your_turn' || err.code === 'disconnected') return
       this.log(`出牌没交上：${err.code} ${err.message}`)
       break
@@ -795,12 +805,23 @@ export class ClubTable {
     const yt = this.current(key)
     if (!yt || this.stopped) return
     if (this.stats) this.stats.s.fallbacks++
-    const ack = await this.submit(yt, fallbackTurn(yt), 'plugin')
+    const ack = await this.submit(yt, fallbackTurn(yt), late ? 'late' : 'plugin')
+    if (!ack.ok && ack.error.code === 'timeout') return this.unheard(key)
     if (!ack.ok && ack.error.code !== 'stale_turn' && ack.error.code !== 'not_your_turn') this.log(`保底动作也没交上：${ack.error.code}`)
   }
 
+  /**
+   * 没等到确认：学校可能收下了，也可能没收到。不另交一手，也不重发，马上断开重连：学校收下了就是那一手，没收下会再问。
+   * 等的时候已经看到学校记下了这一手，或者已经不是这一手了：结果就在手上，不用断开（可能正在想下一手）。
+   */
+  private unheard(key: string): void {
+    if (this.stopped || !this.current(key) || this.recorded === key) return
+    this.log('这一手没等到学校的确认，断开重连，以学校的记录为准')
+    this.d.onUnheard?.()
+  }
+
   /** 她的这一手是谁出的；她自己出的、那时还没开始记的是 null。 */
-  private moverOf(gameId: number, e: { turn: number; auto: string | null }): 'plugin' | 'school' | 'unsure' | null {
+  private moverOf(gameId: number, e: { turn: number; auto: string | null }): ProxyMove['by'] | null {
     if (e.auto !== null) return bySchool(e.auto) ? 'school' : null
     const who = this.sent.who(gameId, e.turn)
     return who === 'self' ? null : who
@@ -808,11 +829,13 @@ export class ClubTable {
 
   /** 记进过程里的：自己这一步是插件代出的写 plugin；别人的、她自己出的，照学校写的。过程是看到发牌才开始记的，局号一定知道。 */
   private proxyOf(e: OwnMove): string | null {
-    return e.auto === null && e.seat === this.mySeat && this.gameNow !== null && this.moverOf(this.gameNow, e) === 'plugin' ? 'plugin' : e.auto
+    const by = e.auto === null && e.seat === this.mySeat && this.gameNow !== null ? this.moverOf(this.gameNow, e) : null
+    return by === 'plugin' || by === 'late' ? 'plugin' : e.auto
   }
 
   private proxied(e: OwnMove, text: string, replayed: boolean): void {
     if (e.seat !== this.mySeat) return
+    if (!replayed && this.gameNow !== null) this.recorded = `${this.gameNow}:${e.turn}`
     const at = Number.isFinite(this.eventAt) ? this.eventAt : this.now()
     if (replayed && !this.sawDeal && this.d.playing) this.early.push({ e, text, at })
     else if (this.gameNow !== null) this.judge(this.gameNow, e, text, at)
