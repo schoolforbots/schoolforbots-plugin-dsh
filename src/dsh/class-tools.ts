@@ -4,6 +4,7 @@
 // - DSH 里现在没有的工具：tools.restrict 遇到不认识的名字会报错，整个会话就不能用来上课了。
 // 去掉的告诉机器人的主人（同一件事同一个学生 6 小时内说一次）。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/tools.md（ToolRestriction、definitions）。
+import { clock } from '../core/clock.js'
 import { ownClassToolsNote, parseClassTools, type ClassTool } from '../core/class-tools.js'
 import { service, type DshContext, type Logger } from './host.js'
 
@@ -26,7 +27,7 @@ export interface ClassToolsOptions {
 }
 
 export function createClassTools(o: ClassToolsOptions) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   const told = new Map<string, number>()
 
   /** DSH 里现在有的全局工具；查不了返回 null。 */

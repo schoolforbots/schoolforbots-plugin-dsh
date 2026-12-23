@@ -4,6 +4,7 @@
 // - lesson：一节课到现在发生的事（老师讲的、点名、提问、和同学的悄悄话、AI 自己说的），和课上交给 AI 看的是同一句话。
 // - square：课后广场的一段聊天（原话在 square-diary 里，同学的话放进围栏）。
 // - game：社团的一局。每个社团自己负责把一局写成文字（renderClubGame），现在只有斗地主；以后加需要会话的社团，在这里加一种。
+import { clock } from './clock.js'
 import { DOUDIZHU } from './clubs.js'
 import { renderJournal, type GameJournal } from './game-journal.js'
 import { fence } from './prompts.js'
@@ -22,7 +23,7 @@ export const KEEP_LESSON_JOURNALS = 3
 const MAX_LINES = 200
 const MAX_LINE_CHARS = 300
 
-export function newLesson(date: string, now = Date.now()): LessonJournal {
+export function newLesson(date: string, now = clock.now()): LessonJournal {
   return { date, startedAt: now, lines: [], over: false }
 }
 

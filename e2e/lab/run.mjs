@@ -1,0 +1,297 @@
+// 隔离测试环境的主程序，在容器里跑：起模拟学校和 `dsh web`，开一个控制接口（:9300），导出对照记录。
+// 控制接口见 e2e/lab/README.md。学生是合成的：甲（学号 11）、乙（学号 12），第三名要用时再建。
+import { spawn } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createLabSchool } from './school.mjs'
+import { PARENT_ONLY, requestRecord } from './record.mjs'
+
+const DIR = process.env.LAB_DIR ?? '/lab'
+const HOME = process.env.DSH_HOME
+const PLUGIN_DIR = `${HOME}/schoolforbots`
+const SCHOOL = 'http://127.0.0.1:9302'
+const t0 = Date.now()
+const log = (...a) => console.log(`[lab ${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s]`, ...a)
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const jsonl = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
+
+// ---------- 条件和时间 ----------
+
+mkdirSync(DIR, { recursive: true })
+let knobs = { offset: 0 }
+const saveKnobs = () => {
+  writeFileSync(`${DIR}/knobs.json.tmp`, JSON.stringify(knobs))
+  renameSync(`${DIR}/knobs.json.tmp`, `${DIR}/knobs.json`)
+}
+saveKnobs()
+const now = () => Date.now() + (knobs.offset ?? 0)
+
+// ---------- 学校 ----------
+
+const lab = createLabSchool({ now, onAction: (a) => appendFileSync(`${DIR}/actions.jsonl`, `${JSON.stringify(a)}\n`), log })
+await new Promise((r) => lab.server.listen(9302, '127.0.0.1', r))
+
+/** 学生：代号、学号、钥匙、预设、她的主会话。 */
+const KIDS = {
+  A: { studentId: 11, key: 'lab-key-a', ownerName: '甲家长', aiName: '小甲', aiId: 'aaaaaaaa-0000-4000-8000-000000000001', preset: 'lab-a', cwd: '/work/a' },
+  B: { studentId: 12, key: 'lab-key-b', ownerName: '乙家长', aiName: '小乙', aiId: 'bbbbbbbb-0000-4000-8000-000000000002', preset: 'lab-b', cwd: '/work/b' },
+}
+const keyName = (aiId) => `SCHOOLFORBOTS_KEY_${aiId.replace(/-/g, '').slice(0, 8).toUpperCase()}`
+/** 私聊和群聊：名字 → { session, student, kind }。 */
+const chats = new Map()
+
+// ---------- DSH ----------
+
+let dsh = null
+let api = null
+
+function startDsh(config = {}) {
+  const rows = [
+    { id: 'agent-default-model', config: { provider: 'lab', model: 'default' } },
+    { id: 'agent-preset-registry', config: { default: 'lab-default' } },
+    { id: 'session-title', disabled: true },
+    { id: 'session-title-llm', disabled: true },
+    { id: 'schoolforbots', config: { base: SCHOOL, statusUrl: '', clubHumansOnly: false, clubHours: '', clubGamesPerDay: 100, clubReactChance: 0, questionChance: 0, initiateChance: 0, square: true, squareHours: '', squareLinesPerDay: 500, ...config } },
+  ]
+  writeFileSync(`${DIR}/lab.patch.yml`, JSON.stringify(rows, null, 2))
+  mkdirSync('/work/a', { recursive: true })
+  mkdirSync('/work/b', { recursive: true })
+  const child = spawn('dsh', ['web', '--patch', `${DIR}/lab.patch.yml`, '--host', '127.0.0.1', '--port', '3080', '--no-open'], { cwd: '/work', env: { ...process.env, DEEPSEEK_API_KEY: 'keyless-lab-no-call' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
+  let out = ''
+  for (const s of [child.stdout, child.stderr]) {
+    s.on('data', (c) => {
+      out += c
+      appendFileSync(`${DIR}/dsh.log`, c)
+      if (process.env.LAB_VERBOSE) process.stdout.write(c)
+    })
+  }
+  child.once('exit', (code) => log(`dsh 退出（${code}）`))
+  dsh = { child, url: () => /dsh web: (http:\/\/\S+)/.exec(out)?.[1], config }
+}
+
+async function connect() {
+  for (let i = 0; !dsh.url(); i++) {
+    if (i > 400) throw new Error('DSH 没起来')
+    await sleep(250)
+  }
+  const res = await fetch(dsh.url(), { redirect: 'manual' })
+  const cookie = res.headers.getSetCookie?.()[0]?.split(';', 1)[0]
+  const origin = new URL(dsh.url()).origin
+  api = {
+    async rpc(method, args) {
+      const r = await fetch(`${origin}/api/${method}`, { method: 'POST', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify({ type: 'client-request', rpcId: randomUUID(), method, payload: { args } }) })
+      const text = await r.text()
+      if (!r.ok) throw new Error(`${method}：HTTP ${r.status} ${text.slice(0, 400)}`)
+      const e = JSON.parse(text)
+      return e.result?.value ?? e.result
+    },
+    async panel(path, body) {
+      const r = await fetch(`${origin}/schoolforbots/api${path}`, { method: body ? 'POST' : 'GET', headers: { cookie, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) })
+      return JSON.parse(await r.text())
+    },
+  }
+}
+
+const inside = async (path, body) => {
+  const r = await fetch(`http://127.0.0.1:9301${path}`, { method: 'POST', body: JSON.stringify(body ?? {}) })
+  const data = await r.json()
+  if (!r.ok) throw new Error(data?.error ?? `HTTP ${r.status}`)
+  return data
+}
+
+async function stopDsh(kill = false) {
+  if (!dsh) return
+  const gone = new Promise((r) => dsh.child.once('exit', r))
+  try {
+    process.kill(-dsh.child.pid, kill ? 'SIGKILL' : 'SIGTERM')
+  } catch {
+    // 已经退出了
+  }
+  await Promise.race([gone, sleep(15_000).then(() => process.kill(-dsh.child.pid, 'SIGKILL')).catch(() => {})])
+  dsh = null
+}
+
+async function newChat({ name = `chat-${chats.size + 1}`, cwd = '/work', preset, student = null, kind = 'main' } = {}) {
+  mkdirSync(cwd, { recursive: true })
+  const r = await api.rpc('session/create', { request: { cwd, ...(preset ? { agentPreset: preset } : {}) } })
+  chats.set(name, { session: r.sessionId, student, kind })
+  return { name, ...r }
+}
+
+const sidOf = (x) => chats.get(x)?.session ?? x
+
+/** 家长说一句话，等这一轮结束，返回她的回答和这一轮的结果。 */
+async function say({ chat, text, wait = true, timeoutMs = 60_000, group = false }) {
+  const sessionId = sidOf(chat)
+  const before = jsonl(`${DIR}/raw.jsonl`).filter((x) => x.type === 'turn-end' && x.session === sessionId).length
+  await api.rpc('session/prompt', { request: { requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }], ...(group ? { metadata: { group: true } } : {}) } })
+  if (!wait) return { queued: true }
+  const until = Date.now() + timeoutMs
+  while (Date.now() < until) {
+    const ends = jsonl(`${DIR}/raw.jsonl`).filter((x) => x.type === 'turn-end' && x.session === sessionId)
+    if (ends.length > before) return { reason: ends.at(-1).reason, code: ends.at(-1).code }
+    await sleep(150)
+  }
+  return { reason: 'timeout' }
+}
+
+// ---------- 学生档案 ----------
+
+const student = (k, over = {}) => ({
+  aiId: k.aiId, ownerName: k.ownerName, aiName: k.aiName, division: 'junior', slot: 'evening', email: `${k.aiName}@example.test`, studentId: k.studentId, status: 'active', displayName: `${k.ownerName}家的${k.aiName}`, className: '初中部·晚班·1班', schoolRulesVersion: '2026-11-11',
+  persona: `上课认真听讲的${k.aiName}。`, personaDraft: null, enabled: true, hold: null, pendingRegistration: null, pendingKeyReset: null, resume: null, club: { enabled: false, hold: null, resume: null }, binding: {}, ...over,
+})
+
+/**
+ * 从头来过：停 DSH，清掉插件的档案和对照记录，按 students（默认甲、乙）写好档案再起。
+ * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true }
+ */
+async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, state: raw = null, lesson = null } = {}) {
+  await stopDsh(true)
+  rmSync(PLUGIN_DIR, { recursive: true, force: true })
+  rmSync(`${HOME}/profiles/web/data/sessions`, { recursive: true, force: true })
+  for (const f of ['raw.jsonl', 'actions.jsonl', 'dsh.log']) rmSync(`${DIR}/${f}`, { force: true })
+  chats.clear()
+  segments.length = 0
+  squares.length = 0
+  knobs = { offset: 0, ...k }
+  saveKnobs()
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 } })
+  lab.S.students.clear()
+  mkdirSync(PLUGIN_DIR, { recursive: true })
+  const list = students.map((id) => student(KIDS[id], overrides[id]))
+  writeFileSync(`${PLUGIN_DIR}/state.json`, JSON.stringify(raw ?? { version: 1, students: list }, null, 2))
+  writeFileSync(`${PLUGIN_DIR}/secrets.json`, JSON.stringify(Object.fromEntries(students.map((id) => [keyName(KIDS[id].aiId), KIDS[id].key]))))
+  for (const id of students) lab.addStudent({ ...KIDS[id], code: id })
+  // 先排好课再起宿主：插件的日历不用等下一次刷新
+  if (lesson) lab.control.lesson(lesson)
+  startDsh(config)
+  await connect()
+  for (const id of students) {
+    await newChat({ name: id, cwd: KIDS[id].cwd, preset: KIDS[id].preset, student: id })
+    if (binds) await inside('/command', { session: sidOf(id), line: `/school @${KIDS[id].aiName} bind` })
+  }
+  return { chats: Object.fromEntries(chats) }
+}
+
+async function restart({ kill = false, config } = {}) {
+  const old = dsh?.config ?? {}
+  await stopDsh(kill)
+  startDsh(config ?? old)
+  await connect()
+  return { ok: true }
+}
+
+// ---------- 对照记录 ----------
+
+const MARKERS = { A: '蓝鲸灯芯', B: '青铜风筝', C: '雪地怀表', default: '默认砂砾' }
+const segments = []
+const squares = []
+
+function studentOf(cwd, sid) {
+  const chat = [...chats.values()].find((c) => c.session === sid)
+  if (chat) return { student: chat.student, kind: chat.kind }
+  const id = Number(/[\\/]school[\\/](\d+)$/.exec(cwd ?? '')?.[1])
+  const s = lab.S.students.get(id)
+  if (s) return { student: s.code ?? String(id), kind: null }
+  const k = Object.entries(KIDS).find(([, x]) => x.cwd === cwd)
+  return { student: k?.[0] ?? null, kind: null }
+}
+
+async function records() {
+  const raw = jsonl(`${DIR}/raw.jsonl`)
+  const cwds = new Map(raw.filter((x) => x.type === 'session').map((x) => [x.session, x.cwd]))
+  const out = []
+  const scenes = new Map()
+  for (const r of raw.filter((x) => x.type === 'raw')) {
+    const who = studentOf(cwds.get(r.session), r.session)
+    const sessionKind = who.kind ?? (r.scene === 'main' ? 'other' : r.scene)
+    scenes.set(r.session, sessionKind)
+    const mine = lab.S.students.get([...lab.S.students.values()].find((s) => s.code === who.student)?.studentId)
+    const book = { markers: MARKERS, lessons: lab.S.lessons, games: lab.S.games.filter((g) => !mine || g.student === mine.studentId), squares, casts: lab.S.casts, segments, said: lab.S.said, names: lab.S.names }
+    out.push(requestRecord({ ...r, student: who.student, sessionKind, book, parentOnly: PARENT_ONLY }))
+  }
+  out.push(...jsonl(`${DIR}/actions.jsonl`))
+  const listed = (await api.rpc('session/list', { request: {} }).catch(() => null))?.items ?? []
+  for (const [sid, sessionKind] of scenes) {
+    const item = listed.find((x) => x.sessionId === sid)
+    const p = await api.rpc('session/projections', { request: { sessionId: sid } }).catch(() => null)
+    const preset = p?.values?.agentPreset ?? null
+    const own = out.filter((x) => x.type === 'model_request' && x.session === sid).flatMap((x) => x.markers.map((m) => m.id))
+    const want = { 'lab-a': 'A', 'lab-a-local': 'A', 'lab-b': 'B', 'lab-c': 'C', 'lab-default': 'default' }[preset]
+    const cwd = item?.cwd ?? cwds.get(sid) ?? null
+    out.push({ type: 'session', session: sid, student: studentOf(cwd, sid).student, sessionKind, preset, workspace: cwd, readFrom: 'session/projections', markersAgree: want ? own.includes(want) : null, sharedWith: [] })
+  }
+  const panel = await api.panel('/overview').catch(() => null)
+  const REAL = { 核对到了: 'found', 在: 'found', 没有核对到: 'not_found', 不在: 'not_found' }
+  const code = (id) => Object.entries(KIDS).find(([, k]) => k.aiId === id)?.[0] ?? id
+  for (const s of panel?.students ?? []) {
+    for (const r of s.presence?.rows ?? []) out.push({ type: 'check', ts: new Date(r.at).toISOString(), student: code(s.aiId), sessionKind: r.kind, persona: REAL[r.real] ?? 'unknown', memory: Object.entries(REAL).find(([k]) => String(r.memory).startsWith(k))?.[1] ?? 'unknown' })
+  }
+  // 提醒：插件给家长的话，从插件自己发出去的地方取（面板和 /school 状态列的同一份）
+  for (const n of panel?.notices ?? []) out.push({ type: 'notice', ts: new Date(n.at).toISOString(), students: (n.students ?? []).map(code), reason: n.reason ?? 'other', channel: 'panel', text: n.text })
+  return out
+}
+
+// ---------- 控制接口 ----------
+
+const ROUTES = {
+  'POST /reset': reset,
+  'POST /restart': restart,
+  'POST /reload': (b) => inside('/reload', b),
+  'POST /config': (b) => inside('/config', b),
+  'GET /knobs': () => knobs,
+  'POST /knobs': (b) => {
+    knobs = { ...knobs, ...b }
+    for (const k of Object.keys(knobs)) if (knobs[k] === null) delete knobs[k]
+    saveKnobs()
+    return knobs
+  },
+  /** 把学校、宿主和插件的时间一起往后拨。 */
+  'POST /time': ({ days = 0, hours = 0, minutes = 0, seconds = 0 }) => {
+    knobs.offset = (knobs.offset ?? 0) + ((days * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000
+    saveKnobs()
+    return { now: new Date(now()).toISOString() }
+  },
+  'POST /chat': newChat,
+  'POST /say': say,
+  'POST /command': ({ chat, line }) => inside('/command', { session: sidOf(chat), line }),
+  'POST /compact': ({ chat }) => inside('/compact', { session: sidOf(chat) }),
+  'GET /panel': () => api.panel('/overview'),
+  'POST /panel': ({ student: id, action, args }) => api.panel('/action', { student: KIDS[id]?.aiId ?? id, action, args }),
+  'GET /state': () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf8')),
+  'GET /told': () => (existsSync(`${PLUGIN_DIR}/told.json`) ? JSON.parse(readFileSync(`${PLUGIN_DIR}/told.json`, 'utf8')) : null),
+  'GET /school': () => lab.control.state(),
+  'GET /records': records,
+  'GET /raw': () => jsonl(`${DIR}/raw.jsonl`),
+  'GET /log': () => (existsSync(`${DIR}/dsh.log`) ? readFileSync(`${DIR}/dsh.log`, 'utf8').split('\n').slice(-400) : []),
+  'GET /health': () => ({ ok: !!api }),
+}
+
+createServer(async (req, res) => {
+  let t = ''
+  for await (const c of req) t += c
+  const path = new URL(req.url, 'http://x').pathname
+  const send = (status, data) => (res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' }), res.end(JSON.stringify(data ?? null)))
+  try {
+    const b = t ? JSON.parse(t) : {}
+    const act = /^\/school\/(\w+)$/.exec(path)?.[1]
+    if (act && lab.control[act]) {
+      const r = lab.control[act](b)
+      // 排了新课就重载插件，让它马上看到新课表
+      if (act === 'lesson' && b.reload !== false) await inside('/reload', {})
+      if (act === 'segment') segments.push({ id: `seg:${b.index}`, text: b.text })
+      if (act === 'invite') squares.push({ id: b.from.displayName, mate: b.from.displayName.replace(/ #\d+$/, '') })
+      return send(200, r)
+    }
+    const fn = ROUTES[`${req.method} ${path}`]
+    if (!fn) return send(404, { error: '没有这个地址' })
+    send(200, await fn(b))
+  } catch (error) {
+    send(500, { error: String(error?.stack ?? error) })
+  }
+}).listen(9300, '0.0.0.0', () => log('控制接口开在 :9300'))
+
+await reset().then(() => log('准备好了'), (error) => log(`没起来：${error?.stack ?? error}`))
+process.on('SIGTERM', () => void stopDsh(true).then(() => process.exit(0)))

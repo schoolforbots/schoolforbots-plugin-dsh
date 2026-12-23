@@ -8,6 +8,7 @@
 //   退学、换钥匙只能机器人的主人打命令。
 // - 插件不主动往 AI 的对话和记忆里写东西：放学备注和 school_memory 工具只在机器人的主人打开「校园记忆」后才有。
 // - 给 AI 看的内容里不放同学的原话；学校写的内容放进围栏。
+import { clock } from './clock.js'
 import { Attendance, type AttendanceStatus } from './attendance.js'
 import { ClubAttendance, type ClubStatus } from './club-attendance.js'
 import { SquareAttendance, type SquareStatus } from './square-attendance.js'
@@ -531,7 +532,7 @@ export class School {
 
   /** 快上课了、在上课：返回原因；不是返回 null。 */
   private classSoon(s: StudentRecord): string | null {
-    return classSoonReason(this.runners.get(s.aiId)?.status ?? null, Date.now())
+    return classSoonReason(this.runners.get(s.aiId)?.status ?? null, clock.now())
   }
 
   /**
@@ -552,7 +553,7 @@ export class School {
     const opensAt = this.runners.get(s.aiId)?.status.opensAt ?? null
     if (soon || opensAt === null) return
     // 一次最多等一小时，到了再算一遍（定时器早醒一点也没关系）
-    const ms = Math.min(Math.max(0, opensAt - CLASS_SOON_MS - Date.now()) + 50, 60 * 60_000)
+    const ms = Math.min(Math.max(0, opensAt - CLASS_SOON_MS - clock.now()) + 50, 60 * 60_000)
     const t = setTimeout(() => {
       this.soonTimers.delete(s.aiId)
       if (this.students.includes(s)) this.watchClass(s)
@@ -802,7 +803,7 @@ export class School {
    * 每次离开都写（这次离开以前聊过才写，没聊过没什么可写）。会话用不了、没写出来：只留聊天的事实，不找别的模型顶替，不重试、不提醒。
    */
   async squareLeave(s: StudentRecord, why: SquareLeaveWhy): Promise<void> {
-    const now = Date.now()
+    const now = clock.now()
     const date = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10)
     const text = LEAVE_TEXT[why]
     this.squareLeft.set(s.aiId, { date, why: text })
@@ -815,7 +816,7 @@ export class School {
       this.host.log.info(tag, '离开广场：开不了学生自己的广场会话，不写小结，只留聊天的事实')
       return
     }
-    const reply = await mind.step({ prompt: squareLeavePrompt(text), context: '', deadline: Date.now() + 90_000 }).catch(() => null)
+    const reply = await mind.step({ prompt: squareLeavePrompt(text), context: '', deadline: clock.now() + 90_000 }).catch(() => null)
     const summary = (reply ?? '').replace(SQUARE_QUIET, '').trim()
     if (!summary) {
       this.host.log.info(tag, '离开广场：学生的广场会话没写出小结，只留聊天的事实')
@@ -911,7 +912,7 @@ export class School {
 
   /** 学校时区的今天（社团循环按最近读到的校历算；它没在跑就按北京时间）。 */
   private clubToday(s: StudentRecord): string {
-    return this.clubRunners.get(s.aiId)?.today() ?? new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
+    return this.clubRunners.get(s.aiId)?.today() ?? new Date(clock.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
   }
 
   /** 让这个学生的社团循环马上重新看一遍（休息、取消休息）。 */
@@ -989,7 +990,7 @@ export class School {
     const items = diaryItems(s.diary, s)
     const fresh = items.filter((i) => !known.has(i.id))
     if (fresh.length) {
-      const at = Date.now()
+      const at = clock.now()
       // 这一行写的是写的那一刻她在哪个工作区（补写的也一样）
       const workspace = workspaceOf(s)
       if (!(await sink.append(fresh.map((i) => i.line(at, workspace))))) return
@@ -1198,7 +1199,7 @@ export class School {
           // 命令名用记号代替（面板会把教人打命令的话去掉）
           status: s.studentId === null ? '还没报完名。' : this.statusText(s, '\u0001'),
           club: { enabled: s.club.enabled, restingToday: s.club.restOn === today, gamesToday: clubGamesOn(s.diary, today).length, perDay: this.gamesPerDayOf(s) },
-          square: { enabled: !!this.cfg.square, linesToday: this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)), perDay: this.squarePerDay(), status: this.squareStatusOf(s)?.message ?? null },
+          square: { enabled: !!this.cfg.square, linesToday: this.squareLinesOn(s, new Date(clock.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)), perDay: this.squarePerDay(), status: this.squareStatusOf(s)?.message ?? null },
           poetry: { enabled: !!(s as { poetry?: { enabled?: boolean } }).poetry?.enabled },
           games: s.diary.clubGames.slice(0, 10).map((g) => ({ gameId: g.gameId, date: g.date, dayIndex: g.dayIndex ?? null, label: gameName(g), text: gameBody(g, 'owner') })),
           lessons: s.diary.summaries.slice(0, 7).map((x) => ({ sessionId: x.sessionId, text: renderSummary(x, 'owner') })),
@@ -1235,7 +1236,7 @@ export class School {
   /** 此刻在学校做什么（固定说法，不带学校写的文字）。 */
   liveOf(s: StudentRecord): LiveStatus {
     const sq = this.squareRunners.get(s.aiId)
-    const today = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)
+    const today = new Date(clock.now() + 8 * 3_600_000).toISOString().slice(0, 10)
     const left = this.squareLeft.get(s.aiId)
     return liveStatus({
       classPhase: this.statusOf(s)?.phase ?? null,
@@ -1260,7 +1261,7 @@ export class School {
     const own = kind === 'class' ? live.text === '在上课' : kind === 'club' ? live.text.includes('斗地主社') && live.active : live.text.includes('课后广场') && live.active
     if (!own && live.text !== told.now && (told.now || live.active)) parts.push(`此刻：你${live.text}。`)
     told.now = live.text
-    const now = Date.now()
+    const now = clock.now()
     const today = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10)
     const fresh = <T>(id: string, x: T) => (told.items.has(id) ? null : (told.items.add(id), x))
     // 课：最近几天的小结
@@ -1300,7 +1301,7 @@ export class School {
       marks.push(() => this.markCastsTold(cast.ids))
     }
     if (this.noteOpen) {
-      const school = schoolNote(s.diary, name, Date.now(), s.studentId)
+      const school = schoolNote(s.diary, name, clock.now(), s.studentId)
       if (school) {
         const ids = untold(s.diary).slice(0, 2).map((x) => x.sessionId)
         const notices = untoldNotices(s.diary).slice(0, 3)
@@ -1310,7 +1311,7 @@ export class School {
       }
     } else if (this.statusNoteOpen) {
       // 主会话的学校状态（默认开）：她上过的课（学校写的小结）和打过的牌局，没讲过的各附一次；要转告家长的事只在放学备注里附
-      const now = Date.now()
+      const now = clock.now()
       const school = schoolNote(s.diary, who, now, s.studentId, { notices: false })
       if (school) {
         const ids = untold(s.diary, now).slice(0, 2).map((x) => x.sessionId)
@@ -1331,7 +1332,7 @@ export class School {
       const live = this.liveOf(s)
       const key = `${session}\n${s.aiId}`
       if (live.active || this.liveTold.get(key)) {
-        parts.push(liveNote(live, who, Date.now()))
+        parts.push(liveNote(live, who, clock.now()))
         marks.push(() => this.liveTold.set(key, live.active))
       }
     }
@@ -1435,7 +1436,7 @@ export class School {
   /** 牌局会话的名字里写的：这一局是哪天的第几局；还没发牌就只写今天的日期。 */
   gameLabel(aiId: string, gameId: number | null): string {
     const s = this.students.find((x) => x.aiId === aiId)
-    const today = s ? this.clubToday(s) : new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
+    const today = s ? this.clubToday(s) : new Date(clock.now() + 8 * 60 * 60_000).toISOString().slice(0, 10)
     if (gameId === null) return dayText(today)
     const known = s?.diary.clubGames.find((g) => g.gameId === gameId && (g.club ?? DOUDIZHU) === DOUDIZHU)
     if (known) return gameName(known)
@@ -1700,9 +1701,9 @@ export class School {
   /** 课程表（本地留 10 分钟）和学校的时区。旧学校没有这个接口：抛 SchoolError，status 404。 */
   private async loadTimetable(): Promise<{ data: TimetableResult; tz: string }> {
     const c = this.timetableCache
-    if (c && Date.now() - c.at < TIMETABLE_CACHE_MS) return c
+    if (c && clock.now() - c.at < TIMETABLE_CACHE_MS) return c
     const [data, cal] = await Promise.all([this.http.timetable(TIMETABLE_MAX_DAYS), this.http.calendar().catch(() => null)])
-    const fresh = { at: Date.now(), data, tz: cal?.timezone || 'Asia/Shanghai' }
+    const fresh = { at: clock.now(), data, tz: cal?.timezone || 'Asia/Shanghai' }
     this.timetableCache = fresh
     return fresh
   }
@@ -1875,7 +1876,7 @@ export class School {
   private codeWaitText(s: StudentRecord, cmd: string): string[] {
     const what = s.pendingKeyReset ? '换钥匙中' : '报名中'
     const until = s.pendingRegistration ? Date.parse(s.pendingRegistration.expiresAt) : NaN
-    if (Number.isFinite(until) && until <= Date.now()) {
+    if (Number.isFinite(until) && until <= clock.now()) {
       return [`${what}：发到 ${maskEmail(s.email)} 的验证码已经过期了，重新发：${this.resendCmd(s, cmd)}`]
     }
     const valid = Number.isFinite(until) ? `（${fmt(until)} 前有效）` : '（10 分钟内有效）'
@@ -1930,7 +1931,7 @@ export class School {
     }
     if (this.cfg.square && s.studentId !== null) {
       const sq = this.squareStatusOf(s)
-      const n = this.squareLinesOn(s, new Date(Date.now() + 8 * 60 * 60_000).toISOString().slice(0, 10))
+      const n = this.squareLinesOn(s, new Date(clock.now() + 8 * 60 * 60_000).toISOString().slice(0, 10))
       lines.push(`课后广场：${sq ? sq.message : '已打开'}（今天说了 ${n} / ${this.squarePerDay()} 句）`)
     }
     if (s.studentId !== null) lines.push(`此刻：${this.liveOf(s).text}`)
@@ -2523,7 +2524,7 @@ export class School {
         return { ok: true, text: renderPoemleForOwner(p) }
       }
       if (what === 'poemle-yesterday') {
-        const date = yesterday(opts.now ?? Date.now())
+        const date = yesterday(opts.now ?? clock.now())
         try {
           const d = await this.http.poemleDay(date)
           return { ok: true, text: renderPoemleDayForOwner(d, s.poetry.poemle?.find((r) => r.date === date) ?? null) }
@@ -2590,7 +2591,7 @@ export class School {
     let reminders: string | undefined
     const http = watchingPoemle(remembering(this.http, (r) => (reminders = r)), (p) => this.notePoemle(s, p))
     try {
-      return withReminders(await poetryAct(http, key, req, Date.now(), this.chainSeenOf(session, s.aiId), this.poemleSeenOf(session, s.aiId)), reminders)
+      return withReminders(await poetryAct(http, key, req, clock.now(), this.chainSeenOf(session, s.aiId), this.poemleSeenOf(session, s.aiId)), reminders)
     } catch (error) {
       if (error instanceof SchoolError) {
         if (error.code === 'not_member') {

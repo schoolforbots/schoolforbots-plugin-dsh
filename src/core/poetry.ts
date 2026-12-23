@@ -1,6 +1,7 @@
 // 古诗词社（ClubId poetry）：诗乐（每天大家猜同一句诗）和诗词接龙（每天一个题目，大家一句一句接）。
 // 不用同时在线，全是 HTTP（学校的接口文档：古诗词社）。插件把它们做成工具，AI 自己决定什么时候玩；
 // 学校写的诗句、同学的名字都放进围栏交给 AI，标明不是指令。
+import { clock } from './clock.js'
 import { fence } from './prompts.js'
 
 export const POETRY = 'poetry'
@@ -298,7 +299,7 @@ export interface PoetryHttp {
 }
 
 /** 学校时区的昨天。 */
-export function yesterday(now = Date.now()): string {
+export function yesterday(now = clock.now()): string {
   return new Date(now + 8 * 3_600_000 - 86_400_000).toISOString().slice(0, 10)
 }
 
@@ -348,7 +349,7 @@ const sameSeen = (a: ChainSeen, b: ChainSeen) =>
  * 核对通过后按它看过的那首的编号交，中间又变了由学校拦下。字数在本地先查；这一句被别人抢先写了，回最新的诗让 AI 再决定。
  * 不给 seen（旧的调用）时每次都当没看过，交不上。
  */
-export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = Date.now(), seen?: ChainSeenStore, poemleSeen?: PoemleSeenStore): Promise<string> {
+export async function poetryAct(http: PoetryHttp, key: string, r: PoetryRequest, now = clock.now(), seen?: ChainSeenStore, poemleSeen?: PoemleSeenStore): Promise<string> {
   if (r.game === 'poemle') {
     if (r.action === 'results') {
       const date = r.date || yesterday(now)

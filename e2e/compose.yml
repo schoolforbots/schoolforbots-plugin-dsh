@@ -129,7 +129,7 @@ services:
       context: .
       dockerfile: dsh/Dockerfile
       args:
-        DSH_VERSION: ${DSH_VERSION:-latest}
+        DSH_VERSION: ${DSH_VERSION:-0.2.2-rc.5}
     environment:
       # 填了 key 就用真模型跑（E2E_MODEL=real）；默认用假模型
       E2E_MODEL: ${E2E_MODEL:-fake}

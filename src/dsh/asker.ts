@@ -4,6 +4,7 @@
 // 填的模型用不了（models.ts 事先查）就用 DSH 的默认模型；调用出错、时间还够，就换默认模型再问一次。
 // 出处：deepseek-ai/deepseek-harness 的 docs/subsystems/llm-streaming.md（ctx.llm、GenerateOptions、StreamChunk）
 // 和 docs/subsystems/core.md（ctx.agentDefaultModel）。
+import { clock } from '../core/clock.js'
 import { service, type DshContext, type Logger } from './host.js'
 import { createModels, modelLabel, type ModelSelection, type Models } from './models.js'
 import type { ClubLog } from './club-log.js'
@@ -56,7 +57,7 @@ export function createAsker(o: AskerOptions) {
 
   /** 用 sel 问一次：到时限没答完返回 null，模型出错返回 ModelFailed。 */
   async function once(rt: LlmRuntime, sel: ModelSelection, req: AskReq, student: string, fallback = false): Promise<string | null | ModelFailed> {
-    const left = req.deadline - Date.now()
+    const left = req.deadline - clock.now()
     if (left < 1_000) return null
     const ac = new AbortController()
     const timer = setTimeout(() => ac.abort(), left)
@@ -109,7 +110,7 @@ export function createAsker(o: AskerOptions) {
       const fallback = picker.defaultModel()
       if (!custom || !fallback) return null
       picker.failed(student, sel, what, r.code)
-      if (req.deadline - Date.now() < RETRY_MIN_MS) return null
+      if (req.deadline - clock.now() < RETRY_MIN_MS) return null
       const again = await once(rt, fallback, req, student, true)
       return again instanceof ModelFailed ? null : again
     },

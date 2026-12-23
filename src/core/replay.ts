@@ -5,6 +5,7 @@
 // - 上课（LessonRecorder）：从连上到这节课结束（下课、被断开不再回来），一节课一个文件。
 //   每条标上说话的人：老师、自己、同学（学号和当时的名字），学校发的通知标成学校。私聊只收得到自己参与的。
 // - 不录模型的提示词和原话。文件怎么存、留多少由宿主定（SchoolHost.replays）。
+import { clock } from './clock.js'
 
 /** 文件格式的版本：以后改了格式要加一，回放时按版本读。 */
 export const REPLAY_FORMAT = 1
@@ -86,7 +87,7 @@ export class ClubRecorder {
   private tape: Tape
 
   constructor(private readonly o: { enabled: () => boolean; now?: () => number }) {
-    this.tape = new Tape(o.now ?? Date.now)
+    this.tape = new Tape(o.now ?? clock.now)
   }
 
   /** 连接层每收到、发出一条消息调一次。 */
@@ -122,7 +123,7 @@ export class LessonRecorder {
   private readonly startedAt: number
 
   constructor(private readonly o: { now?: () => number }) {
-    const now = o.now ?? Date.now
+    const now = o.now ?? clock.now
     this.tape = new Tape(now)
     this.startedAt = now()
   }
@@ -163,7 +164,7 @@ export class LessonRecorder {
         class: w.class ?? null,
         session: w.session ?? null,
         startedAt: new Date(this.startedAt).toISOString(),
-        endedAt: new Date(o.endedAt ?? Date.now()).toISOString(),
+        endedAt: new Date(o.endedAt ?? clock.now()).toISOString(),
         summary: this.summary,
         lines: lines.length,
         dropped,

@@ -4,6 +4,7 @@
 // 用量来自 DSH：社团是 ctx.llm.stream 里的 { type: 'usage' } 块，上课是会话事件 assistant/message 的 usage。
 // 几个数是分开算的（DSH 的 TokenUsage）：inputTokens 只算没命中缓存的输入，命中的在 cacheReadTokens，
 // 写进缓存的在 cacheWriteTokens；计费的输入是三者之和。
+import { clock } from '../core/clock.js'
 import { appendFile, rename, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Logger } from './host.js'
@@ -39,7 +40,7 @@ export function hitRate(u: TokenUsage): number | null {
 }
 
 export function createUsageLog(o: { dir: string; log: Logger; now?: () => number }) {
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   const file = join(o.dir, USAGE_FILE)
   /** 一条一条按顺序写，免得两次写入交错、换文件时撞上。 */
   let chain: Promise<void> = Promise.resolve()

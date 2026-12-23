@@ -6,6 +6,7 @@
 // - 不接受拼好的命令：看（GET /view）和做（POST /action）都只认白名单里的几种，参数逐个检查后再拼成 /school 命令，
 //   和机器人的主人自己打命令走同一条路。报名、换钥匙、退学不在这里。
 // - DSH 没有网页服务（比如 headless 组合）时什么都不注册，面板会说明打不开。
+import { clock } from '../core/clock.js'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { School } from '../core/school.js'
 import { service, type DshContext, type Logger } from './host.js'
@@ -235,7 +236,7 @@ export function actionCommand(action: string, a: Record<string, unknown>, option
 /** 插件在 npm 上的最新版本：面板顶上的"新版本"提示用。每小时最多问一次 npm，问不到就当没有。 */
 export function createVersionCheck(current: string, o: { fetch?: typeof fetch; now?: () => number; log?: Logger } = {}) {
   const doFetch = o.fetch ?? globalThis.fetch
-  const now = o.now ?? Date.now
+  const now = o.now ?? clock.now
   let cached: { at: number; latest: string | null } | null = null
   let pending: Promise<string | null> | null = null
   const ask = async (): Promise<string | null> => {

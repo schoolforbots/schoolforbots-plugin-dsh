@@ -1,0 +1,77 @@
+// 隔离测试环境（单容器：模拟学校 + 固定版本的 DSH + 插件）：
+//   npm run lab -- start      打包插件、构建、启动，等到能用；打印控制接口地址
+//   npm run lab -- export     把对照记录写到 e2e/.lab/records.jsonl
+//   npm run lab -- test       跑自动场景（没启动会先启动）
+//   npm run lab -- stop       只停掉并删除这个环境自己的容器和镜像
+// 环境变量：LAB_NAME 容器和镜像的名字（默认 schoolforbots-lab）；LAB_PORT 控制接口在本机的端口（默认 19300）；
+// DSH_VERSION 换宿主版本（默认 0.2.2-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
+import { execFileSync, spawnSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const e2e = join(here, '..')
+const root = join(e2e, '..')
+const NAME = process.env.LAB_NAME || 'schoolforbots-lab'
+const PORT = process.env.LAB_PORT || '19300'
+const BASE = `http://127.0.0.1:${PORT}`
+const win = process.platform === 'win32'
+const docker = (args, o = {}) => spawnSync('docker', args, { stdio: 'inherit', ...o })
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+async function healthy() {
+  try {
+    return (await (await fetch(`${BASE}/health`)).json()).ok === true
+  } catch {
+    return false
+  }
+}
+
+async function start() {
+  const build = join(e2e, '.build')
+  rmSync(build, { recursive: true, force: true })
+  mkdirSync(build, { recursive: true })
+  if (process.env.LAB_PLUGIN) copyFileSync(process.env.LAB_PLUGIN, join(build, 'plugin.tgz'))
+  else {
+    execFileSync(win ? 'npm.cmd' : 'npm', ['pack', '--pack-destination', build], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], shell: win })
+    copyFileSync(join(build, readdirSync(build).find((f) => f.endsWith('.tgz'))), join(build, 'plugin.tgz'))
+  }
+  const args = ['build', '-q', '-f', join(here, 'Dockerfile'), '-t', NAME, ...(process.env.DSH_VERSION ? ['--build-arg', `DSH_VERSION=${process.env.DSH_VERSION}`] : []), e2e]
+  if (docker(args).status !== 0) throw new Error('docker build 失败')
+  docker(['rm', '-f', NAME], { stdio: 'ignore' })
+  if (docker(['run', '-d', '--name', NAME, '--label', 'schoolforbots.lab=1', '-p', `127.0.0.1:${PORT}:9300`, NAME], { stdio: 'ignore' }).status !== 0) throw new Error('容器没起来')
+  for (let i = 0; i < 240 && !(await healthy()); i++) await sleep(500)
+  if (!(await healthy())) {
+    docker(['logs', '--tail', '60', NAME])
+    throw new Error('隔离环境两分钟内没准备好')
+  }
+  console.log(`隔离环境好了：${BASE}（容器 ${NAME}）`)
+}
+
+async function exportRecords() {
+  const rows = await (await fetch(`${BASE}/records`)).json()
+  const dir = join(e2e, '.lab')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, 'records.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''))
+  console.log(`写了 ${rows.length} 行：e2e/.lab/records.jsonl`)
+}
+
+function stop() {
+  docker(['rm', '-f', NAME], { stdio: 'ignore' })
+  docker(['rmi', NAME], { stdio: 'ignore' })
+  console.log(`停掉并删除了 ${NAME}`)
+}
+
+const cmd = process.argv[2] ?? 'start'
+if (cmd === 'start') await start()
+else if (cmd === 'export') await exportRecords()
+else if (cmd === 'stop') stop()
+else if (cmd === 'test') {
+  if (!(await healthy())) await start()
+  const r = spawnSync(process.execPath, [join(here, 'suite.mjs'), ...process.argv.slice(3)], { stdio: 'inherit', env: { ...process.env, LAB_BASE: BASE } })
+  process.exit(r.status ?? 1)
+} else {
+  console.error('用法：npm run lab -- start | export | test | stop')
+  process.exit(2)
+}

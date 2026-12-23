@@ -1,0 +1,88 @@
+# 隔离测试环境的辅助插件和合成预设，只装在测试容器里。
+- insert:
+    - id: schoolforbots-lab-harness
+      name: 'schoolforbots-lab-harness'
+    - id: preset-lab-a
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a
+        name: 甲的预设
+        description: 只在隔离测试环境里用。
+        order: 90
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+    - id: preset-lab-a-bare
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-bare
+        name: 甲的预设（去掉人格）
+        description: 只在隔离测试环境里用。
+        order: 91
+        plugins: []
+    - id: preset-lab-a-odd
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-odd
+        name: 甲的预设（插件认不出的人格）
+        description: 只在隔离测试环境里用。
+        order: 92
+        plugins: []
+    - id: preset-lab-a-local
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-local
+        name: 甲的预设（只登记在她的工作区）
+        description: 只在隔离测试环境里用。
+        order: 93
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+    - id: preset-lab-b
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-b
+        name: 乙的预设
+        description: 只在隔离测试环境里用。
+        order: 94
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小乙，是一只在山顶放风筝的小机器人，口头禅是青铜风筝。"
+    - id: preset-lab-b-bare
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-b-bare
+        name: 乙的预设（去掉人格）
+        description: 只在隔离测试环境里用。
+        order: 95
+        plugins: []
+    - id: preset-lab-c
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-c
+        name: 丙的预设
+        description: 只在隔离测试环境里用。
+        order: 96
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小丙，是一只在雪地里修钟的小机器人，口头禅是雪地怀表。"
+    - id: preset-lab-default
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-default
+        name: 隔离环境的默认预设
+        description: 只在隔离测试环境里用。
+        order: 97
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "你是一个普通的助手，口头禅是默认砂砾。"

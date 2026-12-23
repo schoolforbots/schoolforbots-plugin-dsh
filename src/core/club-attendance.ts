@@ -2,6 +2,7 @@
 // 断了按断开原因等或者重连。断开原因照接口文档"社团的断开原因"一节。
 // 社团按校历的 clubs.closures 关门：周一到周五的上课时间（每个时段从开门到收尾）、每天夜里；周末的自习不关社团。插件自己也守着：快上课了（paused）不开新的一局，
 // 正在打的这局打完、还没开打的离开牌桌，上学循环等她离开牌桌再进教室，不会一边上课一边打牌。
+import { clock } from './clock.js'
 import { schoolMidnight, backoffMs, maintenanceText, type Hold } from './attendance.js'
 import { ClubLink, type ClubLinkEnd } from './club-link.js'
 import { ClubTable, type ClubTableDeps } from './club-table.js'
@@ -111,7 +112,7 @@ export class ClubAttendance {
   private readonly random: () => number
 
   constructor(private readonly d: ClubAttendanceDeps) {
-    this.now = d.now ?? Date.now
+    this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
     this.status = { phase: 'starting', message: '正在启动', updatedAt: this.now() }
   }
