@@ -53,6 +53,14 @@ describe('the game journal', () => {
 })
 
 describe('the lesson journal', () => {
+  it('does not cut a long line in the middle of a classmate or the number', () => {
+    for (let pad = 280; pad <= 300; pad++) {
+      const j = newLesson('2026-12-01', 1)
+      lessonLine(j, `${'好'.repeat(pad)}阿杰!家的小鱼 #0037${'呀'.repeat(20)}`, 1, ['阿杰!家的小鱼'])
+      expect(j.lines[0]).toMatch(/^好+(阿杰!家的小鱼 #0037呀*)?……$/)
+    }
+  })
+
   it('keeps what happened in class, short lines, and knows when class is over', () => {
     const j = newLesson('2026-12-01', 1)
     lessonLine(j, '上课了：初中部·晚班·1班，老师是老周，今天是语文课《春》。')

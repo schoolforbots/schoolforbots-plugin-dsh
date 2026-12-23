@@ -80,7 +80,7 @@ export interface ClassroomDeps {
    * 课上发生的每件事（和交给 AI 看的是同一句话）：给主会话的 school_story 查这节课到现在的过程。
    * seq 是学校的事件编号（插件自己记的事没有）：从头补发时同一件事会再来一次。
    */
-  onLine?: (line: string, seq: number | null) => void
+  onLine?: (line: string, seq: number | null, names: string[]) => void
   /** 这节课以前送到哪里了（断线、插件重启以后接着送）；没送过是 null。 */
   loadPosition?: (sessionId: number) => LessonPosition | null
   savePosition?: (p: LessonPosition) => void
@@ -446,7 +446,7 @@ export class Classroom {
    */
   private note(line: string, seen = false): void {
     const seq = this.at
-    this.deps.onLine?.(line, seq)
+    this.deps.onLine?.(line, seq, [...this.met.values()].flatMap(calledAs).map(bareName))
     if (seq !== null && this.delivered !== null && seq <= this.delivered) {
       this.history = [...this.history, line].slice(-RECAP_LINES)
       return

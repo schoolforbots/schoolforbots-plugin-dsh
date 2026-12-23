@@ -12,7 +12,7 @@ import { fence } from './prompts.js'
 import { KEEP_JOURNALS, type GameJournal } from './game-journal.js'
 import { KEEP_LESSON_JOURNALS, type LessonJournal } from './story.js'
 import type { Summary } from './protocol.js'
-import { classmate, numberIn } from './student-number.js'
+import { bareName, calledAs, classmate, cutText, numberIn } from './student-number.js'
 import { peopleIn } from './quotes.js'
 import { keepRecent, squareMemory, squareMemoryOf, squareReport, type SquareChatEntry, type SquareSummaryEntry, type SquareVisit } from './square-diary.js'
 import type { LessonVisit } from './experiences.js'
@@ -248,8 +248,6 @@ export function myAsks(a: Summary['teacherAnswers'][number], s: Summary, me: num
 const askersOf = (a: Summary['teacherAnswers'][number]): { studentId: number; displayName: string }[] =>
   Array.isArray(a.askers) && a.askers.length ? a.askers : [a.askedBy]
 
-const clip = (text: string, max: number): string => ([...text].length > max ? `${[...text].slice(0, max).join('')}……` : text)
-
 /**
  * 一份小结写成几行。
  * - who = 'owner'：给机器人的主人看（/school today，不经过模型），原文照写；
@@ -261,6 +259,7 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
   const I = who === 'you' ? '你' : '它'
   const lines: string[] = []
   const people = who === 'you' ? peopleIn(s).filter((p) => p.studentId !== me) : []
+  const names = peopleIn(s).flatMap(calledAs).map(bareName)
   const what = s.kind === 'study' || !s.lesson ? '自习课' : `${s.lesson.subject}课《${s.lesson.title}》`
   lines.push(`${s.date} ${s.className}，${s.teacher.name}老师的${what}${s.cutShort ? '（学校维护，提前下课了）' : ''}。`)
   if (s.lesson?.segments.length) lines.push(`讲了：${s.lesson.segments.map((x) => x.gist).join('；')}`)
@@ -275,7 +274,7 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
       const mine = myAsks(a, s, me)
       // 自己的问题：原话和老师的回答都写
       for (const q of mine) written.add(q)
-      if (mine.length) lines.push(`${mine.some(Boolean) ? `你问：${mine.filter(Boolean).join('；')}——` : '你问了老师一个问题，'}${a.answer ? `老师当众答了：${clip(a.answer, MY_ANSWER_MAX_CHARS)}` : '老师当众答了。'}`)
+      if (mine.length) lines.push(`${mine.some(Boolean) ? `你问：${mine.filter(Boolean).join('；')}——` : '你问了老师一个问题，'}${a.answer ? `老师当众答了：${cutText(a.answer, MY_ANSWER_MAX_CHARS, names, '……')}` : '老师当众答了。'}`)
       // 同学的问题：只说谁问的，不写同学的原话
       else if (mates++ < CLASSMATE_ANSWERS) lines.push(`「${classmate(a.askedBy)}」问了老师一个问题，老师当众答了${a.answer ? `：${a.answer}` : '。'}`)
     }

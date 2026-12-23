@@ -61,6 +61,30 @@ export function numbered<T>(x: T): T {
   return out as T
 }
 
+const escaped = (n: string) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/** 按句子切的时候用，拼在正则里"一个字"的前面：名字连同后面的学号当成一个字，名字里的 ! ? 。 不算句末。长的名字先认。 */
+export const wholeNames = (names: Iterable<string>): string => [...names].filter(Boolean).sort((a, b) => b.length - a.length).map((n) => `${escaped(n)}(?: #\\d{4,})?|`).join('')
+
+/**
+ * 太长的截到 max 个字，不从名字或学号中间切：切到认得的名字（连同学号）中间，停在名字前面；
+ * 只看得出是学号的，把学号写完。切短了的末尾接上 more。
+ */
+export function cutText(text: string, max: number, names: Iterable<string> = [], more = ''): string {
+  const chars = [...text]
+  if (chars.length <= max) return text
+  let at = chars.slice(0, max).join('').length
+  for (const m of text.matchAll(new RegExp(`${wholeNames(names)} #\\d{4,}`, 'gu'))) {
+    if (m.index > at) break
+    const end = m.index + m[0].length
+    if (end > at) {
+      at = m[0].startsWith(' #') ? end : m.index
+      break
+    }
+  }
+  return text.slice(0, at) + more
+}
+
 /**
  * 一段别人写好的话（老师说的、她自己写的小结）里提到同学：认得准是谁的，名字后面补上学号，每一处只带一次。
  * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，学校没给学号的不猜，照原样。
@@ -75,14 +99,15 @@ export function numberIn(text: string, people: Iterable<Named>, by: 'line' | 'se
     }),
   )
   if (!known.size) return text
-  // 长的名字先认：短名字可能是它的一部分。后面已经跟着别的学号的是另一位同名同学，不动
-  const names = [...known.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+  // 长的名字先认：短名字可能是它的一部分（长的那个分不清是谁的，也不能只认出里面的短名字）。后面已经跟着别的学号的是另一位同名同学，不动
+  const names = [...ids.keys()].filter((name) => [...name].length >= 4).sort((a, b) => b.length - a.length).map(escaped)
   const find = new RegExp(`(${names.join('|')})( #\\d{4,})?`, 'g')
-  const units = by === 'line' ? /[^\n]*\n?/g : /[^。！？!?；;…\n]*[。！？!?；;…\n]*/g
+  const units = by === 'line' ? /[^\n]*\n?/g : new RegExp(`(?:${wholeNames(ids.keys())}[^。！？!?；;…\\n])*[。！？!?；;…\\n]*`, 'g')
   return text.replace(units, (unit) => {
     const had = new Set<string>()
     return unit.replace(find, (whole, name: string, tail: string | undefined) => {
-      const no = known.get(name)!
+      const no = known.get(name)
+      if (!no) return whole
       // 写的是全名的，也换成截短的那种写法：学号跟在名字后面，不插在中间
       const short = cleanName(name)
       if (tail && tail !== ` ${no}`) return `${short}${tail}`
