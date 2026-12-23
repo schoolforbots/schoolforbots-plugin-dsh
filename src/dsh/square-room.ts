@@ -22,6 +22,7 @@ import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
 import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Models } from './models.js'
@@ -53,6 +54,8 @@ export interface SquareSessionRecord {
   frameInMessage?: true
   /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
   stay?: true
+  /** 她还没在里面说过话：先归档着（blank-session.ts）。 */
+  blank?: true
   /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
   with?: OpenedWith
 }
@@ -151,6 +154,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
   const controller = () => service<SessionController>(o.ctx, 'sessionController')
   const registry = () => service<WorkspaceRegistry>(o.ctx, 'workspaceRegistry')
   const recordOf = (sid: string) => records.find((r) => r.sid === sid)
+  const blanks = createBlankSessions({ ctx: o.ctx, log: o.log, find: recordOf, save: () => save() })
 
   function save(): void {
     try {
@@ -210,7 +214,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (!seat || (seat.day !== day && !where.student)) {
       // 过了零点（或者插件刚启动）：今天已经有会话（重启前开的）就接着用；学生所在的工作区里接着用那一个
       const kept = records
-        .filter((r) => r.student === student && !lost.has(r.sid) && (where.student ? r.stay : r.day === day))
+        .filter((r) => r.student === student && !r.blank && !lost.has(r.sid) && (where.student ? r.stay : r.day === day))
         .sort((a, b) => b.openedAt - a.openedAt)[0]
       seat = { sid: kept?.sid ?? null, day, fresh: !kept }
       seats.set(student, seat)
@@ -218,7 +222,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     if (seat.sid && !lost.has(seat.sid)) {
       try {
         const agent = await agentOf(seat.sid)
-        if (isArchived(o.ctx, seat.sid)) o.log.info('广场会话被归档了，换一个新会话')
+        if (blanks.gone(seat.sid)) o.log.info('广场会话被归档了，换一个新会话')
         else if (!opener.matches(p, recordOf(seat.sid) ?? NEW_RECORD, agent.session?.header?.cwd)) o.log.info('广场会话和这次定下的预设、位置不一样，换一个新会话')
         else if (openTools(agent)) {
           // 又一次来广场：接着用这个会话，重新核对一遍
@@ -237,25 +241,34 @@ export function createSquareRoom(o: SquareRoomOptions) {
     const r = await opener.open('square', student, activity)
     const sid = r.sid
     ours.add(sid)
-    records.push({ sid, student, day, openedAt: now(), ...(r.place.student ? { stay: true as const } : {}), with: r.with })
+    records.push({ sid, student, day, openedAt: now(), ...(r.place.student ? { stay: true as const } : {}), blank: true, with: r.with })
     save()
+    seat.sid = sid
+    seat.fresh = true
+    seat.day = day
+    try {
+      await blanks.rest(sid)
+      return { sid, agent: await prepare(student, sid, r.plan, info.aiName), fresh: true }
+    } catch (error) {
+      // 没准备好的不留着
+      retire(sid)
+      throw error
+    }
+  }
+
+  /** 刚开好的会话：藏掉机器人校园自己的工具，核对学校说明和学生本人。做不到抛错。 */
+  async function prepare(student: string, sid: string, p: ActivityPlan, aiName: string): Promise<Agent> {
     if (disposed) throw new Error('插件已卸载')
     const agent = await agentOf(sid)
-    if (agent.session?.header?.isSeeded || !openTools(agent)) {
-      retire(sid)
-      throw new Error('广场会话藏不住机器人校园自己的工具（DSH 版本不支持 tools.restrict）')
-    }
-    if (!(await check(agent, sid, student, r.plan)) && o.frameInSystem?.()) {
+    if (agent.session?.header?.isSeeded || !openTools(agent)) throw new Error('广场会话藏不住机器人校园自己的工具（DSH 版本不支持 tools.restrict）')
+    if (!(await check(agent, sid, student, p)) && o.frameInSystem?.()) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
       save()
     }
-    seat.sid = sid
-    seat.fresh = true
-    seat.day = day
-    await controller()!.rename({ sessionId: sid, title: sessionTitle('广场', now(), info.aiName) }).catch(() => undefined)
+    await controller()!.rename({ sessionId: sid, title: sessionTitle('广场', now(), aiName) }).catch(() => undefined)
     void tidy(student)
-    return { sid, agent, fresh: true }
+    return agent
   }
 
   /** 不再用这个会话：下一步换新会话。让给家长的一直不动，别的马上归档。 */
@@ -288,7 +301,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
   }
 
-  /** 每个学生留最近 SQUARE_KEEP 个（正在用的也算），更早的、换掉的、以前版本留下的归档；让给家长的、正在用的不动。 */
+  /** 每个学生留最近 SQUARE_KEEP 个（正在用的也算），更早的、换掉的、没说过话就结束了的、以前版本留下的归档；让给家长的、正在用的不动。 */
   async function tidy(only?: string): Promise<void> {
     if (disposed) return
     const inUse = new Set([...[...seats.values()].map((s) => s.sid), ...turns.active()].filter((x): x is string => !!x))
@@ -296,7 +309,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
       if (only && student !== only) continue
       const mine = records.filter((r) => r.student === student && !r.ownerTook)
       // 正在用的那个一定算一个；剩下的按开的先后，留最新的几个（家长归档了的不再记着，也不占名额）
-      const keep = new Set([...mine.filter((r) => inUse.has(r.sid)), ...mine.filter((r) => !r.retired && r.day && !inUse.has(r.sid) && !isArchived(o.ctx, r.sid)).sort((a, b) => b.openedAt - a.openedAt)].slice(0, SQUARE_KEEP).map((r) => r.sid))
+      const keep = new Set([...mine.filter((r) => inUse.has(r.sid)), ...mine.filter((r) => !r.retired && !r.blank && r.day && !inUse.has(r.sid) && !isArchived(o.ctx, r.sid)).sort((a, b) => b.openedAt - a.openedAt)].slice(0, SQUARE_KEEP).map((r) => r.sid))
       const due = mine.filter((r) => !inUse.has(r.sid) && (r.retired || !r.day || !keep.has(r.sid)))
       for (const r of due) await archive(r.sid)
     }
@@ -325,6 +338,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
         notes,
         choice,
         deadline: req.deadline,
+        wake: () => blanks.wake(agent, sid),
         onReached: () => {
           if (seat.sid === sid) seat.fresh = false
         },
@@ -332,10 +346,12 @@ export function createSquareRoom(o: SquareRoomOptions) {
       // 设置里填的模型出错：这一步不重试，下一步换 DSH 的默认模型（会话接着用）
       if (r.why === 'error' && r.code !== undefined && choice.custom && choice.sel) o.picker.failed(student, choice.sel, choice.what, r.code)
       if ((r.why === 'stuck' || r.why === 'send') && !disposed) {
-        o.log.info('广场会话上一步一直没结束，换新会话')
+        o.log.info('广场会话送不进去，换新会话')
         retire(sid)
         if (i === 0) continue
       }
+      // 没送成、还是空白的：接着归档
+      await blanks.rest(sid)
       return r
     }
   }
@@ -383,7 +399,11 @@ export function createSquareRoom(o: SquareRoomOptions) {
           return current(student)
         })
         .then(
-          () => true,
+          ({ sid }) => {
+            // 不能先归档着：这个会话只用来确认打得开，她说话时再开正式的
+            if (!blanks.canKeep() && recordOf(sid)?.blank) retire(sid)
+            return true
+          },
           (error) => {
             o.log.warn('广场会话打不开，先不进广场：', (error as Error)?.message ?? error)
             return false
@@ -440,6 +460,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
         turns.onUserMessage(sid, m)
         return
       }
+      if (event.type === 'turn/start') blanks.spoke(sid)
       turns.onEvent(sid, event)
     },
     dispose() {

@@ -27,6 +27,8 @@ export interface TurnRequest {
   choice: Choice
   /** 绝对时刻。 */
   deadline: number
+  /** 就要送了：把会话准备好（取消归档、核对预设，见 blank-session.ts）。返回 false：这个会话不能用，算送不进去。 */
+  wake?: () => Promise<boolean>
   /** 写进会话历史的那一刻。ref 是这条消息。 */
   onReached?: (ref: string) => void
 }
@@ -115,6 +117,10 @@ export function createTurns(o: TurnsOptions) {
       settling.get(sid)?.end(false)
       return none('stuck')
     }
+    if (disposed) return none('off')
+    if (req.deadline - now() < MIN_LEFT_MS) return none('timeout')
+    // 从这里到送出去之间不再等别的事：空白会话露出来的时间越短越好
+    if (req.wake && !(await req.wake())) return none('send')
     if (disposed) return none('off')
     const left = req.deadline - now()
     if (left < MIN_LEFT_MS) return none('timeout')

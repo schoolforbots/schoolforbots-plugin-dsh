@@ -79,6 +79,8 @@ export interface WorkspaceRegistry {
   create(path: string, title?: string): Promise<Workspace>
   /** 归档一个会话：侧边栏不再显示，能取消归档；stopActivity 时先停掉它还在跑的事。 */
   archiveSession?(sessionId: string, options?: { stopActivity?: boolean }): Promise<void>
+  /** 取消归档：会话回到原来的位置，能接着用。没归档的不报错。 */
+  unarchiveSession?(sessionId: string): Promise<void>
   /** 归档了的会话（家长在侧边栏里归档、“删除”的也在这里）。DSH 不让归档了的会话再跑一步（archived-session-gate）。 */
   readonly archivedSessionIds?: readonly string[]
 }

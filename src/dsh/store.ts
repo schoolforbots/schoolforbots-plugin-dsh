@@ -35,6 +35,8 @@ export interface ClassSessionRecord {
   framed?: true
   /** 连工具也放开的。 */
   openTools?: true
+  /** 她还没在里面说过话：先归档着（blank-session.ts）。 */
+  blank?: true
   /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
   with?: OpenedWith
 }

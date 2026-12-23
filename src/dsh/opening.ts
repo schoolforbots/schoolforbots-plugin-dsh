@@ -39,6 +39,8 @@ export interface ActivityPlan {
 export interface OpenedWith {
   preset: string | null
   path: string
+  /** 开好时实际用的预设（没指定时是 DSH 的默认预设）；DSH 没说是哪个就没有。 */
+  used?: string
 }
 
 /** 没有记录的会话：只看位置。 */
@@ -119,7 +121,7 @@ export function createOpener(o: OpenerOptions) {
     return { plan: next, place }
   }
 
-  async function create(student: string, p: ActivityPlan, place: Place): Promise<string> {
+  async function create(student: string, p: ActivityPlan, place: Place): Promise<{ sid: string; used?: string }> {
     const controller = service<SessionController>(o.ctx, 'sessionController')
     if (!controller) throw new CannotOpen('这个 DSH 没有会话服务，要用桌面版或 dsh web')
     const ask = (preset: string | null) => controller.create({ workspaceId: place.id, ...(preset ? { agentPreset: preset } : {}) })
@@ -140,9 +142,10 @@ export function createOpener(o: OpenerOptions) {
         throw new CannotOpen(`用 DSH 默认的预设也开不了会话：${whyOf(again)}`)
       }
     }
-    if (typeof r?.agentPreset === 'string' && r.agentPreset) p.used = r.agentPreset
+    const used = typeof r?.agentPreset === 'string' && r.agentPreset ? r.agentPreset : p.preset ?? undefined
+    if (used) p.used = used
     save()
-    return String(r.sessionId)
+    return { sid: String(r.sessionId), ...(used ? { used } : {}) }
   }
 
   const missingOf = (student: string, p: ActivityPlan) => (p.preset === null && !p.lost && !p.closed ? o.presets?.missing(student) ?? null : null)
@@ -167,9 +170,9 @@ export function createOpener(o: OpenerOptions) {
     /** 按定下的开一个新会话。返回会话编号、实际用的计划。开不了抛 CannotOpen。 */
     async open(kind: OpenKind, student: string, activity: string, fixed?: string): Promise<{ sid: string; plan: ActivityPlan; place: Place; with: OpenedWith }> {
       const { plan: p, place } = await plan(kind, student, activity, fixed)
-      const sid = await create(student, p, place)
+      const { sid, used } = await create(student, p, place)
       if (!p.closed) settle(student, p)
-      return { sid, plan: p, place, with: { preset: p.preset, path: p.path } }
+      return { sid, plan: p, place, with: { preset: p.preset, path: p.path, ...(used ? { used } : {}) } }
     },
     /** 以前开的会话能不能给这次活动接着用：预设和位置都和这次定下的一样。旧记录没写用了什么预设，只看位置。 */
     matches(p: ActivityPlan, rec: { with?: OpenedWith }, cwd: string | undefined): boolean {
