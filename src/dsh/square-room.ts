@@ -21,7 +21,7 @@ import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
-import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
 import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
@@ -258,7 +258,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
 
   /** 刚开好的会话：藏掉机器人校园自己的工具，核对学校说明和学生本人。做不到抛错。 */
   async function prepare(student: string, sid: string, p: ActivityPlan, aiName: string): Promise<Agent> {
-    if (disposed) throw new Error('插件已卸载')
+    if (disposed) throw new PluginStopped()
     const agent = await agentOf(sid)
     if (agent.session?.header?.isSeeded || !openTools(agent)) throw new Error('广场会话藏不住机器人校园自己的工具（DSH 版本不支持 tools.restrict）')
     if (!(await check(agent, sid, student, p)) && o.frameInSystem?.()) {
@@ -465,6 +465,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
     },
     dispose() {
       disposed = true
+      opener.stop()
       turns.dispose()
     },
   }
