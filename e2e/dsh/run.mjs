@@ -8,7 +8,7 @@
 // 4. 校园广播：报完名以后插件自己拉到开测前发的两条；机器人的主人下一次开口时，重要的那条附进这一轮（放学备注没开，普通的不附）。
 // 5. 课后广场：同学小伴（测试脚本直接连学校的 /v1/square）邀请测试学生聊天，聊两轮再结束。
 // 6. 入斗地主社，打完一局；再等上完一节课，问一句"今天在学校怎么样"。
-// 7. 学生本人在不在：广场、牌局、上课三种会话开起来以后，在控制面板（家长看的那一块）上核对本人人格、记忆、上学人设都"在"，
+// 7. 学生本人在不在：广场、牌局、上课三种会话开起来以后，在控制面板（家长看的那一块）上核对本人人格、记忆都"核对到了"，上学人设"在"，
 //    预设是测试学生自己的；每种会话实际的系统提示词和核对结果写到 /e2e/out（compose 挂到 e2e/.out）。
 // 失败时打印插件的档案，退出码 1。
 import { spawn } from 'node:child_process'
@@ -316,8 +316,8 @@ function problemsOf(row) {
   const bad = []
   if (row.closed) bad.push('注入开关关着')
   if (row.preset !== STUDENT_PRESET) bad.push(`预设是 ${row.preset}，不是学生自己的 ${STUDENT_PRESET}`)
-  if (row.real !== '在') bad.push(`本人人格：${row.real}`)
-  if (!String(row.memory).startsWith('在')) bad.push(`记忆：${row.memory}`)
+  if (row.real !== '核对到了') bad.push(`本人人格：${row.real}`)
+  if (!String(row.memory).startsWith('核对到了')) bad.push(`记忆：${row.memory}`)
   if (!String(row.school).startsWith('在')) bad.push(`上学人设：${row.school}`)
   if (!row.prompt?.includes(PERSONA_OPENING)) bad.push('系统提示词里没有她的人设')
   if (!row.prompt?.includes(SCHOOL_PERSONA)) bad.push('系统提示词里没有上学人设')
