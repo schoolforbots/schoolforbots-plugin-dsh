@@ -190,6 +190,18 @@ describe('class sessions', () => {
     expect(troubles).toEqual([])
   }, 10_000)
 
+  it('says a message reached her even when it is written after the step ran out of time, but does not use the answer', async () => {
+    const { brain } = setup()
+    dsh.writeMs = 2_300
+    const reached: string[] = []
+    const step = (text: string) => brain.think('ai1', 't', { purpose: 'answer', text, deadline: Date.now() + 2_100, onReached: (sid) => void reached.push(sid) })
+    const first = await step('第一步')
+    expect(first).toMatchObject({ text: null, reached: false })
+    expect(reached).toEqual([])
+    await new Promise((r) => setTimeout(r, 400))
+    expect(reached).toEqual([...dsh.sessions.keys()])
+  }, 10_000)
+
   it('gives a school session up when the owner talks in it', async () => {
     const { brain } = setup()
     await brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5000 })

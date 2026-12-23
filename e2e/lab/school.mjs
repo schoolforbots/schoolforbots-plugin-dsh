@@ -27,6 +27,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     up: { class: true, club: true, square: true },
     /** ack 之前断开：{ class|club|square: n } 接下来 n 个动作收下但不回 ack，直接断。 */
     dropAcks: { class: 0, club: 0, square: 0 },
+    holdAcks: { class: 0, club: 0, square: 0 },
     lesson: null,
     /** 排过的课：课名是唯一的，用来认经历。 */
     lessons: [],
@@ -171,6 +172,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     if (m.type === 'question') l?.questions.push({ studentId: s.studentId, text: m.text })
     act(s, 'class', kind, { accepted, ref: m.conversationId ?? m.callId ?? null, text: m.text })
     if (S.dropAcks.class > 0) return S.dropAcks.class--, ws.terminate()
+    if (S.holdAcks.class > 0) return void S.holdAcks.class--
     ok(m.type === 'chat.start' ? { conversationId: `c-${randomUUID().slice(0, 8)}` } : {})
   }
 
@@ -381,6 +383,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
         if (accepted) step()
         return ws.terminate()
       }
+      if (S.holdAcks.club > 0) return S.holdAcks.club--, accepted && step()
       if (!accepted) return bad('stale_turn', '这一手已经过了。')
       ok({ turn: m.turn })
       return step()
@@ -459,6 +462,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
         c.yourTurn = false
       }
       if (S.dropAcks.square > 0) return S.dropAcks.square--, ws.terminate()
+      if (S.holdAcks.square > 0) return void S.holdAcks.square--
       return ok({ round: c?.round ?? 1, line: c?.line ?? 1 })
     }
     if (m.type === 'chat.end') {
@@ -601,9 +605,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       S.casts.push(c)
       return c
     },
-    /** 直接改几项：handSize、nobodyBids、turnSeconds、tableMates、squareMates、dropAcks、up。 */
+    /** 直接改几项：handSize、nobodyBids、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、up。 */
     set: (o) => {
-      for (const k of ['handSize', 'nobodyBids', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'up', 'nextCode']) if (k in o) S[k] = o[k]
+      for (const k of ['handSize', 'nobodyBids', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'up', 'nextCode']) if (k in o) S[k] = o[k]
       for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? [])]) S.names.push(m.displayName)
     },
     state: () => ({

@@ -23,7 +23,7 @@ import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessag
 type LobbyRoom = Extract<ClubServerMessage, { type: 'lobby' }>['rooms'][number]
 import { CLUB } from './club-protocol.js'
 import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
-import { fallbackTurn, gameRecord, moveText, parseTurn, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
+import { fallbackTurn, gameRecord, moveText, parseTurn, progressText, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
 import { AFTER_MS, BEFORE_MS, thoughtOf, type GameMind, type ProxyMove } from './game-mind.js'
 import { stepOf } from './turn.js'
 import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, type GameJournal } from './game-journal.js'
@@ -716,7 +716,8 @@ export class ClubTable {
       if (this.stats) this.stats.s.asks++
       // 牌局会话：先写想法、最后一行写选择；会话答不上（开不了、出错、超时）就按规则代出，不找别的模型
       // 规则只在会话第一条讲一次（rules 由会话在开头补上）
-      let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, deadline })).text : null
+      const sofar = progressText(yt)
+      let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, ...(sofar ? { sofar } : {}), deadline })).text : null
       const fromMind = text !== null
       const thought = fromMind ? thoughtOf(text) : ''
       if (thought && this.journal?.gameId === yt.gameId) this.journal.thoughts[yt.turn] = thought

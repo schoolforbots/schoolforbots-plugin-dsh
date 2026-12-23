@@ -8,6 +8,7 @@ import { createBrain } from '../src/dsh/brain.js'
 import { createGameRoom } from '../src/dsh/game-room.js'
 import type { Models } from '../src/dsh/models.js'
 import type { PreStepDecision, UserMessage } from '../src/dsh/host.js'
+import type { ClassSessionRecord } from '../src/dsh/store.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
@@ -100,6 +101,59 @@ describe('the school instructions as the last system prompt section', () => {
       await brain.think('ai1', 't', { purpose: 'answer', text: '下一节', deadline: Date.now() + 5_000 })
       const second = [...dsh.sessions.keys()][1]!
       expect(brain.openFrame(second)).toBe('')
+    } finally {
+      await dsh.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('the school frame after a restart', () => {
+  it('goes along with one message only, also when the plugin restarts during the lesson', async () => {
+    const dsh = createFakeDsh()
+    const dir = mkdtempSync(join(tmpdir(), 'sfb-open3-'))
+    try {
+      let saved: ClassSessionRecord[] = []
+      for (let i = 0; i < 2; i++) {
+        const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => true, frame: () => '学校的说明', ledger: { load: () => saved, save: (r) => (saved = r.map((x) => ({ ...x }))) } })
+        const off = dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
+        brain.attach(dsh.ctx)
+        brain.newLesson('ai1', 1_000)
+        for (const text of ['一', '二']) await brain.think('ai1', 't', { purpose: 'answer', text, deadline: Date.now() + 5_000 })
+        brain.dispose()
+        if (typeof off === 'function') (off as () => void)()
+      }
+      expect(dsh.sessions.size).toBe(1)
+      const texts = [...dsh.sessions.values()][0]!.messages.map((m) => m.content[0]!.text)
+      expect(texts).toHaveLength(4)
+      expect(texts.map((t) => t.includes('学校的说明'))).toEqual([true, false, false, false])
+    } finally {
+      await dsh.dispose()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('is still in the system prompt when the plugin restarts during the lesson', async () => {
+    const dsh = createFakeDsh()
+    const dir = mkdtempSync(join(tmpdir(), 'sfb-open4-'))
+    try {
+      let saved: ClassSessionRecord[] = []
+      const landed: boolean[] = []
+      for (let i = 0; i < 2; i++) {
+        const brain: ReturnType<typeof createBrain> = createBrain({
+          ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => true, frame: () => '学校的说明', frameInSystem: () => true,
+          checkFrame: async (_a, sid) => (landed.push(brain.openFrame(sid) !== ''), landed.at(-1)!),
+          ledger: { load: () => saved, save: (r) => (saved = r.map((x) => ({ ...x }))) },
+        })
+        dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
+        brain.attach(dsh.ctx)
+        brain.newLesson('ai1', 1_000)
+        await brain.think('ai1', 't', { purpose: 'answer', text: '一', deadline: Date.now() + 5_000 })
+        expect(brain.openFrame([...dsh.sessions.keys()][0]!)).toBe('学校的说明')
+        brain.dispose()
+      }
+      expect(landed).toEqual([true, true])
+      expect([...dsh.sessions.values()][0]!.messages.some((m) => m.content[0]!.text.includes('学校的说明'))).toBe(false)
     } finally {
       await dsh.dispose()
       rmSync(dir, { recursive: true, force: true })

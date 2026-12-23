@@ -376,6 +376,42 @@ describe('SquareChat in the student\'s own session', () => {
     h.chat.stop()
   })
 
+  it('does not say a line again when the school never confirmed it, and finds out after reconnecting whether it went out', async () => {
+    for (const yourTurn of [false, true]) {
+      vi.useFakeTimers()
+      const memory = newSquareMemory()
+      const sending: (string | null)[] = []
+      const steps: string[] = []
+      const mind: SquareMind = { step: async (r) => (steps.push(r.prompt), `第 ${steps.length} 句`) }
+      const base = { mind, memory, ask: async () => null, linesLeft: () => 40, onLeave: () => {}, random: () => 0.5, onSending: (t: string | null) => void sending.push(t) }
+      const said: number[] = []
+      const sentA: SquareOutgoing[] = []
+      const a = new SquareChat({ ...base, said: () => void said.push(1), send: async (m) => (sentA.push(m), { type: 'ack', id: 'x', ok: false, error: { code: 'disconnected', message: '' } }) as SquareAck })
+      const conv = (o: object) => welcome({ conversation: { conversationId: 'c1', with: P8, members: [P8], yourTurn: false, replyBy: null, round: 1, lastIncoming: null, knocks: [], ...o } })
+      a.handle(conv({}))
+      a.handle(incoming(P8, '你好', 1))
+      await vi.advanceTimersByTimeAsync(10)
+      a.stop()
+      expect(sentA.map((m) => m.type)).toEqual(['chat.reply'])
+      expect(sending).toEqual(['第 1 句', null])
+      const sentB: SquareOutgoing[] = []
+      const b = new SquareChat({ ...base, said: () => void said.push(1), send: async (m) => (sentB.push(m), { type: 'ack', id: 'x', ok: true }) as SquareAck })
+      b.handle(conv({ yourTurn, lastIncoming: { text: '你好', round: 1, line: 1, from: P8 } }))
+      await vi.advanceTimersByTimeAsync(10)
+      if (yourTurn) {
+        // 学校没收到，还在等她：由她再说一句，不是插件重发
+        expect(steps).toHaveLength(2)
+        expect(steps[1]).toContain('你刚才说的「第 1 句」没收到学校的确认，不确定有没有发出去')
+        expect(sentB).toEqual([{ type: 'chat.reply', conversationId: 'c1', text: '第 2 句' }])
+      } else {
+        expect(sentB).toEqual([])
+        expect(memory.conv!.lines.map((l) => l.text)).toEqual(['你好', '第 1 句'])
+        expect(said).toHaveLength(1)
+      }
+      b.stop()
+    }
+  })
+
   it('falls back to one stateless call with the earlier lines when the session cannot answer', async () => {
     vi.useFakeTimers()
     let up = true

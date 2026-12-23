@@ -119,6 +119,26 @@ describe('game sessions', () => {
     expect(s.messages.at(-1)!.content[0]!.text).toContain('你输了')
   })
 
+  it('says how far the game has got when a new session takes over after a restart, once', async () => {
+    const before = setup()
+    fake = before.fake
+    before.fake.reply = () => '1'
+    const one = before.room.mindFor('ai-1')
+    one.dealt(9)
+    await one.turn({ gameId: 9, prompt: '叫分', deadline: soon() })
+    before.room.dispose()
+    const after = setup({ fake: before.fake, saved: before.records() })
+    const mind = after.room.mindFor('ai-1')
+    await mind.turn({ gameId: 9, prompt: '出牌甲', sofar: '- 你叫 1 分', deadline: soon() })
+    await mind.turn({ gameId: 9, prompt: '出牌乙', sofar: '- 你叫 1 分', deadline: soon() })
+    const list = [...before.fake.sessions.values()]
+    expect(list).toHaveLength(2)
+    const texts = list[1]!.messages.map((m) => m.content[0]!.text)
+    expect(texts[0]).toContain('【这一局已经打到一半')
+    expect(texts[0]).toContain('- 你叫 1 分')
+    expect(texts[1]).not.toContain('你叫 1 分')
+  })
+
   it('hands the session to the owner who talks during a game, and goes on in a new one with the thoughts so far', async () => {
     const t = setup({ keep: 1 })
     fake = t.fake

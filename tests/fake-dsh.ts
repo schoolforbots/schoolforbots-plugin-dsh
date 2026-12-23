@@ -55,6 +55,8 @@ export interface FakeDsh {
   endKind: string
   /** 这些会话的一轮一直不答（直到取消）。 */
   hang: (text: string, sid: string) => boolean
+  /** turn/start 以后隔多久才把 user/message 写进会话历史（别的插件在 agent/pre-step 里很慢）。 */
+  writeMs: number
   /** 会话的事件历史（照真 DSH 的 session.snapshotEvents：type、time 毫秒、data）。 */
   events: Map<string, { type: string; time: number; data: Record<string, unknown> }[]>
   /** 归档过的会话，按顺序。 */
@@ -221,6 +223,7 @@ export function createFakeDsh(): FakeDsh {
       s.entered.push(decision.messages)
       const t = turn
       emit('session/event', session, { type: 'turn/start', data: { turn: t } })
+      if (fake.writeMs) await new Promise((r) => setTimeout(r, fake.writeMs))
       emit('session/event', session, { type: 'user/message', data: msg })
       let cancelled = false
       let wake = () => {}
@@ -379,6 +382,7 @@ export function createFakeDsh(): FakeDsh {
     smallModels: [],
     endKind: 'completed',
     hang: () => false,
+    writeMs: 0,
     events,
     globalTools: [],
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],

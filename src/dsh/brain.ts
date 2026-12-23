@@ -249,11 +249,11 @@ export function createBrain(o: BrainOptions) {
   }
 
   /**
-   * 学生所在的工作区里一直接着用的那个上课会话（插件重启前开的也算）：拿得到、还干净就接着用（挪到记录的最后，算最新的）。
+   * 接着用以前开的上课会话：这节课插件重启前开的那个，或者学生所在的工作区里一直接着用的那个（stay）。拿得到、还干净就接着用（挪到记录的最后，算最新的）。
    * 重启后内存里的东西没了：重新核对学校说明在不在系统提示词里，不在就放进下一条消息。
    */
-  async function reuseStay(student: string, allow: string[], p: ActivityPlan): Promise<{ sid: string; agent: Agent } | null> {
-    const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.retired && !r.ownerTook && !lost.has(r.sid))
+  async function reuse(student: string, allow: string[], p: ActivityPlan, stay: boolean): Promise<{ sid: string; agent: Agent } | null> {
+    const rec = [...records].reverse().find((r) => r.student === student && (r.lessonAt === lessonAt.get(student) || (stay && r.stay)) && !r.retired && !r.ownerTook && !lost.has(r.sid))
     if (!rec) return null
     try {
       const agent = await resolveAgent(rec.sid)
@@ -267,11 +267,14 @@ export function createBrain(o: BrainOptions) {
         retire(rec.sid)
         return null
       }
+      // 先记上这个会话要带学校的说明，再看它在不在系统提示词里
+      const fresh = !!rec.open && !openSessions.has(rec.sid)
+      if (fresh) openSessions.set(rec.sid, { student, first: false })
       const landed = await check(agent, rec.sid, student, p)
-      if (rec.open && !openSessions.has(rec.sid)) {
+      if (fresh) {
         if (o.frameInSystem?.() && !landed) frameInMessage.add(rec.sid)
         // 重启后不知道系统提示词里那一段这次在不在：放不进系统提示词的，下一条消息再带上学校的说明
-        openSessions.set(rec.sid, { student, first: frameInMessage.has(rec.sid) || !o.frameInSystem?.() })
+        openSessions.set(rec.sid, { student, first: !rec.framed && (frameInMessage.has(rec.sid) || !o.frameInSystem?.()) })
       }
       rec.lessonAt = lessonAt.get(student) ?? rec.lessonAt
       records = [...records.filter((r) => r !== rec), rec]
@@ -299,14 +302,12 @@ export function createBrain(o: BrainOptions) {
       }
       retire(existing)
     }
-    if (place.student) {
-      const kept = await reuseStay(student, allow, p)
-      if (kept) {
-        sessions.set(student, kept.sid)
-        if (started.has(student)) owesRecap.add(kept.sid)
-        started.add(student)
-        return kept
-      }
+    const kept = await reuse(student, allow, p, !!place.student)
+    if (kept) {
+      sessions.set(student, kept.sid)
+      if (started.has(student)) owesRecap.add(kept.sid)
+      started.add(student)
+      return kept
     }
     // 允许别的插件注入时用学生自己的预设（找不到就用 DSH 默认的）；关着时用插件自带的上课预设
     const r = await opener.open('class', student, activityOf(student), o.open?.() ? undefined : o.preset)
@@ -385,8 +386,7 @@ export function createBrain(o: BrainOptions) {
   }
 
   /**
-   * 把该归档的上课会话归档：中途换掉的、这节课里以前开的（插件重启前开的，现在不用了；一直接着用的那个除外），
-   * 和每个学生最近 KEEP_LESSONS 个以前的（记录按开的先后排，接着用的挪到最后）。正在用的、让给机器人的主人的不动。
+   * 把该归档的上课会话归档：中途换掉的，和每个学生最近 KEEP_LESSONS 个以前的（记录按开的先后排，接着用的挪到最后）。正在用的、让给机器人的主人的不动。
    */
   async function tidy(): Promise<void> {
     if (disposed) return
@@ -398,7 +398,7 @@ export function createBrain(o: BrainOptions) {
       const keep = new Set(mine.filter((r) => !r.retired && !isArchived(o.ctx, r.sid)).slice(-KEEP_LESSONS).map((r) => r.sid))
       for (const r of mine) {
         if (inUse.has(r.sid)) continue
-        if (r.retired || !keep.has(r.sid) || (!r.stay && r.lessonAt === lessonAt.get(r.student))) due.push(r)
+        if (r.retired || !keep.has(r.sid)) due.push(r)
       }
     }
     for (const r of due) await archive(r.sid)
@@ -464,7 +464,8 @@ export function createBrain(o: BrainOptions) {
       if (disposed) return { ...nothing, ok: false, why: 'off' }
       // 这节课中途换了新会话：把前面的事补上
       const main = short && req.again ? req.again : req.text
-      const body = owesRecap.has(sid) && req.recap?.length
+      const elsewhere = typeof req.held === 'string' && req.held !== sid
+      const body = (owesRecap.has(sid) || elsewhere) && req.recap?.length
         ? ['【这节课前面发生过的事（换了一个新的会话，补给你）】', fence(req.recap.join('\n')), '', main].join('\n')
         : main
       // 用默认预设开的会话：第一条消息先放学校的说明
@@ -486,6 +487,11 @@ export function createBrain(o: BrainOptions) {
         onReached: () => {
           owesRecap.delete(sid)
           if (opened) opened.first = false
+          const rec = records.find((r) => r.sid === sid)
+          if (frame && rec && !rec.framed) {
+            rec.framed = true
+            saveRecords()
+          }
           req.onReached?.(sid)
         },
       })
@@ -503,7 +509,7 @@ export function createBrain(o: BrainOptions) {
     available,
     /**
      * 新的一节课：下一步开新会话；更早的上课会话该归档的归档。
-     * startsAt 是课表上这节课开始的时刻：插件在课上重启（热重载）后还是同一节课，重启前开的会话算中途换掉的。
+     * startsAt 是课表上这节课开始的时刻：插件在课上重启（热重载）后还是同一节课，接着用重启前开的那个会话。
      */
     newLesson(student: string, startsAt?: number) {
       // 还是这节课（先开好会话再进的教室）：接着用

@@ -8,7 +8,7 @@ import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
-import { SquareChat, newSquareMemory, type SquareChatDeps, type SquareMemory } from './square-chat.js'
+import { SquareChat, newSquareMemory, unsureLine, type SquareChatDeps, type SquareMemory } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
 import { windowNow } from './club-attendance.js'
 import type { SquareLeaveWhy } from './square-diary.js'
@@ -50,6 +50,8 @@ export interface SquareAttendanceDeps {
   /** 学校那边的开关变了（GET /v1/me 看到的、PATCH 以后的）。 */
   onServerFlag?: (on: boolean) => void
   /** 每次连上时调一次：问模型、会话、记一段聊天的地方。 */
+  /** 上次运行时正在发、没等到确认的那句话（取走就不再有）。 */
+  takeSending?: () => string | null
   chat: () => Omit<SquareChatDeps, 'send' | 'memory' | 'linesLeft' | 'said' | 'onLeave'>
   loadHold: () => Hold | null
   saveHold: (h: Hold | null) => void
@@ -90,6 +92,8 @@ export class SquareAttendance {
   constructor(private readonly d: SquareAttendanceDeps) {
     this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
+    const text = d.takeSending?.() ?? null
+    if (text !== null) this.memory.news.push(unsureLine(text))
     this.status = { phase: 'starting', message: '正在启动', updatedAt: this.now() }
   }
 

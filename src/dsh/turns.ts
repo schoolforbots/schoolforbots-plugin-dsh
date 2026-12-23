@@ -77,7 +77,7 @@ export function createTurns(o: TurnsOptions) {
   const sender = createSender({ ctx: o.ctx, log: o.log, kind: o.kind, ...(o.asUser ? { asUser: o.asUser } : {}) })
   const pending = new Map<string, Pending>()
   /** 取消了、还没结束的那一轮。 */
-  const settling = new Map<string, { done: Promise<void>; end: (ok: boolean) => void }>()
+  const settling = new Map<string, { done: Promise<void>; end: (ok: boolean) => void; key: string; late: (() => void) | null }>()
   /** 每个会话最近这一步调了几次工具。 */
   const toolCalls = new Map<string, number>()
   let disposed = false
@@ -148,7 +148,8 @@ export function createTurns(o: TurnsOptions) {
             r()
           }
         })
-        settling.set(sid, { done, end })
+        // 到点时还没写进会话历史：之后宿主还是写进去了，也算交到了（回答作废）
+        settling.set(sid, { done, end, key: msg.key, late: p.armed ? null : () => req.onReached?.(msg.key) })
         try {
           controller()?.cancel?.({ sessionId: sid })
         } catch {
@@ -191,6 +192,11 @@ export function createTurns(o: TurnsOptions) {
     },
     onUserMessage(sid: string, m: { id?: string; source?: MessageSource }): void {
       const p = pending.get(sid)
+      const s = settling.get(sid)
+      if (!p && s?.late && sender.matches(m, s.key)) {
+        s.late()
+        s.late = null
+      }
       if (!p || p.armed || !sender.matches(m, p.key)) return
       p.armed = true
       p.req.onReached?.(p.key)

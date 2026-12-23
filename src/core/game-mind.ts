@@ -29,7 +29,8 @@ export interface GameMind {
   dealt(gameId: number): void
   /** 一步：返回 AI 的整段回答（想法加最后一行的选择）。会话用不了、来不及返回 null。 */
   /** rules：规则，会话第一条消息开头补上（之后每一步不再带）。 */
-  turn(req: { gameId: number; prompt: string; rules?: string; deadline: number }): Promise<StepReply>
+  /** sofar：这一局到现在打了什么。会话是这一局中途新开的（插件重启、原来的用不了），先说明这些再继续。 */
+  turn(req: { gameId: number; prompt: string; rules?: string; sofar?: string; deadline: number }): Promise<StepReply>
   /** 赛后：把整局的结果送回她的会话，主人填了赛后的工具就让它用（比如存经验）。最多等到 deadline，没送成由宿主隔一会儿再试。 */
   after(req: { gameId: number; material: string; deadline: number }): Promise<void>
   /** 今天不打了（离开社团）：没用上的会话收起来。 */
