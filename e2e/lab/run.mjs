@@ -209,7 +209,7 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   squares.length = 0
   knobs = { offset: 0, ...k }
   saveKnobs()
-  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 } })
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, keepEvents: 200 })
   lab.S.students.clear()
   lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
@@ -288,13 +288,16 @@ async function records() {
   const cwds = new Map(raw.filter((x) => x.type === 'session').map((x) => [x.session, x.cwd]))
   const out = []
   const scenes = new Map()
+  const ends = new Map(raw.filter((x) => x.type === 'turn-end').map((x) => [`${x.session}:${x.turn}`, x.reason]))
   for (const r of raw.filter((x) => x.type === 'raw')) {
     const who = studentOf(cwds.get(r.session), r.session)
     const sessionKind = who.kind ?? (r.scene === 'main' ? 'other' : r.scene)
     scenes.set(r.session, sessionKind)
     const mine = lab.S.students.get([...lab.S.students.values()].find((s) => s.code === who.student)?.studentId)
     const book = { markers: MARKERS, lessons: lab.S.lessons, games: lab.S.games.filter((g) => !mine || g.student === mine.studentId), squares, casts: lab.S.casts, segments, said: lab.S.said, names: lab.S.names }
-    out.push(requestRecord({ ...r, student: who.student, sessionKind, book, parentOnly: PARENT_ONLY }))
+    // 这一轮最后没成的（中途报错、被取消），里面成了的请求也不算
+    const end = ends.get(`${r.session}:${r.turn}`)
+    out.push(requestRecord({ ...r, ok: r.ok && (end === undefined || ['completed', 'max-tokens'].includes(end)), student: who.student, sessionKind, book, parentOnly: PARENT_ONLY }))
   }
   const replies = raw.filter((x) => x.type === 'raw' && x.ok && x.reply).map((x) => ({ start: x.at, at: x.doneAt, scene: x.scene, student: studentOf(cwds.get(x.session), x.session).student, session: x.session, turn: x.turn ?? null, request: x.request, text: x.reply }))
   out.push(...sourceOf(jsonl(`${DIR}/actions.jsonl`), replies))

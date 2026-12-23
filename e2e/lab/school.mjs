@@ -28,6 +28,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     /** ack 之前断开：{ class|club|square: n } 接下来 n 个动作收下但不回 ack，直接断。 */
     dropAcks: { class: 0, club: 0, square: 0 },
     holdAcks: { class: 0, club: 0, square: 0 },
+    loseActs: { club: 0 },
+    keepEvents: 200,
     lesson: null,
     /** 排过的课：课名是唯一的，用来认经历。 */
     lessons: [],
@@ -326,7 +328,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     r.game = null
     r.ready = false
     r.gamesPlayed++
-    S.games.push({ student: s.studentId, gameId: g.gameId, startedAt: iso(g.startedAt), endedAt: iso(), outcome, score: scores[0], role: g.landlord === null ? null : g.landlord === 0 ? 'landlord' : 'farmer', mates: r.seats.slice(1).filter((p) => !p.bot).map((p) => p.displayName), seats: r.seats })
+    S.games.push({ student: s.studentId, gameId: g.gameId, startedAt: iso(g.startedAt), endedAt: iso(), outcome, score: scores[0], role: g.landlord === null ? null : g.landlord === 0 ? 'landlord' : 'farmer', multiplier: 1, ranked: false, actions: g.history.map((h) => ({ ...h, at: iso() })), mates: r.seats.slice(1).filter((p) => !p.bot).map((p) => p.displayName), seats: r.seats })
     gameEvent(s, r, { kind: 'over', result })
   }
 
@@ -341,8 +343,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
         reactions: { kinds: ['emoji'], visibility: ['room'], emoji: ['👍'], phrases: [] }, stats: { games: 0, wins: 0, points: { total: 0, week: 0 } }, rules, room: r ? roomState(r) : null,
       })
       if (r) {
-        const from = m.roomId === r.roomId ? m.lastSeq ?? 0 : 0
-        for (const e of r.events) if (e.seq > from) push(ws, { ...e, replayed: true })
+        // 和学校一样：带着这个房间的编号回来的才补发，只有还留着的那一部分；她的编号比房间的还大，就从头补
+        const from = (m.lastSeq ?? 0) <= r.seq ? m.lastSeq ?? 0 : 0
+        if (m.roomId === r.roomId) for (const e of r.events.slice(-S.keepEvents)) if (e.seq > from) push(ws, { ...e, replayed: true })
         if (r.game) {
           push(ws, { type: 'hand', roomId: r.roomId, game: 'doudizhu', gameId: r.game.gameId, cards: r.game.hands[0] })
           if (r.game.toAct === 0) push(ws, turnMessage(r))
@@ -374,6 +377,8 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       return deal(s, r)
     }
     if (m.type === 'bid' || m.type === 'play' || m.type === 'pass') {
+      // 还没收到就断了：学校什么都不知道，回来以后接着问这一手
+      if (S.loseActs.club > 0) return S.loseActs.club--, act(s, 'club', 'lost', { turn: m.turn }), ws.terminate()
       const g = r.game
       const fits = g && g.toAct === 0 && m.turn === g.turn && (m.type === 'bid') === (g.phase === 'bidding')
       const card = m.type === 'play' && fits ? (m.moveId !== undefined ? turnMessage(r).moves.find((x) => x.id === m.moveId)?.cards[0] : m.cards?.[0]) : null
@@ -545,7 +550,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       const game = /^\/v1\/me\/clubs\/doudizhu\/games\/(\d+)$/.exec(path)
       if (game) {
         const g = S.games.find((x) => x.gameId === Number(game[1]))
-        return g ? json(200, { ...g, dealt: [], bottom: [], actions: [], reactions: [], result: null }) : json(404, { error: { code: 'not_found', message: '没有这一局。' } })
+        return g ? json(200, { ...g, dealt: [], bottom: [], reactions: [], result: null }) : json(404, { error: { code: 'not_found', message: '没有这一局。' } })
       }
       return json(404, { error: { code: 'not_found', message: '没有这个地址。' } })
     } catch (error) {
@@ -614,9 +619,9 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       S.casts.push(c)
       return c
     },
-    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、up。 */
+    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、loseActs（没收到就断线，只有斗地主）、keepEvents（房间留最近几个事件补发）、up。 */
     set: (o) => {
-      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'up', 'nextCode']) if (k in o) S[k] = o[k]
+      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'loseActs', 'keepEvents', 'up', 'nextCode']) if (k in o) S[k] = o[k]
       for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? [])]) S.names.push(m.displayName)
     },
     state: () => ({
@@ -624,7 +629,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       lesson: S.lesson ? { sessionId: S.lesson.sessionId, title: S.lesson.title, events: S.lesson.events.length } : null,
       rooms: [...rooms].map(([id, r]) => ({ student: id, roomId: r.roomId, game: r.game ? { gameId: r.game.gameId, phase: r.game.phase, turn: r.game.turn } : null, gamesPlayed: r.gamesPlayed })),
       conversations: [...convs.values()].map((c) => ({ conversationId: c.id, student: c.with, yourTurn: c.yourTurn, line: c.line })),
-      games: S.games.map(({ seats, ...g }) => g),
+      games: S.games.map(({ seats, actions, ...g }) => g),
       students: [...students.values()].map(({ key, summaries, ...s }) => s),
     }),
   }
