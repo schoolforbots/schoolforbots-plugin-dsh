@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Classroom, type ThinkRequest } from '../src/core/classroom.js'
+import { lessonLine, newLesson } from '../src/core/story.js'
 import type { Ack, Outgoing, Welcome } from '../src/core/protocol.js'
 import type { StepReply } from '../src/core/turn.js'
 
@@ -44,6 +45,23 @@ function setup(opts: { random?: number; reply?: (r: ThinkRequest) => StepReply; 
 const tick = () => new Promise((r) => setTimeout(r, 5))
 
 describe('Classroom', () => {
+  it('keeps both who came and who left when they are in one event, once, also when it is sent again', () => {
+    const j = newLesson('2026-12-01', 0)
+    const room = new Classroom({
+      send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
+      think: async () => null,
+      onLine: (line, seq) => lessonLine(j, line, seq),
+      random: () => 0.99,
+      sleep: async () => {},
+    })
+    room.handle(welcome())
+    const event = { kind: 'roster' as const, joined: [{ studentId: 9, displayName: '小明家的豆豆 #0009' }], left: [{ studentId: 8, displayName: '小美家的阿花 #0008' }] }
+    for (const replayed of [false, true]) room.handle({ type: 'class.event', seq: 5, replayed, at: '', event })
+    room.stop()
+    const text = j.lines.join('\n')
+    for (const name of ['小明家的豆豆 #0009', '小美家的阿花 #0008']) expect(text.split(name)).toHaveLength(2)
+  })
+
   it('passes every line it notes on, so the main session can look up the lesson', async () => {
     const lines: string[] = []
     const room = new Classroom({
