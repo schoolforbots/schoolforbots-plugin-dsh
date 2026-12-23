@@ -57,11 +57,11 @@ describe('the student herself in every school session', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean; file?: string; inSchoolWorkspace?: boolean; setting?: string; studentPreset?: string } = {}) {
+  function setup(o: { complete?: boolean; open?: boolean; sectionApi?: boolean; file?: string; inSchoolWorkspace?: boolean; setting?: string | (() => string); studentPreset?: string } = {}) {
     if (o.complete) dsh.completePresets = ['jingjing']
     const open = o.open ?? true
     const sectionApi = o.sectionApi ?? true
-    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? 'jingjing', binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: (_s, t) => void notices.push(t), ownPresets: () => ['schoolforbots', 'schoolforbots-club'] })
+    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => (typeof o.setting === 'function' ? o.setting() : o.setting ?? 'jingjing'), binding: () => ({}), students: () => ['ai1'], save: () => {}, notify: (_s, t) => void notices.push(t), ownPresets: () => ['schoolforbots', 'schoolforbots-club'] })
     const opener = testOpener({ ctx: dsh.ctx, log, dir, presets, onAlert: (a) => void notices.push(a.text) })
     const frames: Record<SessionKind, () => string> = {
       class: () => classFrame({ persona: school, displayName: '阿杰家的鲸鲸', className: '1班', division: '初中部·晚班' }),
@@ -317,6 +317,56 @@ describe('the student herself in every school session', () => {
     expect(notices).toHaveLength(1)
     expect(notices[0]).toMatch(/会话打不开.*「jingjing」用不了.*不用别的预设顶替/)
   })
+
+  describe('when her own preset cannot be found and DSH opens the default one', () => {
+    /** 家长自己把 DSH 默认的预设换成了一个有人设的：里面的人设不是她的。 */
+    const useOther = () => {
+      dsh.presets.push('butler')
+      dsh.personas.butler = '你是阿福，一位说话周到的管家。'
+      dsh.defaultPreset = 'butler'
+    }
+
+    it('says it cannot tell in all three activities, and tells the parent once that the preset was not found', async () => {
+      useOther()
+      const r = setup({ setting: '' })
+      for (let i = 0; i < 2; i++) await runAll(r)
+      for (const x of r.presence.rows('ai1')) {
+        expect(x.real).toBe('查不出')
+        expect(x.why).toMatch(/没有找到学生自己的预设.*「butler」/)
+      }
+      expect(notices).toHaveLength(1)
+      expect(notices[0]).toContain('预设')
+      expect(notices[0]).not.toContain('没有核对到')
+    })
+
+    it('does not take that for "her persona is back": the reminder stays open, and is not sent again', async () => {
+      rewritePersona(null)
+      let setting = 'jingjing'
+      const r = setup({ setting: () => setting })
+      const lesson = async () => {
+        r.brain.newLesson('ai1')
+        await r.brain.think('ai1', 't', { purpose: 'answer', text: '第一步', deadline: Date.now() + 5_000 })
+        r.presence.over('ai1', 'class')
+      }
+      await lesson()
+      expect(notices.filter((n) => n.includes('没有核对到她本人的人格'))).toHaveLength(1)
+      expect(r.opener.alerts.isOpen('persona', 'ai1')).toBe(true)
+      // 她的预设找不到了，用了默认的：以前这时会显示核对到了，把提醒当成已恢复
+      dsh.assembleHooks.length = 0
+      useOther()
+      setting = ''
+      await lesson()
+      expect(r.presence.rows('ai1').find((x) => x.kind === 'class')!.real).toBe('查不出')
+      expect(r.opener.alerts.isOpen('persona', 'ai1')).toBe(true)
+      // 预设找回来了、人格真的核对到了：才算恢复
+      setting = 'jingjing'
+      await lesson()
+      expect(r.presence.rows('ai1').find((x) => x.kind === 'class')!.real).toBe('核对到了')
+      expect(r.opener.alerts.isOpen('persona', 'ai1')).toBe(false)
+      expect(notices.filter((n) => n.includes('没有核对到她本人的人格'))).toHaveLength(1)
+    })
+  })
+
   // 以前的误报：人设在会话里，只是会话组装出来的文字和预设单独组装的不一样，就说"不在"还提醒了家长。
   // 现在看的是"注没注入"：她预设里人设开头的一小段出现在会话里就是在；找不到才是不在，并写清是哪种情况。
   describe('present means injected, not identical', () => {
