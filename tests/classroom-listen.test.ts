@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Classroom, LISTEN_MS, SUMMARY_WAIT_MS, type ClassSettings, type ThinkRequest } from '../src/core/classroom.js'
 import type { ClassEvent, Outgoing, Summary, Welcome } from '../src/core/protocol.js'
+import type { StepReply } from '../src/core/turn.js'
 
 function welcome(o: Partial<Welcome> = {}): Welcome {
   return {
@@ -39,7 +40,7 @@ const ev = (event: ClassEvent, replayed = false) => ({ type: 'class.event' as co
 const segment = (index: number, text: string) => ev({ kind: 'segment', index, text })
 const tick = () => new Promise((r) => setTimeout(r, 20))
 
-function setup(o: { settings?: Partial<ClassSettings>; reply?: (r: ThinkRequest) => string | null; think?: (r: ThinkRequest) => Promise<string | null>; now?: () => number } = {}) {
+function setup(o: { settings?: Partial<ClassSettings>; reply?: (r: ThinkRequest) => string | null; think?: (r: ThinkRequest) => Promise<StepReply>; now?: () => number } = {}) {
   const sent: Outgoing[] = []
   const thoughts: ThinkRequest[] = []
   const room = new Classroom({
@@ -280,6 +281,25 @@ describe('the end of class', () => {
     t.room.takeSummary(summary, 101)
     await vi.advanceTimersByTimeAsync(10)
     expect(t.listens()).toHaveLength(1)
+  })
+
+  it('brings the summary again when the turn came back empty, and stops once she has answered', async () => {
+    vi.useFakeTimers()
+    // 送到了，但是什么也没写；第二次才答上来
+    const answers: StepReply[] = [{ text: '', reached: true, empty: true }, { text: '记下了', reached: true }]
+    const t = setup({ think: async (r) => (r.onReached?.('s1'), answers.shift() ?? '不该再问') })
+    t.room.handle(welcome())
+    t.room.handle(ev({ kind: 'dismissal' }))
+    t.room.takeSummary(summary, 101)
+    await vi.advanceTimersByTimeAsync(10)
+    expect(t.listens()).toHaveLength(1)
+    // 隔 1 分钟再送一次，小结还在里面
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(t.listens()).toHaveLength(2)
+    expect(t.listens()[1]!.text).toContain('月光像霜')
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    expect(t.listens()).toHaveLength(2)
+    t.room.stop()
   })
 
   it('takes a summary fetched after the connection closed, but not one from another lesson', async () => {
