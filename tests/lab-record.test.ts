@@ -48,11 +48,13 @@ describe('lab records', () => {
   it('finds the session an action came from, uses each reply once, and calls the rest fallback', () => {
     const at = Date.parse('2026-12-20T11:00:00.000Z')
     const act = (kind: string, ms: number, more = {}) => ({ type: 'action', ts: new Date(at + ms).toISOString(), student: 'A', activity: 'club', kind, accepted: true, ...more })
-    const reply = (text: string, ms: number, scene = 'club', student = 'A') => ({ at: at + ms, scene, student, session: `${scene}-1`, text })
+    const reply = (text: string, ms: number, scene = 'club', student = 'A') => ({ at: at + ms, scene, student, session: `${scene}-1`, turn: 2, request: ms, text })
     const got = sourceOf(
       [act('seat', 0), act('bid', 100, { bid: 1 }), act('play', 200, { move: 3 }), act('play', 300, { move: 3 }), act('play', 400, { move: 1, source: 'school' }), { ...act('answer', 500, { text: '我觉得很好。' }), activity: 'class' }],
       [reply('1', 90), reply('3', 190), reply('3', 250, 'club', 'B'), reply('我觉得很好。', 490, 'class')],
-    ).map((x: { source: string | null; session?: string }) => [x.source, x.session])
-    expect(got).toEqual([[null, undefined], ['self', 'club-1'], ['self', 'club-1'], ['fallback', undefined], ['school', undefined], ['self', 'class-1']])
+    ).map((x: { source: string | null; session?: string; from: unknown }) => [x.source, x.session, x.from])
+    // from 和那一次 model_request 的会话、第几轮、第几次请求同值；不是她本人做的是 null
+    const from = (session: string, request: number) => ({ session, turn: 2, request })
+    expect(got).toEqual([[null, undefined, null], ['self', 'club-1', from('club-1', 90)], ['self', 'club-1', from('club-1', 190)], ['fallback', undefined, null], ['school', undefined, null], ['self', 'class-1', from('class-1', 490)]])
   })
 })

@@ -3,7 +3,8 @@
 // 由测试环境采集（假模型入口和模拟学校），不读插件自己的记录。每行的字段：
 // - model_request：ts、plugin、student、session、sessionKind、turn、request、model、markers、experiences、states、casts、
 //   lessonSegments、quoteHits、quoteFromTool、parentOnlyHits、ok、finish
-// - action：ts、student、activity、kind、source、turn、accepted
+// - action：ts、student、activity、kind、source、from、turn（牌局的第几手）、accepted
+//   from 是对应的那次模型请求 { session, turn, request }，和 model_request 里的同值；不是她本人做的是 null
 // - session：session、student、sessionKind、preset、workspace、readFrom、markersAgree、sharedWith
 // - check：ts、student、sessionKind、persona、memory
 // - notice：ts、students、reason、channel、text
@@ -195,7 +196,7 @@ export function requestRecord({ at, plugin = 'dsh', student, session, sessionKin
 export const PARENT_ONLY = ['没有核对到', '核对到了', '查不出', '不是本人', '可能共用预设', '可能共用记忆', '找不到她自己的预设', '找不到她的工作区', '插件判断错', '先不去上课', '会话打不开', '自己的会话打不开', '没找到「', '照常参加', '这是插件的判断', '可能没带上她自己的人格', 'DSH 默认的预设']
 
 /**
- * 每个动作出自哪里：self 是对得上她自己会话里刚给的回答（顺带写上是哪个会话），school 是学校代出，
+ * 每个动作出自哪里：self 是对得上她自己会话里刚给的回答（顺带写上是哪个会话，from 写是哪一次模型请求），school 是学校代出，
  * fallback 是对不上任何回答、插件按规则代出的；进场、入座、准备不是她的动作，写 null。
  */
 export function sourceOf(actions, replies) {
@@ -215,12 +216,13 @@ export function sourceOf(actions, replies) {
     const move = ['bid', 'play', 'pass'].includes(a.kind)
     const since = move ? moved.get(a.student) ?? 0 : 0
     if (move) moved.set(a.student, Date.parse(a.ts))
-    if (a.source) return a
-    if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null }
+    if (a.source) return { ...a, from: null }
+    if (['enter', 'seat', 'ready', 'end'].includes(a.kind)) return { ...a, source: null, from: null }
     const at = Date.parse(a.ts)
     const i = replies.findLastIndex((r, k) => !used.has(k) && r.student === a.student && r.scene === a.activity && (r.start ?? 0) < at && r.at > since && r.at <= at + 50 && at - r.at < 120_000 && fits(a, r.text))
-    if (i < 0) return { ...a, source: 'fallback' }
+    if (i < 0) return { ...a, source: 'fallback', from: null }
     used.add(i)
-    return { ...a, source: 'self', session: replies[i].session }
+    const { session, turn = null, request = null } = replies[i]
+    return { ...a, source: 'self', session, from: { session, turn, request } }
   })
 }
