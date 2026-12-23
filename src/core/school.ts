@@ -36,13 +36,13 @@ import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
 import { classFrame, clubSessionFrame, fence, squareLeavePrompt, squareSessionFrame, SQUARE_QUIET } from './prompts.js'
-import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, squareStory, SQUARE_SUMMARY_MAX, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
+import { addSquareChat, addSquareSummary, dropSquare, endedText, enterSquare, leaveSquare, LEAVE_TEXT, openVisit, settleVisit, SQUARE_GRACE_MS, squareStory, SQUARE_SUMMARY_MAX, squareVisitChats, type SquareLeaveWhy } from './square-diary.js'
 import { lessonEnd, lessonId, squareId, TELL_MS, type Place, type PlaceKind } from './experiences.js'
 import { SchoolNotes, type Attached } from './notes.js'
 import { ToldLedger } from './told.js'
 import { stepOf } from './turn.js'
 import type { SwitchView } from './switches.js'
-import type { SquareChatRecord } from './square-chat.js'
+import { chatRecord, type SquareChatRecord } from './square-chat.js'
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
 import { matchDaysText, matchTimeText, mergeStrategy, parseRuleWords, playgroundAct, practice, practiceText, resultsText, RULE_WORDS_HELP, scheduleText, strategyText, todayText, type PenaltyRule, type PlaygroundPracticeResult, type PlaygroundRequest, type PlaygroundToday, type StrategyPatch } from './playground.js'
@@ -80,6 +80,10 @@ const CAST_MAX_PAGES = 5
 const TIMETABLE_CACHE_MS = 10 * 60_000
 /** 发了牌以后这么久，学校的战绩里还查不到这一局：算没收到结果。 */
 const GAME_LOST_MS = 60 * 60_000
+/** 断着线的那节课，过了下课时间这么久还没连回来就算结束。 */
+const CLASS_LATE_MS = 3 * 60_000
+/** 上学循环在这些状态里：这节课她上不了了。 */
+const OUT_OF_CLASS: readonly string[] = ['suspended', 'left', 'replaced', 'unauthorized', 'no-key', 'on-break', 'waiting-assignment']
 /** 多久看一次：广场断线等够了没有、有没有没收到结果的牌局。 */
 const BEAT_MS = 60_000
 /** 取一局的完整牌谱失败后，第 n 次重试前等 n 倍这么久。 */
@@ -445,14 +449,19 @@ export class School {
             const startsAt = Date.parse(w.session.startsAt)
             this.settleSquare(s, true)
             lesson = sessionId
-            if (enterLesson(s.diary, { sessionId, date: win.date, what: kind === 'study' ? '自习课' : `${subject ?? ''}课《${name ?? ''}》`, startsAt, endsAt: Date.parse(w.session.endsAt) })) this.save()
+            const entered = enterLesson(s.diary, { sessionId, date: win.date, what: kind === 'study' ? '自习课' : `${subject ?? ''}课《${name ?? ''}》`, startsAt, endsAt: Date.parse(w.session.endsAt) })
+            // 收过尾又回来接着上（家长关了又打开）：下课时再收一次
+            const v = s.diary.lessonVisits?.find((x) => x.sessionId === sessionId)
+            const again = v?.checked && v.endedAt === undefined
+            if (again) delete v.checked
+            if (entered || again) this.save()
           },
           onHeard: (x) => {
             if (lesson !== null && hear((s.heard ??= []), lessonId(lesson), x)) this.save()
           },
           onOver: (at) => {
             if (lesson !== null && endLesson(s.diary, lesson, at)) this.save()
-            this.host.over?.(s.aiId, 'class')
+            this.finishActivity(s, 'class')
           },
           onSession: (sid) => {
             const v = s.diary.lessonVisits?.find((x) => x.sessionId === lesson)
@@ -487,6 +496,7 @@ export class School {
         return s.diary.summaries.find((x) => x.sessionId === sessionId)
       },
       onStatus: (st) => {
+        this.settleClass(s)
         const me = st.me
         if (!me) return
         if (s.status !== me.status || s.displayName !== me.displayName || s.className !== me.className) {
@@ -513,7 +523,7 @@ export class School {
       },
       // 进教室前：她还坐在斗地主的牌桌上、还在课后广场上，就先等她收尾，不能同时在两处
       busy: () => this.elsewhere(s),
-      ...(this.host.ready ? { ready: (win: { startsAt: number }) => this.host.ready!(s.aiId, 'class', win.startsAt) } : {}),
+      ...(this.host.ready ? { ready: (win: { startsAt: number }) => (this.settleClass(s), this.host.ready!(s.aiId, 'class', win.startsAt)) } : {}),
       onAlert: (text) => this.alert(s, text),
       loadResume: () => s.resume,
       saveResume: (r) => {
@@ -549,6 +559,9 @@ export class School {
     this.runners.get(aiId)?.stop()
     this.runners.delete(aiId)
     this.clearSoonTimer(aiId)
+    // 家长不让上学了：这节课到此为止（插件自己停的不算，可能马上回来）
+    const s = this.students.find((x) => x.aiId === aiId)
+    if (s) this.finishActivity(s, 'class')
     // 上学循环停了就不算"快上课了"：社团、广场马上重新看
     if (this.wasSoon.get(aiId)) {
       this.wasSoon.delete(aiId)
@@ -630,7 +643,7 @@ export class School {
       enabled: () => this.cfg.enabled && s.club.enabled,
       // 先不去：快上课了、在上课（打完这一局再走，不开新的一局）
       paused: () => this.classSoon(s),
-      ...(this.host.ready ? { ready: () => this.host.ready!(s.aiId, 'club', 0) } : {}),
+      ...(this.host.ready ? { ready: () => (this.settleClub(s), this.host.ready!(s.aiId, 'club', 0)) } : {}),
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
       restingOn: (date) => s.club.restOn === date,
@@ -693,13 +706,20 @@ export class School {
       onAlert: (text) => this.alert(s, text),
       onEnter: () => {
         this.settleSquare(s, true)
-        if (s.club.visit && !s.club.visit.left) return
-        s.club.visit = { at: clock.now(), left: false }
+        // 断线、停过插件，太久才回来的：上一次算结束，这是新的一次
+        this.settleClub(s)
+        const now = clock.now()
+        const v = s.club.visit
+        if (v && !v.left) {
+          delete v.awayAt
+          v.seenAt = now
+        } else s.club.visit = { at: now, left: false, seenAt: now }
         this.save()
       },
       onStatus: (st) => {
-        // 断线重连时还算在里面；别的（打够了、关门了、不让去了）都是离开了
-        if (!['playing', 'offline', 'starting', 'stopped'].includes(st.phase)) this.leftClub(s)
+        // 断线重连时还算在里面（太久没连回来才算离开）；别的（打够了、关门了、不让去了）都是离开了
+        if (st.phase === 'offline') this.awayFromClub(s)
+        else if (!['playing', 'starting', 'stopped'].includes(st.phase)) this.finishActivity(s, 'club')
       },
       recorder: rec,
       log: (m) => this.host.log.info(tag, m),
@@ -761,14 +781,79 @@ export class School {
     })
   }
 
-  /** 离开了社团。还有没收到结果的牌局：去学校的战绩里查。 */
-  private leftClub(s: StudentRecord): void {
-    if (s.club.visit && !s.club.visit.left) {
-      s.club.visit.left = true
-      this.save()
-      this.host.over?.(s.aiId, 'club')
+  // ---------- 一次活动结束了 ----------
+
+  /**
+   * 一次活动结束了，上课、社团、广场都走这里：先记下还没记的经历（广场是正在聊的那段；没收到结果的牌局去学校的战绩里查），
+   * 再让宿主下结论（没核对到她本人的人格、记忆时提醒家长）。收过尾记在档案里，同一次活动只收一次。
+   * 插件自己停的不收：可能马上回来，等回来再看。why：家长不让去了时写进这次活动。
+   */
+  private finishActivity(s: StudentRecord, kind: PlaceKind, why?: string): void {
+    if (this.closing) return
+    let done: () => void
+    if (kind === 'class') {
+      const v = s.diary.lessonVisits?.[0]
+      if (!v || v.checked) return
+      done = () => void (v.checked = true)
+    } else if (kind === 'club') {
+      if (s.club.playing) void this.findGame(s)
+      const v = s.club.visit
+      if (!v || v.left) return
+      done = () => void (v.left = true)
+    } else {
+      const v = s.diary.squareVisits?.[0]
+      if (!v || v.checked) return
+      if (openVisit(s.diary)) {
+        this.squareRunners.get(s.aiId)?.closeUp()
+        this.closeChat(s, v.waiting ? v.leftAt : null)
+        if (why) leaveSquare(s.diary, why)
+        else {
+          dropSquare(s.diary)
+          settleVisit(s.diary, clock.now(), true)
+        }
+      }
+      done = () => void (v.checked = true)
     }
-    if (s.club.playing) void this.findGame(s)
+    // 经历先存好，再提醒；中途被强制结束的，下次启动接着收
+    this.save()
+    done()
+    this.host.over?.(s.aiId, kind)
+    this.save()
+  }
+
+  /** 正在聊的那段没等到结束：按存着的内容记下来。at 是断线的时刻，还连着就是现在。 */
+  private closeChat(s: StudentRecord, at: number | null): void {
+    const c = s.square.chat
+    if (!c) return
+    delete s.square.chat
+    const record = chatRecord(c, 'left', Math.max(at ?? clock.now(), c.lines.at(-1)?.at ?? c.startedAt))
+    if (record) this.squareChatEnded(s, record)
+  }
+
+  /** 她没收到下课事件的那节课：过了下课时间，或者学校不让她接着上了，就收尾。 */
+  private settleClass(s: StudentRecord): void {
+    const v = s.diary.lessonVisits?.[0]
+    if (!v || v.checked) return
+    const phase = this.statusOf(s)?.phase
+    if (!phase) return
+    const now = clock.now()
+    // 还连着的等下课事件；断着线的，过了下课时间几分钟就不等了
+    const over = lessonEnd(v, now) !== null && phase !== 'in-class' && (phase !== 'offline' || now >= v.endsAt + CLASS_LATE_MS)
+    if (over || OUT_OF_CLASS.includes(phase)) this.finishActivity(s, 'class')
+  }
+
+  /** 社团断线了：记下从什么时候起。 */
+  private awayFromClub(s: StudentRecord): void {
+    const v = s.club.visit
+    if (!v || v.left || v.awayAt !== undefined) return
+    v.awayAt = clock.now()
+    this.save()
+  }
+
+  /** 社团断线等够了还没回来：算离开了。 */
+  private settleClub(s: StudentRecord): void {
+    const v = s.club.visit
+    if (v && !v.left && v.awayAt !== undefined && clock.now() - v.awayAt >= SQUARE_GRACE_MS) this.finishActivity(s, 'club')
   }
 
   /** 正在查结果的学生。 */
@@ -803,11 +888,13 @@ export class School {
   }
 
   private stopClubRunner(aiId: string): void {
-    if (!this.clubRunners.has(aiId)) return
-    this.clubRunners.get(aiId)!.stop()
+    this.clubRunners.get(aiId)?.stop()
     this.clubRunners.delete(aiId)
     const s = this.students.find((x) => x.aiId === aiId)
-    if (s && !this.closing) this.leftClub(s)
+    if (!s) return
+    // 插件停了：可能马上回来，先等着。家长不让去了（也可能是插件停着的时候关的）：这次就算结束
+    if (this.closing) this.awayFromClub(s)
+    else this.finishActivity(s, 'club')
   }
 
   // ---------- 课后广场 ----------
@@ -836,6 +923,7 @@ export class School {
       ...(this.host.ready
         ? {
             ready: () => {
+              this.settleSquare(s)
               this.squareKey.set(s.aiId, openVisit(s.diary)?.key ?? clock.now())
               return this.host.ready!(s.aiId, 'square', this.squareKey.get(s.aiId)!)
             },
@@ -873,6 +961,7 @@ export class School {
         }
         return text
       },
+      loadChat: () => s.square.chat ?? null,
       chat: () => ({
         // 每一步都在学生自己的广场会话里想；会话答不上不找别的模型顶替，这一步不说
         ask: () => {
@@ -882,6 +971,12 @@ export class School {
         mind: this.host.squareMind?.(s.aiId) ?? null,
         siblings: () => this.students.filter((x) => x !== s && x.studentId !== null).map((x) => x.studentId!),
         onChat: (r) => this.squareChatEnded(s, r),
+        onConv: (c) => {
+          if (c) s.square.chat = c
+          else if (s.square.chat) delete s.square.chat
+          else return
+          this.save()
+        },
         onHeard: (x) => {
           const v = openVisit(s.diary)
           if (v && hear((s.heard ??= []), squareId(v.at), x)) this.save()
@@ -911,8 +1006,10 @@ export class School {
         this.save()
       },
       onAlert: (text) => this.alert(s, text),
-      onLeft: (why) => void this.squareLeave(s, why).finally(() => this.host.over?.(s.aiId, 'square')),
+      onLeft: (why) => void this.squareLeave(s, why).catch((error) => this.host.log.info(tag, `离开广场后的事出错了：${(error as Error)?.message ?? error}`)),
       onEnter: () => {
+        // 断线太久才回来的：上一次先收尾
+        this.settleSquare(s)
         const v = enterSquare(s.diary)
         const key = this.squareKey.get(s.aiId)
         if (key !== undefined) v.key ??= key
@@ -930,6 +1027,9 @@ export class School {
 
   /** 一段广场聊天结束：原话追加到宿主的聊天记录，事实（和最近几段的原话）记进日记。 */
   private squareChatEnded(s: StudentRecord, r: SquareChatRecord): void {
+    delete s.square.chat
+    // 已经记过了：不再记
+    if (s.diary.squareChats?.some((c) => c.conversationId === r.conversationId && c.startedAt === r.startedAt)) return this.save()
     this.host.squareLog?.append(s.aiId, s.studentId, r)
     const counts = new Map<string, number>()
     for (const l of r.lines) if (l.from !== 'me') counts.set(l.name, (counts.get(l.name) ?? 0) + 1)
@@ -962,16 +1062,31 @@ export class School {
   /**
    * 离开了课后广场：记下离开的原因（此刻的状态里说一次"已经离开广场"），再请学生在她自己的广场会话里写一段小结。
    * 每次离开都写（这次离开以前聊过才写，没聊过没什么可写）。会话用不了、没写出来：只留聊天的事实，不找别的模型顶替，不重试、不提醒。
+   * 家长关掉了的不等她写。最后收尾（finishActivity）：写小结时插件停了的，下次启动接着收。
    */
   async squareLeave(s: StudentRecord, why: SquareLeaveWhy): Promise<void> {
+    this.leaving.add(s.aiId)
+    try {
+      await this.writeSquareLeave(s, why)
+    } finally {
+      this.leaving.delete(s.aiId)
+      this.settleSquare(s)
+    }
+  }
+
+  /** 离开了广场、正在写小结的学生。 */
+  private readonly leaving = new Set<string>()
+
+  private async writeSquareLeave(s: StudentRecord, why: SquareLeaveWhy): Promise<void> {
     const now = clock.now()
     const date = new Date(now + 8 * 3_600_000).toISOString().slice(0, 10)
     const text = LEAVE_TEXT[why]
     this.squareLeft.set(s.aiId, { date, why: text })
+    this.closeChat(s, null)
     const tag = `[${s.aiName} · 课后广场]`
     const visit = leaveSquare(s.diary, text, now)
     this.save()
-    if (!visit || !squareVisitChats(s.diary, visit).length) return
+    if (!visit || why === 'off' || !squareVisitChats(s.diary, visit).length) return
     const mind = this.host.squareMind?.(s.aiId) ?? null
     if (!mind) {
       this.host.log.info(tag, '离开广场：开不了学生自己的广场会话，不写小结，只留聊天的事实')
@@ -1007,25 +1122,30 @@ export class School {
   }
 
   private stopSquareRunner(aiId: string): void {
-    if (!this.squareRunners.has(aiId)) return
-    this.squareRunners.get(aiId)!.stop()
-    this.squareRunners.delete(aiId)
+    this.squareRunners.get(aiId)?.stop()
     const s = this.students.find((x) => x.aiId === aiId)
-    if (!s) return
-    // 插件停了（重启、热重载）：可能马上回来，先等着。家长不让去了：这次就算结束
-    dropSquare(s.diary)
-    if (!this.closing) settleVisit(s.diary, clock.now(), true)
-    this.save()
+    if (s && this.closing) {
+      // 插件停了（重启、热重载）：可能马上回来，先等着
+      dropSquare(s.diary)
+      this.save()
+    } else if (s && (openVisit(s.diary) || this.leaving.has(aiId))) {
+      // 家长不让去了（也可能是插件停着的时候关的）：这次就算结束，不等她写小结
+      this.finishActivity(s, 'square', this.cfg.square ? undefined : LEAVE_TEXT.off)
+    }
+    this.squareRunners.delete(aiId)
   }
 
-  /** 广场断线等着的那次：等够了，或者（force）要去别的活动了，就算结束。 */
+  /** 广场断线等着的那次：等够了，或者（force）要去别的活动了，就算结束。结束了还没收尾的（写小结时插件停了）接着收。 */
   private settleSquare(s: StudentRecord, force = false): void {
-    if (settleVisit(s.diary, clock.now(), force)) this.save()
+    const v = openVisit(s.diary)
+    if (v ? v.waiting && v.leftAt !== null && (force || clock.now() - v.leftAt >= SQUARE_GRACE_MS) : !this.leaving.has(s.aiId)) this.finishActivity(s, 'square')
   }
 
   /** 每分钟看一次：记下还在广场上（插件被强制结束后按它补离开的时刻）、断线等够了没有、有没有没收到结果的牌局。 */
   private beat(): void {
     for (const s of this.students) {
+      this.settleClass(s)
+      this.settleClub(s)
       this.settleSquare(s)
       const heard = keepHeard(s.heard ?? [])
       if (heard.length !== (s.heard ?? []).length) {
@@ -1037,16 +1157,22 @@ export class School {
         v.seenAt = clock.now()
         this.save()
       }
+      if (s.club.visit && !s.club.visit.left && s.club.visit.awayAt === undefined) {
+        s.club.visit.seenAt = clock.now()
+        this.save()
+      }
       if (s.club.playing && !this.clubRunners.get(s.aiId)?.where()) void this.findGame(s)
     }
   }
 
   /** 她此刻在哪个活动里；不在任何活动里是 null。短暂断线、维护还算在里面。 */
   private placeOf(s: StudentRecord): Place | null {
+    this.settleClass(s)
+    this.settleClub(s)
     this.settleSquare(s)
     const lesson = s.diary.lessonVisits?.[0]
     const phase = this.statusOf(s)?.phase
-    if (lesson && lessonEnd(lesson, clock.now()) === null && phase && !['stopped', 'suspended', 'left', 'replaced', 'unauthorized', 'no-key', 'on-break', 'waiting-assignment'].includes(phase)) {
+    if (lesson && lessonEnd(lesson, clock.now()) === null && phase && phase !== 'stopped' && !OUT_OF_CLASS.includes(phase)) {
       return { kind: 'class', id: String(lesson.sessionId), left: false }
     }
     if (s.club.visit && !s.club.visit.left && this.clubRunners.has(s.aiId)) return { kind: 'club', id: String(s.club.visit.at), left: false }

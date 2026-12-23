@@ -79,6 +79,41 @@ export interface SquareChatRecord {
   left?: string[]
 }
 
+/** 正在聊的这一段，存进档案的样子：插件重启、被强制结束以后接着聊，或者补记。 */
+export interface StoredChat extends Omit<SquareConvState, 'members'> {
+  members: SquarePerson[]
+  /** 这段聊天里出现过的人（记录用）。 */
+  seen: (Named & { studentId: number })[]
+}
+
+export function storeChat(m: Pick<SquareMemory, 'conv' | 'seen'>): StoredChat | null {
+  if (!m.conv) return null
+  const { members, lines, ...rest } = m.conv
+  return { ...rest, lines: [...lines], members: [...members.values()], seen: [...m.seen.values()] }
+}
+
+/** 存着的那一段放回来。 */
+export function restoreChat(m: SquareMemory, c: StoredChat): void {
+  const { members, seen, lines, ...rest } = c
+  m.conv = { ...rest, lines: [...lines], members: new Map(members.map((p) => [p.studentId, p])) }
+  m.seen = new Map(seen.map((p) => [p.studentId, p]))
+}
+
+/** 一段聊天写成记录；一句话都没说过的没有。 */
+export function chatRecord(c: StoredChat, reason: string, endedAt: number): SquareChatRecord | null {
+  if (!c.lines.length) return null
+  const seen = new Map<number, Named & { studentId: number }>([...c.seen, ...c.members].map((p) => [p.studentId, p]))
+  return {
+    conversationId: c.id,
+    with: [...seen.values()].map(({ studentId, displayName, fullName }) => ({ studentId, displayName, ...(fullName ? { fullName } : {}) })),
+    startedAt: c.startedAt,
+    endedAt,
+    reason,
+    lines: c.lines,
+    ...(c.left?.length ? { left: c.left } : {}),
+  }
+}
+
 /** 换连接也留着的东西（每个学生一份）。 */
 export interface SquareMemory {
   conv: SquareConvState | null
@@ -113,6 +148,8 @@ export interface SquareChatDeps {
   /** 离开广场：time-up 是广场活动时间段到了，enough 是今天说够了。 */
   onLeave: (why: 'time-up' | 'enough') => void
   onChat?: (r: SquareChatRecord) => void
+  /** 正在聊的这一段变了（有人说话、进来、离开）；聊完了给 null。宿主随时存着，插件被强制结束也不丢。 */
+  onConv?: (c: StoredChat | null) => void
   /** 同学找她，她没有回答，或者插件没有转交（一句话写明是谁、什么事）。 */
   onMissed?: (text: string) => void
   /** 正要发一句话（有结果了给 null）：存下来，重启后知道有一句不确定发出去没有。 */
@@ -183,6 +220,12 @@ export class SquareChat {
 
   private log(m: string): void {
     this.d.log?.(m)
+  }
+
+  /** 正在聊的这一段变了：交给宿主存着。 */
+  private keep(): void {
+    const c = this.stopped ? null : storeChat(this.d.memory)
+    if (c) this.d.onConv?.(c)
   }
 
   /** 此刻在和谁聊（显示名）。 */
@@ -310,6 +353,7 @@ export class SquareChat {
         const conv = this.conv
         if (conv?.id === msg.conversationId) {
           conv.members.set(to.studentId, to)
+          this.keep()
           return
         }
         this.enter(msg.conversationId, [to])
@@ -351,6 +395,7 @@ export class SquareChat {
           this.conv.members.set(msg.student.studentId, msg.student)
           this.d.memory.seen.set(msg.student.studentId, msg.student)
           this.tell(`「${cleanName(msg.student.displayName)}」加入了你们的聊天。`)
+          this.keep()
         }
         return
       case 'chat.member_left':
@@ -361,6 +406,7 @@ export class SquareChat {
             this.tell(`「${cleanName(p.displayName)}」离开了你们的聊天。`)
             ;(this.conv.left ??= []).push(p.displayName)
           }
+          this.keep()
         }
         return
       case 'chat.incoming':
@@ -369,6 +415,7 @@ export class SquareChat {
         if (this.conv?.id === msg.conversationId) {
           this.conv.wrapUp = true
           this.conv.rounds = Math.max(this.conv.rounds, msg.rounds)
+          this.keep()
         }
         return
       case 'chat.ended':
@@ -411,6 +458,7 @@ export class SquareChat {
         }
         delete conv.unsure
       }
+      this.keep()
       for (const k of c.knocks ?? []) this.admit(k.knockId, k.from, Date.parse(k.expiresAt))
       if (c.yourTurn) {
         const last = conv.lines.at(-1)
@@ -438,6 +486,7 @@ export class SquareChat {
   private enter(id: string, members: SquarePerson[], rounds = 0): void {
     this.d.memory.conv = { id, members: new Map(members.map((p) => [p.studentId, p])), lines: [], startedAt: this.now(), wrapUp: false, rounds, askedAt: 0, shown: 0 }
     this.d.memory.seen = new Map(members.map((p) => [p.studentId, p]))
+    this.keep()
     this.armIdle()
   }
 
@@ -454,6 +503,7 @@ export class SquareChat {
     conv.rounds = round
     this.d.onHeard?.({ names: calledAs(from), words: [text] })
     conv.lines.push({ from: 'peer', name: from.displayName, studentId: from.studentId, text, at: this.now() })
+    this.keep()
     this.wantToSpeak(text)
   }
 
@@ -539,6 +589,7 @@ export class SquareChat {
       const { text, viaMind, reached } = await this.think({ prompt: step(unseen), context: squareContext(conv.lines.slice(0, conv.shown)), fallback: before ? `${before}\n${step(heard)}` : step(heard), deadline })
       if (viaMind || reached) conv.shown = Math.max(conv.shown, n)
       if (this.stopped || this.conv !== conv) return
+      this.keep()
       const r = parseSquareReply(text, maxChars)
       if (r.quiet) return
       if (!r.text && !r.end) {
@@ -564,6 +615,7 @@ export class SquareChat {
           // 会话里说的这句它自己知道（想的时候别人又说了话：按顺序下次一起给它）
           if (viaMind && conv.shown === n && conv.lines.length === n + 1) conv.shown = conv.lines.length
           this.d.said()
+          if (this.conv === conv) this.keep()
           this.armIdle()
         } else {
           this.log(`广场：这句话没发出去（${ack.error.code}）`)
@@ -768,14 +820,12 @@ export class SquareChat {
     if (this.speakTimer) clearTimeout(this.speakTimer)
     if (this.idleTimer) clearTimeout(this.idleTimer)
     this.speakTimer = this.idleTimer = null
-    if (conv.lines.length) {
-      try {
-        const seen = new Map(this.d.memory.seen)
-        for (const p of conv.members.values()) seen.set(p.studentId, p)
-        this.d.onChat?.({ conversationId: conv.id, with: [...seen.values()].map(({ studentId, displayName, fullName }) => ({ studentId, displayName, ...(fullName ? { fullName } : {}) })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines, ...(conv.left?.length ? { left: conv.left } : {}) })
-      } catch {
-        // 记不下来不影响聊天
-      }
+    try {
+      const record = chatRecord(storeChat({ conv, seen: this.d.memory.seen })!, reason, this.now())
+      if (record) this.d.onChat?.(record)
+      this.d.onConv?.(null)
+    } catch {
+      // 记不下来不影响聊天
     }
     // 只剩不到两句：今天说够了（最后一句道别的那次由 speak 离开）
     // 时间到了：这段结束了（自己道别了、对方先走了）就离开广场

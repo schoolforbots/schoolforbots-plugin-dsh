@@ -143,7 +143,7 @@ describe('square chats in the diary', () => {
 })
 
 describe('leaving the square', () => {
-  const whys: SquareLeaveWhy[] = ['time-up', 'enough', 'off', 'sent-away']
+  const whys: SquareLeaveWhy[] = ['time-up', 'enough', 'class', 'sent-away']
   for (const why of whys) {
     it(`asks the student in her own square session for a summary when she leaves (${why})`, async () => {
       const m = fakeMind()
@@ -159,6 +159,18 @@ describe('leaving the square', () => {
       school.dispose()
     })
   }
+
+  it('does not wait for a summary when the parent switched the square off: keeps the facts and why she left', async () => {
+    const m = fakeMind()
+    const { s, chatEnded, school } = setupSchool({ mind: m.mind })
+    chatEnded(record())
+    await school.squareLeave(s, 'off')
+    expect(m.prompts).toHaveLength(0)
+    expect(s.diary.squareSummaries ?? []).toHaveLength(0)
+    expect(s.diary.squareChats).toHaveLength(1)
+    expect(s.diary.squareVisits![0]).toMatchObject({ why: LEAVE_TEXT.off, checked: true })
+    school.dispose()
+  })
 
   it('does not write a summary when nothing was said since the last one', async () => {
     const m = fakeMind()

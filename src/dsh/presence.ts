@@ -119,6 +119,8 @@ export function createPresence(o: PresenceOptions) {
   /** 学生 -> 每种会话最近的一个。 */
   const latest = new Map<string, Map<PresenceKind, Entry>>()
   const bySid = new Map<string, Entry>()
+  /** 从文件里读回来、这次启动以后还没重新核对过的：没结束的话，回来的还是同一次活动。 */
+  const revived = new Set<Entry>()
   /** 提醒过的：学生|哪一样|北京时间的哪一天。 */
   const told = new Set<string>()
 
@@ -132,6 +134,7 @@ export function createPresence(o: PresenceOptions) {
         mine.set(e.kind, e)
         latest.set(e.student, mine)
         bySid.set(e.sid, e)
+        revived.add(e)
       }
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') o.log.warn('读不到上次的「学生本人在不在」核对结果：', (error as Error)?.message ?? error)
@@ -166,11 +169,19 @@ export function createPresence(o: PresenceOptions) {
     o.notify(student, text)
   }
 
-  /** 记下一种会话最近的一个。同一个会话又来一次活动：重新看这一次；快照型的记忆一直在会话里，照算。 */
+  /**
+   * 记下一种会话最近的一个。同一个会话又来一次活动：重新看这一次；快照型的记忆一直在会话里，照算。
+   * 插件重启前没结束的那一次（结束了的，School 在重新开会话之前就收过尾）：接着算同一次，前面看到的都留着，不提前下结论。
+   */
   function put(e: Entry): void {
     const mine = latest.get(e.student) ?? new Map<PresenceKind, Entry>()
     const old = mine.get(e.kind)
-    if (old) {
+    if (old && revived.delete(old) && e.kind !== 'main' && !old.over && old.stepped) {
+      bySid.delete(old.sid)
+      e.stepped = true
+      if (old.memorySource) e.memorySource = old.memorySource
+      if (old.other) e.other = true
+    } else if (old) {
       if (e.kind !== 'main') finish(old)
       if (old.sid === e.sid && old.memorySource === 'memento') e.memorySource = 'memento'
       bySid.delete(old.sid)
@@ -190,13 +201,16 @@ export function createPresence(o: PresenceOptions) {
   /** 这次活动结束了：定下记忆的结果，该提醒的提醒，核对到了的清掉。 */
   function finish(e: Entry): void {
     if (e.over) return
-    e.over = true
-    save()
+    // 一步都没想过的（进去就出来了）不算结束：断线回来可能还在这个会话里接着想
+    if (e.stepped) {
+      e.over = true
+      save()
+    }
     if (e.closed || !o.alerts) return
     const memory = memoryOf(e)
     if (e.check.real === 'yes') o.alerts.clear('persona', e.student)
     if (memory === 'found' && e.excuse !== 'borrowed') o.alerts.clear('memory', e.student)
-    // 一步都没想过的（进去就出来了）：没什么可核对的
+    // 没想过：没什么可核对的
     if (!e.stepped || e.excuse) return
     const lack = [
       ...(e.check.real === 'yes' ? [] : [{ reason: 'persona' as const, text: `她本人的人格（${REAL_TEXT[e.check.real]}${e.check.why ? `：${e.check.why}` : ''}）` }]),

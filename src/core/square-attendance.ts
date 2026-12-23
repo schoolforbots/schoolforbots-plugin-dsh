@@ -8,7 +8,7 @@ import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
-import { SquareChat, newSquareMemory, unsureLine, type SquareChatDeps, type SquareMemory } from './square-chat.js'
+import { SquareChat, newSquareMemory, restoreChat, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
 import { windowNow } from './club-attendance.js'
 import type { SquareLeaveWhy } from './square-diary.js'
@@ -52,6 +52,8 @@ export interface SquareAttendanceDeps {
   /** 每次连上时调一次：问模型、会话、记一段聊天的地方。 */
   /** 上次运行时正在发、没等到确认的那句话（取走就不再有）。 */
   takeSending?: () => string | null
+  /** 上次运行时正在聊、没聊完的那一段。 */
+  loadChat?: () => StoredChat | null
   chat: () => Omit<SquareChatDeps, 'send' | 'memory' | 'linesLeft' | 'said' | 'onLeave'>
   loadHold: () => Hold | null
   saveHold: (h: Hold | null) => void
@@ -81,6 +83,10 @@ export class SquareAttendance {
   private readonly ac = new AbortController()
   private link: SquareLink | null = null
   private chat: SquareChat | null = null
+  /** 最近一条连接上的聊天（断线以后也留着）。 */
+  private last: SquareChat | null = null
+  /** 第几次活动（closeUp 以后加一）。 */
+  private visitNo = 0
   private wake: (() => void) | null = null
   /** 在广场上时：到时间段结束的那一刻。 */
   private windowTimer: NodeJS.Timeout | null = null
@@ -92,8 +98,14 @@ export class SquareAttendance {
   constructor(private readonly d: SquareAttendanceDeps) {
     this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
+    const chat = d.loadChat?.() ?? null
+    if (chat) restoreChat(this.memory, chat)
     const text = d.takeSending?.() ?? null
-    if (text !== null) this.memory.news.push(unsureLine(text))
+    if (text !== null) {
+      this.memory.news.push(unsureLine(text))
+      // 回来以后看学校还等不等她说，就知道那句发出去没有
+      if (this.memory.conv) this.memory.conv.unsure = text
+    }
     this.status = { phase: 'starting', message: '正在启动', updatedAt: this.now() }
   }
 
@@ -142,6 +154,13 @@ export class SquareAttendance {
 
   get stopped(): boolean {
     return this.ac.signal.aborted
+  }
+
+  /** 这一次活动算结束了（断线等得太久、去了别的活动、家长不让去了）：聊天由宿主记下，这里不再接着；断着线的回到 once 里，再去就是新的一次。 */
+  closeUp(): void {
+    this.visitNo++
+    this.memory.conv = null
+    this.last?.untold()
   }
 
   /** 学校时区（北京时间）的今天。 */
@@ -210,6 +229,8 @@ export class SquareAttendance {
       } catch (error) {
         if (this.stopped) break
         failures++
+        // 出错时还在广场上的：和断线一样先等着
+        this.d.onDropped?.()
         const e = error as SchoolError
         this.set('offline', e instanceof SchoolError ? `连不上学校，过一会儿再试（${e.message}）` : `出错了：${(error as Error)?.message ?? error}`)
         if (!(e instanceof SchoolError)) this.log(`广场循环出错：${(error as Error)?.stack ?? error}`)
@@ -298,13 +319,14 @@ export class SquareAttendance {
     let failures = 0
     /** 这一趟进过广场（收到过 welcome）。 */
     let here = false
-    const left = (why: SquareLeaveWhy, chat: SquareChat) => {
+    const mine = this.visitNo
+    const left = (why: SquareLeaveWhy) => {
       // 还在聊的这段先记下来
-      if (this.memory.conv) chat.drop()
-      this.memory.conv = null
+      if (this.memory.conv) this.last?.drop()
       if (!here) return
+      this.memory.conv = null
       here = false
-      chat.untold()
+      this.last?.untold()
       try {
         this.d.onLeft?.(why)
       } catch (error) {
@@ -312,9 +334,17 @@ export class SquareAttendance {
       }
     }
     while (!this.stopped) {
-      if (!this.d.enabled()) return MIN
+      // 断线的时候这一次已经算结束了：再去是新的一次，从头来
+      if (mine !== this.visitNo) return 1_000
+      if (!this.d.enabled()) {
+        left('off')
+        return MIN
+      }
       // 重连前也看一眼：时间段过了就不再连（回到 once 里写明下次几点去）
-      if (!('until' in this.windowAt())) return 1_000
+      if (!('until' in this.windowAt())) {
+        left(this.leaveWhy('time-up'))
+        return 1_000
+      }
       let done: 'time-up' | 'enough' | null = null
       const link = new SquareLink({ url: this.d.squareUrl, key, plugin: this.d.plugin, onMessage: (m) => {
         if (m.type === 'welcome') this.d.onEnter?.()
@@ -332,7 +362,7 @@ export class SquareAttendance {
         },
       })
       this.link = link
-      this.chat = chat
+      this.chat = this.last = chat
       this.set('here', '在课后广场')
       this.armWindow()
       const end: SquareLinkEnd = await link.ended
@@ -346,14 +376,15 @@ export class SquareAttendance {
       this.chat = null
       if (this.stopped) return MIN
       if (done) {
-        left(this.leaveWhy(done), chat)
+        left(this.leaveWhy(done))
         return 1_000
       }
       if (!this.d.enabled()) {
-        left('off', chat)
+        left('off')
         return 1_000
       }
       if (end.unauthorized) {
+        left('sent-away')
         this.set('not-eligible', '学校不认这把钥匙了。')
         return MIN
       }
@@ -362,7 +393,7 @@ export class SquareAttendance {
         this.log(`广场断开了连接：${c.reason} ${c.message}`)
         const reopen = c.reopensAt ? Date.parse(c.reopensAt) : NaN
         const hold = (ms: number, phase: SquarePhase, reason = c.message): number => {
-          left('sent-away', chat)
+          left('sent-away')
           this.d.saveHold({ until: this.now() + ms, reason })
           this.set(phase, reason)
           return MIN
