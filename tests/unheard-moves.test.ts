@@ -132,6 +132,18 @@ describe('no answer to a move, with the line still open', () => {
     expect(w.said.join('\n')).toContain(LATE(5, '出牌'))
   })
 
+  it.concurrent('时间不够代出的那一手，学校也没收到：再代出一次，还是照实说一次', async () => {
+    const w = await start()
+    w.loseNext('没收到', 2)
+    w.ask(5, '出牌', 7.5)
+    await until(() => w.lost())
+    await w.done(5)
+    expect(w.taken(5)).toEqual([RULE.出牌])
+    expect([asked(w, 5), sent(w, 5)]).toEqual([1, 3])
+    await finish(w, 1)
+    expect(w.said.join('\n')).toContain(LATE(5, '出牌'))
+  })
+
   it.concurrent('只丢了确认，已经在想下一手：不打断她', async () => {
     const w = await start()
     w.loseNext('确认')
