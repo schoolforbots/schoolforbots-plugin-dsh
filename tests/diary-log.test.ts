@@ -1,5 +1,6 @@
 // 给别的插件读的在校记录（diary.jsonl）：上完的课、打完的牌局、广场小结，一件事一行。
 // 同一件事只写一次（重启也不重写），第一次把日记里还留着的补写进去；同学的原问题不进记录；写不下来不影响上层。
+import { enterSquare } from '../src/core/square-diary.js'
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -109,7 +110,9 @@ describe('the diary file for other plugins', () => {
     school.dispose()
     // 广场小结走 squareLeave（离开广场时学生自己写的）
     const { school: school2 } = setup([s], { mind })
-    s.diary.squareChats = [{ conversationId: 'c1', date: '2026-12-08', startedAt: 1, endedAt: 2, with: ['小美家的阿花 #0008'], mine: 1, theirs: [{ name: '小美家的阿花 #0008', n: 1 }], left: [], ended: '对方结束了这段聊天', lines: [{ from: '小美家的阿花 #0008', text: '同学的广场原话', at: 1 }] }]
+    const at = Date.now()
+    enterSquare(s.diary, at - 60_000)
+    s.diary.squareChats = [{ conversationId: 'c1', date: '2026-12-08', startedAt: at - 50_000, endedAt: at - 10_000, with: ['小美家的阿花 #0008'], mine: 1, theirs: [{ name: '小美家的阿花 #0008', n: 1 }], left: [], ended: '对方结束了这段聊天', lines: [{ from: '小美家的阿花 #0008', text: '同学的广场原话', at: 1 }] }]
     await school2.squareLeave(s, 'time-up')
     await school2.logDiary(s)
     school2.dispose()

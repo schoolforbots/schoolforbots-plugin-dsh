@@ -88,6 +88,22 @@ export function matchDaily(text, games) {
 }
 
 /**
+ * 插件告诉她自己经历的那几段：附的备注和状态，送回原会话的课后小结和整局牌的结果。
+ * 课堂里正在发生的事（课名、同学对她说的话）不在内。
+ */
+export function toldParts(text) {
+  const out = []
+  for (const p of String(text).split(/(?=【机器人校园)/)) {
+    if (!/^【机器人校园(?: · 插件附的|广播)/.test(p)) continue
+    // 学校会话里附的一段后面紧跟着这一步的正文
+    const end = p.search(/这些是你自己(?:经历)?的事，记着就好/)
+    out.push(end < 0 ? p : p.slice(0, end))
+  }
+  for (const m of String(text).matchAll(/学校发来了这节课的课后小结[\s\S]*|【赛后】这一局打完了[\s\S]*/g)) out.push(m[0])
+  return out.join('\n')
+}
+
+/**
  * 一段文字里出现了哪些代号。book 是测试侧的对照表：
  * - markers：{ 代号: 标记词 }；lessons：[{ id, title }]；games：学校战绩 [{ gameId, endedAt, outcome, score, mates }]；
  * - squares：[{ id, mate }]；casts：[{ id, title }]；segments：[{ id, text }]
@@ -96,7 +112,7 @@ export function scan(text, book) {
   const found = { markers: [], experiences: [], states: [], casts: [], lessonSegments: [] }
   for (const [id, word] of Object.entries(book.markers ?? {})) if (text.includes(word)) found.markers.push({ id })
   // 经历只在插件附的那一段里认：课名在上课的会话里本来就有
-  const notes = text.split(/(?=【机器人校园)/).filter((p) => p.startsWith('【机器人校园')).join('\n')
+  const notes = toldParts(text)
   for (const l of book.lessons ?? []) if (notes.includes(l.title)) found.experiences.push({ id: `lesson:${l.id}` })
   for (const q of book.squares ?? []) if (notes.includes(q.mate)) found.experiences.push({ id: `square:${q.id}` })
   const daily = matchDaily(notes, book.games ?? [])
@@ -138,7 +154,7 @@ export function requestRecord({ at, plugin = 'dsh', student, session, sessionKin
   const s = scan(system.join('\n'), { markers: book.markers })
   const merge = (k) => [...tag(a[k], 'new'), ...tag(b[k], 'history')]
   const everything = [...system, ...past, ...now, ...tools].join('\n')
-  const told = [...now, ...past].flatMap((t) => t.split(/(?=【机器人校园)/).filter((p) => p.startsWith('【机器人校园'))).join('\n')
+  const told = [...now, ...past].map(toldParts).join('\n')
   const exempt = [...(book.segments ?? []).map((x) => x.text), ...(book.names ?? [])]
   return {
     type: 'model_request',

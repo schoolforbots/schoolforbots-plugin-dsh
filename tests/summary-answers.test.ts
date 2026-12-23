@@ -1,7 +1,8 @@
 // 学生自己问的问题被老师当众回答了（几位同学的问题归成一类一起答），小结里不管这条排第几都写上她的问题和老师的回答；
 // 同学的问题最多写 3 条，只说谁问的、不写原话。认"是不是她问的"看 askers 里有没有她的学号，旧版学校没有 askers 时比问题原文。
+import { experienceNote, experiencesOf } from '../src/core/experiences.js'
 import { describe, expect, it } from 'vitest'
-import { addSummary, memoryQuery, MY_ANSWER_MAX_CHARS, renderSummary, schoolNote, schoolReport, type StoredSummary } from '../src/core/diary.js'
+import { addSummary, memoryQuery, MY_ANSWER_MAX_CHARS, renderSummary, schoolReport, type StoredSummary } from '../src/core/diary.js'
 import type { QaAsker, Summary } from '../src/core/protocol.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import { newStudent, type StudentRecord } from '../src/core/students.js'
@@ -131,7 +132,7 @@ describe('the texts given to the student pass her student number through', () =>
 
   it('the note in the main session, school_memory and the classmate lookup', () => {
     const d = diary()
-    expect(schoolNote(d, '小鱼', Date.now(), ME)).toContain(`你问：${MY_QUESTION}——老师当众答了：${MY_ANSWER}`)
+    expect(experienceNote(experiencesOf(d as never), d as never, { me: ME })).toContain(`你问：${MY_QUESTION}——老师当众答了：${MY_ANSWER}`)
     for (const q of [{ scope: 'recent' as const }, { scope: 'day' as const, date: today() }]) expect(memoryQuery(d, q, ME)).toContain(`你问：${MY_QUESTION}`)
     expect(schoolReport(d)).not.toContain('你问：')
   })
@@ -148,7 +149,7 @@ describe('the texts given to the student pass her student number through', () =>
     expect(memoryQuery(d, { scope: 'classmate', name: '阿宝' }, ME)).toContain('静夜思')
   })
 
-  it('the school passes the student\'s own number: the note, school_memory and the other school sessions', () => {
+  it('the school passes the student\'s own number: the note, school_memory and the other school sessions', async () => {
     const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.com' }), studentId: ME, status: 'active' as const }
     addSummary(s.diary, twelve())
     const school = new School(
@@ -166,7 +167,7 @@ describe('the texts given to the student pass her student number through', () =>
     try {
       const mine = `你问：${MY_QUESTION}——老师当众答了：${MY_ANSWER}`
       expect(school.recall('main', { scope: 'recent' })).toContain(mine)
-      expect(school.awarenessFor(s.aiId, 'club', 'club-1')).toContain(mine)
+      expect((await school.awareFor(s.aiId, 'club', 'club-1'))?.text).toContain(mine)
       expect(school.noteFor('main')?.text).toContain(mine)
     } finally {
       school.dispose()

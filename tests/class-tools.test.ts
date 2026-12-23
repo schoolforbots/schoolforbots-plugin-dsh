@@ -8,6 +8,7 @@ import { classFrame } from '../src/core/prompts.js'
 import { createBrain } from '../src/dsh/brain.js'
 import { createClassTools } from '../src/dsh/class-tools.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 
@@ -102,7 +103,7 @@ describe('class sessions with tools', () => {
     dsh.ctx.on('session/event', (s: never, e: never) => brain.onSessionEvent(s, e))
     brain.attach(dsh.ctx)
     const sessions = () => [...dsh.sessions.entries()]
-    const step = (text: string, recap?: string[]) => brain.think('ai1', 't', { purpose: 'answer', text, deadline: Date.now() + 5_000, ...(recap ? { recap } : {}) })
+    const step = (text: string, recap?: string[]) => said(brain.think('ai1', 't', { purpose: 'answer', text, deadline: Date.now() + 5_000, ...(recap ? { recap } : {}) }))
     return { brain, sessions, step }
   }
 

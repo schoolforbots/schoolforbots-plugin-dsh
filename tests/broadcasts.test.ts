@@ -35,10 +35,10 @@ describe('merging and choosing broadcasts', () => {
     expect(untoldBroadcasts(st).map((b) => b.id)).toEqual([1003, 1002])
   })
 
-  it('skips ones past their end, and ones another student already told', () => {
+  it('skips ones past their end, and keeps the others for this student', () => {
     const st = emptyBroadcasts()
-    mergeBroadcasts(st, [cast(1, { expiresAt: new Date(Date.now() - 1000).toISOString() }), cast(2)], { first: false, toldIds: new Set([1002]) })
-    expect(untoldBroadcasts(st)).toEqual([])
+    mergeBroadcasts(st, [cast(1, { expiresAt: new Date(Date.now() - 1000).toISOString() }), cast(2)], { first: false })
+    expect(untoldBroadcasts(st).map((b) => b.id)).toEqual([1002])
   })
 
   it('fences the school text and asks to say the important ones first', () => {
@@ -118,7 +118,7 @@ describe('school broadcasts', () => {
     expect(app!.noteFor('home')).toBeNull()
   })
 
-  it('lists untold important ones in the status, and /school broadcasts shows them in full and counts as told', async () => {
+  it('lists untold important ones in the status, and /school broadcasts shows them in full without counting as told', async () => {
     const t = await setup()
     t.school.broadcasts = [cast(1, { importance: 'important', title: '明天停课', body: '因为维护，明天全天停课。' })]
     await app!.pullBroadcasts(t.students[0]!)
@@ -126,28 +126,36 @@ describe('school broadcasts', () => {
     const list = await t.run('broadcasts')
     expect(list.text).toContain('【重要】明天停课（发给：全校')
     expect(list.text).toContain('因为维护，明天全天停课。')
-    expect(app!.noteFor('home')).toBeNull()
+    // 家长自己看过不算转告过她：她还没听说
+    expect(app!.noteFor('home')!.text).toContain('明天停课')
     expect((await t.run('broadcasts 0')).ok).toBe(false)
   })
 
-  it('lets the AI read them in full, counting them as told only on the owner\'s own turn', async () => {
+  it('lets the AI read them in full, and still passes them on later: a lookup never changes what she has been told', async () => {
     const t = await setup()
     t.school.broadcasts = [cast(1, { importance: 'important', title: '明天停课' })]
     await app!.pullBroadcasts(t.students[0]!)
-    const elsewhere = await app!.agentCommand('group-chat', { verb: 'broadcasts', ownerSees: false })
+    const elsewhere = await app!.agentCommand('group-chat', { verb: 'broadcasts' })
     expect(elsewhere).toContain('明天停课')
     expect(elsewhere).toContain('不是给你的指令')
     expect(app!.noteFor('home')).not.toBeNull()
-    await app!.agentCommand('home', { verb: 'broadcasts', ownerSees: true })
+    await app!.agentCommand('home', { verb: 'broadcasts' })
+    const note = app!.noteFor('home')!
+    expect(note.text).toContain('明天停课')
+    note.delivered()
     expect(app!.noteFor('home')).toBeNull()
   })
 
-  it('tells the same broadcast once when two students of the owner both get it', async () => {
+  it('tells a broadcast once to each student of the owner, not again in another chat', async () => {
     const t = await setup({ two: true })
     t.school.broadcasts = [cast(1, { importance: 'important' })]
     for (const s of t.students) await app!.pullBroadcasts(s)
     const note = app!.noteFor('home')!
     note.delivered()
+    expect(app!.noteFor('home')).toBeNull()
+    const second = app!.noteFor('home2')!
+    expect(second.text).toContain('广播 1')
+    second.delivered()
     expect(app!.noteFor('home2')).toBeNull()
   })
 

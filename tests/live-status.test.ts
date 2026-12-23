@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DoudizhuEvent } from '../src/core/club-protocol.js'
 import { ClubTable, DEFAULT_CLUB_SETTINGS } from '../src/core/club-table.js'
-import { liveNote, liveStatus } from '../src/core/live-status.js'
+import { liveStatus } from '../src/core/live-status.js'
 import { clubWelcome, ME, P52, P61, room } from './club-fixtures.js'
 
 describe('liveStatus', () => {
@@ -21,13 +21,6 @@ describe('liveStatus', () => {
     expect(liveStatus({ classPhase: 'offline', clubPhase: 'offline', table: null }).text).toBe('没有在上课或参加社团活动（连不上学校，插件在重试；和斗地主社的连接断了，插件在重连）')
   })
 
-  it('writes a short note with the time and where to check again', () => {
-    const text = liveNote({ active: true, text: '在上课' }, '阿杰家的小鱼', Date.parse('2026-12-01T02:42:00Z'))
-    expect(text).toContain('不是你的家长说的话')
-    expect(text).toContain('此刻（北京时间 10:42）：你在上课。')
-    expect(text).toContain('以最新的一条为准')
-    expect(text).toContain('school_status')
-  })
 })
 
 describe('ClubTable.where', () => {

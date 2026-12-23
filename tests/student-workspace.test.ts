@@ -22,6 +22,7 @@ import { createStudentPresets } from '../src/dsh/student-preset.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import { newStudent } from '../src/core/students.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const dbg = (t: string) => (...a: unknown[]) => void (process.env.SFB_DEBUG && process.stderr.write(`${t} ${a.map(String).join(' ')}${String.fromCharCode(10)}`))
 const log = { info: dbg('I'), warn: dbg('W'), debug: () => {} }
@@ -139,18 +140,18 @@ function harness(o: { mode?: PlaceMode; asUser?: boolean; open?: boolean; studen
     room.dispose()
     square.dispose()
   })
-  const think = (student = 'ai1', text = '老师点名') => brain.think(student, 't', { purpose: 'answer', text, deadline: soon() })
+  const think = (student = 'ai1', text = '老师点名') => said(brain.think(student, 't', { purpose: 'answer', text, deadline: soon() }))
   const game = async (student = 'ai1', gameId = 1) => {
     // 牌局的时限按 room 的时钟算
     const by = () => clock.t + 5_000
     const mind = room.mindFor(student)
     await mind.before(by())
     mind.dealt(gameId)
-    const r = await mind.turn({ gameId, prompt: '叫分', deadline: by() })
+    const r = await said(mind.turn({ gameId, prompt: '叫分', deadline: by() }))
     await mind.after({ gameId, material: '你赢了', deadline: by() })
     return r
   }
-  const step = (student = 'ai1') => square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() })
+  const step = (student = 'ai1') => said(square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() }))
   return { dsh, dir, bindings, ledgers, cfg, clock, notices, learned, ownerCalls, presets, places, brain, room, square, owner, think, game, step }
 }
 
@@ -544,9 +545,9 @@ describe('what the parent may do by accident', () => {
     expect(await h.step()).toBe('好的')
     await tick()
     expect(h.dsh.sessions.size).toBe(6)
-    for (const id of first.values()) {
-      // 归档了的没再收到消息，插件也不再记着它
-      expect(h.dsh.sessions.get(id)!.messages.length).toBe(1)
+    for (const [kind, id] of first) {
+      // 归档了的没再收到消息（牌局会话归档前收过两条：叫分和这一局的结果），插件也不再记着它
+      expect(h.dsh.sessions.get(id)!.messages.length).toBe(kind === '斗地主' ? 2 : 1)
       expect(h.dsh.archived.filter((x) => x === id)).toHaveLength(1)
     }
     expect([...h.ledgers.class, ...h.ledgers.game, ...h.ledgers.square].map((r) => r.sid).some((x) => [...first.values()].includes(x))).toBe(false)

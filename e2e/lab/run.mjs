@@ -102,14 +102,21 @@ const inside = async (path, body) => {
 
 async function stopDsh(kill = false) {
   if (!dsh) return
-  const gone = new Promise((r) => dsh.child.once('exit', r))
-  try {
-    process.kill(-dsh.child.pid, kill ? 'SIGKILL' : 'SIGTERM')
-  } catch {
-    // 已经退出了
-  }
-  await Promise.race([gone, sleep(15_000).then(() => process.kill(-dsh.child.pid, 'SIGKILL')).catch(() => {})])
+  const { child } = dsh
   dsh = null
+  const signal = (name) => {
+    try {
+      process.kill(-child.pid, name)
+    } catch {
+      // 已经退出了
+    }
+  }
+  const gone = new Promise((r) => child.once('exit', r))
+  // 只管这一个进程：等不到它退出才强制结束，不碰后来新起的
+  const force = setTimeout(() => signal('SIGKILL'), 15_000)
+  signal(kill ? 'SIGKILL' : 'SIGTERM')
+  await gone
+  clearTimeout(force)
 }
 
 async function newChat({ name = `chat-${chats.size + 1}`, cwd = '/work', preset, student = null, kind = 'main' } = {}) {

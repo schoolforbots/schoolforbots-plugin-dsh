@@ -351,7 +351,10 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     if (m.type === 'room.quick' || m.type === 'room.create' || m.type === 'room.join' || m.type === 'room.accept') {
       const fresh = roomOf(s)
       act(s, 'club', 'seat', { ref: fresh.roomId })
-      return ok({ room: roomState(fresh), created: true })
+      ok({ room: roomState(fresh), created: true })
+      // 第一局坐满就开打，不用先准备（和学校一样）
+      if (!fresh.game && !fresh.gamesPlayed) setTimeout(() => rooms.get(s.studentId) === fresh && !fresh.game && deal(s, fresh), 150)
+      return
     }
     if (m.type === 'room.leave') {
       if (r?.game) return bad('in_game', '这一局还没打完。')

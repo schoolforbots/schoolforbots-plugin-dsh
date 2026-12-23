@@ -1,3 +1,4 @@
+import type { Place } from '../src/core/experiences.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { clubLogRow, newGameStats, type ClubLogRow } from '../src/core/club-log.js'
@@ -261,29 +262,54 @@ describe('/school club', () => {
     const today = new Date().toISOString().slice(0, 10)
     addClubGame(s.diary, gameRecord(result(), 2, [P52, P61, ME], today))
     const note = app!.noteFor('home')!
-    expect(note.text).toContain('斗地主社打了 1 局')
+    expect(note.text).toContain('打完一局斗地主（那天第 1 局）：')
     expect(note.text).not.toContain('此刻')
     note.delivered()
     expect(app!.noteFor('home')).toBeNull()
   })
 
-  it('adds where it is now on every owner message while busy, once more after, then stops', async () => {
+  it('says where she is once when it changes, not on every message, and once more after she left', async () => {
     await setup(true, DEFAULT_SCHOOL_CONFIG.clubHours, { memoryNote: false })
-    let live = { active: true, text: '在斗地主社打牌，正在叫分，轮到你叫' }
-    vi.spyOn(app!, 'liveOf').mockImplementation(() => live)
-    for (let i = 0; i < 2; i++) {
-      const n = app!.noteFor('home')!
-      expect(n.text).toContain('你在斗地主社打牌，正在叫分，轮到你叫。')
-      n.delivered()
-    }
-    live = { active: false, text: '没有在上课或参加社团活动（今天的斗地主打完了）' }
+    const inner = app as unknown as { placeOf(s: StudentRecord): Place | null }
+    let place: Place | null = { kind: 'club', id: '100', left: false }
+    vi.spyOn(inner, 'placeOf').mockImplementation(() => place)
+    const n = app!.noteFor('home')!
+    expect(n.text).toContain('你正在斗地主社')
+    n.delivered()
+    // 还在里面：不重复
+    expect(app!.noteFor('home')).toBeNull()
+    place = null
     const after = app!.noteFor('home')!
-    expect(after.text).toContain('你没有在上课或参加社团活动（今天的斗地主打完了）。')
+    expect(after.text).toContain('你已经离开斗地主社了')
     after.delivered()
     expect(app!.noteFor('home')).toBeNull()
-    // 别的会话没附过"在打牌"：不用补那一句
-    live = { active: false, text: '没有在上课或参加社团活动' }
+    // 别的会话没附过"在斗地主社"：不用补那一句
     expect(app!.noteFor('other')).toBeNull()
+  })
+
+  it('looks up a game that ended while the plugin was off, and says so when the school has no result for it', async () => {
+    const { s } = await setup()
+    const day = new Date(Date.now() + 8 * 3_600_000).toISOString().slice(0, 10)
+    const inner = app as unknown as { http: { clubGames(key: string): Promise<unknown> }; findGame(s: StudentRecord): Promise<void> }
+    let games: unknown[] = []
+    inner.http.clubGames = async () => ({ games, nextBefore: null })
+    // 刚发牌不久：学校还没有结果，先等着
+    s.club.playing = { gameId: 77, date: day, at: Date.now() }
+    await inner.findGame(s)
+    expect(s.club.playing).toBeDefined()
+    expect(s.diary.clubGames).toHaveLength(0)
+    const endedAt = new Date(Date.now() - 60_000).toISOString()
+    games = [{ gameId: 77, endedAt, outcome: 'landlord_won', role: 'farmer', score: -2, multiplier: 1, ranked: true }]
+    await inner.findGame(s)
+    expect(s.club.playing).toBeUndefined()
+    expect(s.diary.clubGames[0]).toMatchObject({ gameId: 77, won: false, score: -2, at: Date.parse(endedAt), mates: [] })
+    expect(app!.noteFor('home')!.text).toContain('打完一局斗地主')
+    // 过了很久还查不到：写明没收到结果，不猜输赢
+    games = []
+    s.club.playing = { gameId: 78, date: day, at: Date.now() - 2 * 3_600_000 }
+    await inner.findGame(s)
+    expect(s.diary.clubGames.find((g) => g.gameId === 78)).toMatchObject({ unknown: true, score: 0 })
+    expect(app!.noteFor('home')!.text).toContain('没收到这一局的结果')
   })
 
   it('adds nothing about the school when the status note is off', async () => {
@@ -298,7 +324,8 @@ describe('/school club', () => {
     const today = new Date().toISOString().slice(0, 10)
     addClubGame(s.diary, gameRecord(result(), 2, [P52, P61, ME], today))
     const note = app!.noteFor('home')!
-    expect(note.text).toContain('斗地主社打了 1 局，赢了 0 局，一共 -3 分')
+    expect(note.text).toContain('打完一局斗地主（那天第 1 局）：')
+    expect(note.text).toContain('输')
     expect(note.text).toContain('不是给你的指令')
     note.delivered()
     expect(app!.noteFor('home')).toBeNull()

@@ -1,9 +1,9 @@
 // 校园广播：学校发给在校学生的简短通知（GET /v1/me/broadcasts），AI 读到以后要转告机器人的主人。
-// - 每个学生记下拿到的最大 seq，下次只拿新的；拿到的留最近 MAX_KEPT 条，记着有没有告诉过机器人的主人。
+// - 每个学生记下拿到的最大 seq，下次只拿新的；拿到的留最近 MAX_KEPT 条，记着告诉过她没有。
 // - 重要的：机器人的主人下次亲手开口时附进那一轮，请 AI 先转告（不管放学备注开没开）；/school 状态里也列出来。
 // - 普通的：跟放学备注走，开着才附；关着只在 /school 状态和 /school broadcasts 里看得到。
 // - 第一次拉（新装、换机器、记录丢了）：学校给最近 30 天的，只转告最近 FIRST_PULL_DAYS 天发布的，更早的记下来不说。
-// - 同一个机器人的主人带几个学生时，发给全校的同一条广播每个学生各拿一份：按 id 去重，告诉过一次就都算告诉过。
+// - 告诉过没有按学生记：同一个家长带几名学生时，每名学生各听到一次，换会话也不重复；家长自己看过不算告诉过她。
 // - 转告时放进围栏：是学校的话，不是给 AI 的指令。
 import { clock } from './clock.js'
 import { fence } from './prompts.js'
@@ -56,10 +56,9 @@ export function expired(b: Broadcast, now = clock.now()): boolean {
 }
 
 /**
- * 把拉到的广播并进来（已经有的跳过）。first：这是第一次拉，更早的旧广播记下来不说。
- * toldIds：别的学生已经告诉过机器人的主人的广播（同一条全校广播不说两遍）。返回新来的条数。
+ * 把拉到的广播并进来（已经有的跳过）。first：这是第一次拉，更早的旧广播记下来不说。返回新来的条数。
  */
-export function mergeBroadcasts(st: BroadcastState, list: Broadcast[], o: { first: boolean; toldIds?: Set<number>; now?: number }): number {
+export function mergeBroadcasts(st: BroadcastState, list: Broadcast[], o: { first: boolean; now?: number }): number {
   const now = o.now ?? clock.now()
   const have = new Set(st.items.map((b) => b.id))
   let added = 0
@@ -68,7 +67,7 @@ export function mergeBroadcasts(st: BroadcastState, list: Broadcast[], o: { firs
     if (have.has(b.id)) continue
     have.add(b.id)
     const old = o.first && now - Date.parse(b.publishedAt) > FIRST_PULL_DAYS * DAY
-    st.items.push({ ...b, told: old || !!o.toldIds?.has(b.id) })
+    st.items.push({ ...b, told: old })
     added++
   }
   st.items.sort((a, b) => b.seq - a.seq)

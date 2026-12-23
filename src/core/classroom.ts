@@ -14,6 +14,8 @@ import { introLine } from './intro.js'
 import { cleanReply, fence, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
 import { bareName, hasNumber, withNumber } from './student-number.js'
+import { lessonId } from './experiences.js'
+import { stepOf, type StepReply, type StepResult } from './turn.js'
 
 export interface ClassSettings {
   /** 每段讲完后提问的概率（0～1）。 */
@@ -46,6 +48,14 @@ export interface ThinkRequest {
    * 把它补在这一步前面，AI 才不会忘掉前面讲过的课。
    */
   recap?: string[]
+  /** 只有这一步的问题、不带课文：text 已经写进她的会话、模型却出错了，换模型再问一次时用。没有就再送一遍 text。 */
+  again?: string
+  /** text 本身就在告诉她的经历（课后小结）：送到了就不再当成别处的事告诉这个会话。 */
+  brings?: string[]
+  /** 只送进这个会话（下课后的小结送回原会话）；用不了就算没送到，不另开会话。 */
+  session?: string
+  /** text 写进了她的会话历史（不等她答完）。 */
+  onReached?: (session: string) => void
 }
 
 /** 课堂上值得告诉机器人的主人的事（被拦下的话之类）。 */
@@ -56,13 +66,19 @@ export interface ClassNotice {
 
 export interface ClassroomDeps {
   send: (msg: Outgoing) => Promise<Ack>
-  think: (req: ThinkRequest) => Promise<string | null>
+  think: (req: ThinkRequest) => Promise<StepReply>
   onSummary?: (summary: Summary, sessionId: number) => void
   onNotice?: (notice: ClassNotice) => void
+  /** 进了教室（断线重连回来也调一次）。 */
+  onEnter?: (w: Welcome) => void
+  /** 下课了：at 是下课事件的时间。 */
+  onOver?: (at: number) => void
   settings?: Partial<ClassSettings>
   personaNote?: () => string
   /** 课上发生的每件事（和交给 AI 看的是同一句话）：给主会话的 school_story 查这节课到现在的过程。 */
   onLine?: (line: string) => void
+  /** 这节课的内容写进了她的哪个会话。 */
+  onSession?: (session: string) => void
   random?: () => number
   now?: () => number
   sleep?: (ms: number) => Promise<void>
@@ -102,6 +118,11 @@ const FINAL_THINK_MS = 2 * 60_000
 
 const PRIORITY: Record<Purpose, number> = { answer: 3, 'chat-last': 3, 'chat-reply': 2, question: 1, 'chat-open': 0, listen: -1 }
 
+/** 课后小结没送成：隔这么久再试。 */
+const FINAL_RETRY_MS = [60_000, 5 * 60_000, 15 * 60_000]
+
+type StepExtra = { question?: string; peer?: string; incoming?: string; end?: boolean; summary?: string }
+
 interface Job {
   prio: number
   seq: number
@@ -130,6 +151,8 @@ export class Classroom {
   private jobs: Job[] = []
   private busy = false
   private seq = 0
+  /** 这节课正在用的会话。 */
+  private session: string | null = null
   private tick: NodeJS.Timeout | null = null
   /** 排着队、还没开始的听课：同一时刻只排一个。 */
   private listenJob: Job | null = null
@@ -240,7 +263,7 @@ export class Classroom {
         this.now() + LISTEN_MS,
         async () => {
           this.listenJob = null
-          await this.hear({}, this.now() + LISTEN_THINK_MS)
+          await this.hear(this.now() + LISTEN_THINK_MS)
         },
         { dropped: () => void (this.listenJob = null) },
       )
@@ -249,21 +272,41 @@ export class Classroom {
     })
   }
 
-  /** 把攒下的事送进她的上课会话：她不用开口，说什么都不发给学校。没有新的事（也没有小结）就不叫。 */
-  private async hear(extra: { end?: boolean; summary?: string }, deadline: number): Promise<void> {
-    // 平时只有她自己刚做过的事（已经在会话里了）不用叫；下课的最后一步有什么都送
-    if (extra.end ? !this.happened.length && !extra.summary : !this.news) return
-    await this.speak('listen', extra, deadline)
+  /** 把攒下的事送进她的上课会话：她不用开口，说什么都不发给学校。没有新的事就不叫。 */
+  private async hear(deadline: number): Promise<void> {
+    // 只有她自己刚做过的事（已经在会话里了）不用叫
+    if (this.news) await this.speak('listen', {}, deadline)
   }
 
-  /** 下课以后的最后一步：她最后一次开口以后的经过，加上课后小结（有的话）。只做一次，连接关了也照做。 */
+  /**
+   * 下课以后的最后一步：她最后一次开口以后的经过，加上课后小结（有的话），送回这节课的会话。只送成一次，连接关了也照做。
+   * 没送成隔 1、5、15 分钟再试；还不成，这个会话下次再用时由告知的那一段补上。
+   */
   private finish(summary: Summary | null): void {
     if (this.finalDone) return
     this.finalDone = true
     if (this.finalTimer) clearTimeout(this.finalTimer)
     this.finalTimer = null
     const text = summary ? renderSummary(summary, 'you', this.welcome?.student.studentId ?? null) : undefined
-    this.schedule('listen', this.now() + LISTEN_MS, () => this.hear({ end: true, ...(text ? { summary: text } : {}) }, this.now() + FINAL_THINK_MS), { keep: true })
+    const id = this.welcome?.session.sessionId
+    const extra = { end: true, ...(text ? { summary: text } : {}) }
+    const send = (attempt: number): void => {
+      this.schedule(
+        'listen',
+        this.now() + LISTEN_MS,
+        async () => {
+          const happened = this.happened.slice()
+          const r = await this.step('listen', extra, this.now() + FINAL_THINK_MS, id === undefined ? {} : { brings: [lessonId(id)] })
+          const wait = FINAL_RETRY_MS[attempt]
+          if (r.text !== null || wait === undefined) return
+          // 没答成：这一段再送一遍（告知只数成功的那次）
+          this.happened = [...happened, ...this.happened.filter((x) => !happened.includes(x))]
+          setTimeout(() => send(attempt + 1), wait).unref?.()
+        },
+        { keep: true },
+      )
+    }
+    send(0)
   }
 
   /**
@@ -275,15 +318,35 @@ export class Classroom {
     this.finish(summary)
   }
 
-  private async speak(purpose: Purpose, extra: { question?: string; peer?: string; incoming?: string; end?: boolean; summary?: string }, deadline: number): Promise<string | null> {
+  private async speak(purpose: Purpose, extra: StepExtra, deadline: number): Promise<string | null> {
+    return cleanReply((await this.step(purpose, extra, deadline)).text, this.maxChars)
+  }
+
+  /** 送一步：攒下的事加上这一步要她做的。 */
+  private async step(purpose: Purpose, extra: StepExtra, deadline: number, more: Pick<ThinkRequest, 'brings'> = {}): Promise<StepResult> {
     const happened = this.happened
     this.happened = []
     this.news = false
     const recap = this.history.slice()
     this.history = [...this.history, ...happened].slice(-RECAP_LINES)
-    const text = stepPrompt({ purpose, happened, maxChars: this.maxChars, personaNote: this.deps.personaNote?.() || undefined, ...extra })
-    const reply = await this.deps.think({ purpose, text, deadline, recap })
-    return cleanReply(reply, this.maxChars)
+    const base = { purpose, maxChars: this.maxChars, personaNote: this.deps.personaNote?.() || undefined, ...extra }
+    return stepOf(
+      await this.deps.think({
+        purpose,
+        text: stepPrompt({ ...base, happened }),
+        // 课文已经写进会话、模型却没答上来：再问时只送这一步的问题。告知要数成功的那次，所以带着小结的整段再送
+        ...(more.brings ? {} : { again: stepPrompt({ ...base, happened: [] }) }),
+        deadline,
+        recap,
+        ...more,
+        // 小结送回这节课自己的会话
+        ...(more.brings && this.session ? { session: this.session } : {}),
+        onReached: (session) => {
+          this.session = session
+          this.deps.onSession?.(session)
+        },
+      }),
+    )
   }
 
   /**
@@ -330,6 +393,7 @@ export class Classroom {
         this.onWelcome(msg)
         break
       case 'class.event':
+        if (msg.event.kind === 'dismissal') this.deps.onOver?.(Number.isFinite(Date.parse(msg.at)) ? Date.parse(msg.at) : at)
         this.onEvent(msg.event, msg.replayed)
         break
       case 'presence':
@@ -373,6 +437,7 @@ export class Classroom {
       this.chat = null
     }
     this.welcome = w
+    this.deps.onEnter?.(w)
     this.online.clear()
     for (const p of w.online) if (p.studentId !== w.student.studentId) this.online.set(p.studentId, p.displayName)
     this.initiationsLeft = w.limits.initiationsLeft

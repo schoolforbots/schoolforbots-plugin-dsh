@@ -47,6 +47,8 @@ export interface ClubAttendanceDeps {
   /** 机器人的主人设的社团活动时间段（学校时区的 HH:MM-HH:MM）；null 是社团开门就去。 */
   /** 社团活动时间段：null 是没有限制；error 是设置写错了，不去（不当成没有限制）。 */
   window: () => { start: string; end: string } | null | { error: string }
+  /** 进了社团（断线重连回来也调一次）。 */
+  onEnter?: () => void
   /** 每次连上时调一次：牌桌要的 ask、设置、记一局的地方。 */
   table: (today: () => string) => Omit<ClubTableDeps, 'send' | 'onRoom' | 'onDone' | 'wantMore' | 'today'>
   loadResume: () => ClubResume | null
@@ -308,7 +310,10 @@ export class ClubAttendance {
         key,
         plugin: this.d.plugin,
         resume: this.d.loadResume(),
-        onMessage: (m) => table.handle(m),
+        onMessage: (m) => {
+          if (m.type === 'welcome') this.d.onEnter?.()
+          table.handle(m)
+        },
         ...(this.d.recorder ? { tap: this.d.recorder.tap } : {}),
       })
       const table = new ClubTable({

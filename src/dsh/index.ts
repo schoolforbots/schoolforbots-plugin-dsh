@@ -20,7 +20,8 @@ import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, t
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
-import { createSecrets, createStore, stateDir } from './store.js'
+import { createHistory } from './history.js'
+import { createSecrets, createStore, createToldStore, stateDir } from './store.js'
 import { memoryCheck } from './memory-guard.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from './student-preset.js'
 import { createSchoolPlaces, schoolDirOf, sessionTitle } from './school-place.js'
@@ -272,7 +273,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   })
   const checkFrame = (kind: SessionKind) => (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => presence.check(kind, agent, sid, info)
   // 她在学校别处的事：每个学校会话里都附（每条在每个会话里只附一次）
-  const awareOf = (kind: SessionKind) => (student: string, sid: string) => (app ? app.school.awarenessFor(student, kind, sid) : '')
+  const awareOf = (kind: SessionKind) => (student: string, sid: string, brings: readonly string[] = []) => (app ? app.school.awareFor(student, kind, sid, brings) : null)
   const brain = createBrain({
     ctx,
     log,
@@ -454,8 +455,10 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       mine: [...classTools.allowed(student), CLASS_TIMETABLE_TOOL],
       all: [...classTools.allowed(), CLASS_TIMETABLE_TOOL],
     })
-  app = createApp({ config, store, secrets, brain, presets, presence, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, log, version: VERSION })
+  let toldReset = false
+  app = createApp({ told: createToldStore(store.dir, log, () => (toldReset = true)), history: createHistory(ctx), config, store, secrets, brain, presets, presence, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, log, version: VERSION })
   const school = app
+  if (toldReset) for (const s of store.state.students) school.school.parentNotice(s.aiId, '告知记录的文件坏了，已经改名留着、从空的开始记：她可能会在聊天里再听到一次最近几天在学校的事')
   // 原来关着「每局开一个会话」的家长：这一项已经去掉，提醒一次
   const gone = removedSwitchesOff(rawConfig as Record<string, unknown>)
   if (gone && !store.state.toldSelfAlways) {

@@ -77,26 +77,3 @@ export function liveStatus(i: LiveInput): LiveStatus {
   if (i.leftSquare) parts.push(`今天已经离开课后广场（${i.leftSquare}）`)
   return { active: false, text: parts.length ? `没有在上课或参加社团活动（${parts.join('；')}）` : '没有在上课或参加社团活动' }
 }
-
-/** 北京时间的时:分。 */
-function hhmm(at: number): string {
-  return new Date(at + 8 * 3_600_000).toISOString().slice(11, 16)
-}
-
-/**
- * 附给 AI 的那一段。name 只在带了几个学生时给（写明是哪一个）：只有一个学生时不写，免得 AI 把学校里的显示名（带主人的名字）当成自己的名字。
- */
-export function liveNote(st: LiveStatus, name: string | null, at: number): string {
-  const club = st.text.includes('斗地主社')
-  const lesson = st.text === '在上课'
-  const square = st.text.includes('课后广场')
-  return [
-    `【机器人校园 · 插件附的状态，不是你的家长说的话】${name ? `这是学校里叫「${name}」的那个学生的状态。` : ''}`,
-    `此刻（北京时间 ${hhmm(at)}）：你${st.text}。`,
-    '会话里有好几条这样的状态时，以最新的一条为准；这一轮聊的过程中状态可能变了，要确认就用 school_status 查。'
-      + '这只是让你知道自己在学校做什么：你的家长问起或聊到时照实说，不用硬提。牌局和课堂由插件在别处进行，这里的聊天不会改变它们。',
-    ...(club ? ['这一局怎么打的（公开的部分）用 school_story（what=game）查；你的手牌和你在牌局会话里写的想法，打完后才能查。没查到的细节别凭印象补。'] : []),
-    ...(lesson ? ['这节课到现在讲了什么、你说了什么，用 school_story（what=lesson）查。没查到的细节别凭印象补。'] : []),
-    ...(square ? ['在广场上聊完的那几段说了什么，用 school_story（what=square）查；正在聊的这段在广场会话里，聊完才能查。没查到的细节别凭印象补，同学说的话别往群里转。'] : []),
-  ].join('\n')
-}

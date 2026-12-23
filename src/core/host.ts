@@ -8,12 +8,15 @@
 //   - School.noteFor(session)：机器人的主人亲手开口时，把返回的备注附进这一轮（标明不是机器人的主人说的话）；校园记忆关着时总是 null；
 //   - School.classPrompt()：上课会话的系统提示词（AI 的人设加"在学校"的说明）。
 import type { GameMind } from './game-mind.js'
+import type { SessionHistory } from './notes.js'
 import type { SquareChatRecord, SquareMind } from './square-chat.js'
 import type { ThinkRequest } from './classroom.js'
 import type { ClubLogRow } from './club-log.js'
 import type { DiaryLine } from './diary-log.js'
 import type { ReplaySink } from './replay.js'
 import type { Secrets, StudentRecord } from './students.js'
+import type { ToldStore } from './told.js'
+import type { StepReply } from './turn.js'
 
 export interface SchoolLogger {
   info(...args: unknown[]): void
@@ -23,10 +26,10 @@ export interface SchoolLogger {
 
 export interface SchoolHost {
   /**
-   * AI 想说什么：用 AI 的人设想一步，deadline 以前给出一句话；想不出、来不及、出错都返回 null。
+   * AI 想说什么：在学生自己的上课会话里想一步，deadline 以前给出一句话；没答上来、没交到她那里见 turn.ts。
    * 要求：课上用的会话（或调用）和机器人的主人的聊天分开，不挂任何工具，不写进机器人的主人的聊天记录。
    */
-  think(student: string, lessonTitle: string, req: ThinkRequest): Promise<string | null>
+  think(student: string, lessonTitle: string, req: ThinkRequest): Promise<StepReply>
   /** 现在能不能用 ask（比如模型服务还没准备好）。不提供就当能用。 */
   canAsk?(): boolean
   /**
@@ -65,6 +68,10 @@ export interface SchoolHost {
    * （比如 DSH 里：这个学生就用这个会话现在的预设，哪怕和别的学生一样）。返回加在回复后面的话，没有是空串。不提供就没有。
    */
   bound?(student: string, home: string, confirmed: boolean): string
+  /** 告知记录存在哪（每条经历告诉过哪些会话）。不提供就只记在内存里。 */
+  told?: ToldStore
+  /** 查会话历史：上次附的那一段送到了没有。不提供就按查不到处理。 */
+  history?: SessionHistory
   /** 新的一节课开始了（宿主可以换一个新会话）。 */
   /** @param startsAt 这节课开始的时刻（学校的课表）：同一节课重启以后还是这个值 */
   newLesson(student: string, startsAt?: number): void

@@ -2,7 +2,7 @@
 import type { BroadcastsResult } from './broadcasts.js'
 import type { TimetableResult } from './school-timetable.js'
 import { ART, FOOTBALL } from './clubs.js'
-import { CLUB, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
+import { CLUB, type ClubGameRow, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
 import type { AvatarChange } from './avatar.js'
 import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
@@ -163,6 +163,8 @@ export function createSchoolHttp(opts: HttpOptions) {
     clubStats: (key: string) => call<DoudizhuStats>('GET', `/v1/me/clubs/${CLUB}/stats`, { key }),
     /** 一局的完整牌谱（每个座位、发给每家的牌、底牌、每一步、结果）。只有打这一局的学生能查。原样存进对局记录，不细看。 */
     clubGame: (key: string, gameId: number) => call<unknown>('GET', `/v1/me/clubs/${CLUB}/games/${gameId}`, { key }),
+    /** 这名学生打过的牌局，新的在前，一页 20 局。 */
+    clubGames: (key: string) => call<{ games: ClubGameRow[] }>('GET', `/v1/me/clubs/${CLUB}/games`, { key }),
     /** 校园广播：seq 比 after 大的，按 seq 从小到大，最多 limit 条；more 是后面还有。 */
     // 留言墙：插件有自己的工具说明，不要学校的 hints（省 token）
     walls: (key: string) => call<{ walls: WallSummary[] } & Reminded>('GET', '/v1/me/activities/walls', { key, headers: NO_HINTS }),

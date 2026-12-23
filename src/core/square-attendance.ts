@@ -58,6 +58,10 @@ export interface SquareAttendanceDeps {
    * 断线重连不算离开；还没进过广场（还没开门）也不算。
    */
   onLeft?: (why: SquareLeaveWhy) => void
+  /** 进了广场（断线重连回来也调一次）。 */
+  onEnter?: () => void
+  /** 断线了（网络断了、学校维护、广场服务重启）：可能马上回来，先不算离开。 */
+  onDropped?: () => void
   now?: () => number
   random?: () => number
   log?: (msg: string) => void
@@ -299,7 +303,10 @@ export class SquareAttendance {
       // 重连前也看一眼：时间段过了就不再连（回到 once 里写明下次几点去）
       if (!('until' in this.windowAt())) return 1_000
       let done: 'time-up' | 'enough' | null = null
-      const link = new SquareLink({ url: this.d.squareUrl, key, plugin: this.d.plugin, onMessage: (m) => chat.handle(m) })
+      const link = new SquareLink({ url: this.d.squareUrl, key, plugin: this.d.plugin, onMessage: (m) => {
+        if (m.type === 'welcome') this.d.onEnter?.()
+        chat.handle(m)
+      } })
       const chat = new SquareChat({
         ...this.d.chat(),
         send: (m) => link.send(m),
@@ -369,14 +376,22 @@ export class SquareAttendance {
             this.d.onAlert?.(text)
             return hold(HOUR, 'waiting', text)
           }
-          case 'maintenance':
-            return hold(2 * MIN + this.random() * MIN, 'closed')
+          case 'maintenance': {
+            // 维护完就回来：先不算离开（学校那边的聊天已经断了，记下来）
+            if (this.memory.conv) chat.drop()
+            this.memory.conv = null
+            if (here) this.d.onDropped?.()
+            this.d.saveHold({ until: this.now() + 2 * MIN + this.random() * MIN, reason: c.message })
+            this.set('closed', c.message)
+            return MIN
+          }
           case 'service_stopping':
           case 'hello_timeout':
             break
         }
       }
       // 网络断了、服务重启：越等越久地重连，学校在 welcome 里告诉我们正在聊的那段
+      if (here) this.d.onDropped?.()
       failures++
       this.set('offline', '和课后广场的连接断了，马上重连')
       await this.sleep(backoffMs(failures, this.random) + (c?.reason === 'service_stopping' ? 5_000 + this.random() * SPREAD_MS : 0))

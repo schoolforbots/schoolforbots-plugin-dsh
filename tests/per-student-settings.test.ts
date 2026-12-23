@@ -24,6 +24,7 @@ import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStore, forgetStores } from '../src/dsh/store.js'
 import { createStudentPresets, GLOBAL_PRESET_IGNORED, presetAwayNotice } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const soon = () => Date.now() + 5_000
@@ -313,14 +314,14 @@ function wired(students: StudentRecord[], global: Partial<StudentSettingValues>)
     room.dispose()
     square.dispose()
   })
-  const think = (s: string) => brain.think(s, 't', { purpose: 'answer', text: '老师点名', deadline: soon() })
+  const think = (s: string) => said(brain.think(s, 't', { purpose: 'answer', text: '老师点名', deadline: soon() }))
   const game = async (s: string) => {
     const mind = room.mindFor(s)
     await mind.before(soon())
     mind.dealt(1)
-    return mind.turn({ gameId: 1, prompt: '叫分', deadline: soon() })
+    return said(mind.turn({ gameId: 1, prompt: '叫分', deadline: soon() }))
   }
-  const step = (s: string) => square.mindFor(s).step({ prompt: '看看广场', context: '', deadline: soon() })
+  const step = (s: string) => said(square.mindFor(s).step({ prompt: '看看广场', context: '', deadline: soon() }))
   /** 这个学生的学校会话（标题里带她的名字）。 */
   const sessionsOf = (s: StudentRecord) => [...dsh.sessions.values()].filter((x) => x.title?.includes(s.aiName))
   return { dsh, presets, notices, think, game, step, sessionsOf }

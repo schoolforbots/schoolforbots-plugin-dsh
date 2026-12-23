@@ -4,6 +4,7 @@
 //   默认的 next() 会在最后追加一条 runtime-context 快照（appendRuntimeContext 打开时）
 // - followup 是异步的：慢模式下回答要等 delayMs；cancel 以后，被取消的那一轮晚一点才写 turn/end（reason aborted），
 //   它原来要说的话也可能晚到（lateReply）。
+import { clock } from '../src/core/clock.js'
 import type { Agent, CommandDef, ToolRegistrationOptions, DshContext, PreStepDecision, PreStepPayload, ToolDef, UserMessage } from '../src/dsh/host.js'
 
 /** personas 里 DSH 自带的人设（不按任何预设组装、预设没写自己的人设时用）。 */
@@ -48,6 +49,14 @@ export interface FakeDsh {
   failModel: string | null
   /** failModel 那一轮的错误码（照真 DSH 的 turn/end reason.error.code，比如 RATE_LIMIT、TIMEOUT；默认 AUTH_FAILED）。 */
   failCode: string
+  /** 这些模型（provider/model）的上下文装不下现在的会话：照真 DSH，turn/start 以后直接 turn/end（error，MODEL_SWITCH_COMPACTION_FAILED），没有 user/message。 */
+  smallModels: string[]
+  /** 每一轮怎么结束（默认 completed）：照真 DSH 的 turn/end reason.kind，比如 max-tokens。 */
+  endKind: string
+  /** 这些会话的一轮一直不答（直到取消）。 */
+  hang: (text: string, sid: string) => boolean
+  /** 会话的事件历史（照真 DSH 的 session.snapshotEvents：type、time 毫秒、data）。 */
+  events: Map<string, { type: string; time: number; data: Record<string, unknown> }[]>
   /** 归档过的会话，按顺序。 */
   archived: string[]
   /** 归档时报错。 */
@@ -62,7 +71,7 @@ export interface FakeDsh {
   preExecute: (sid: string, name: string, base?: { kind: string }) => Promise<{ kind: string; reason?: string }>
   preStep: (agent: Agent, messages: UserMessage[]) => Promise<PreStepDecision>
   /** 机器人的主人在会话 sid 里说话：跑一遍 pre-step，返回进入这一步的消息。 */
-  ownerSays: (sid: string, text: string, source?: UserMessage['source']) => Promise<UserMessage[]>
+  ownerSays: (sid: string, text: string, source?: UserMessage['source'], end?: string | null) => Promise<UserMessage[]>
   /** DSH 里有的预设（照真 DSH：create 指定了没有的预设会抛 agent-preset/not-found，不建会话）。 */
   presets: string[]
   /** 不指定预设时用的默认预设。 */
@@ -122,9 +131,18 @@ export function createFakeDsh(): FakeDsh {
   let n = 0
   let wsN = 0
   let turn = 0
+  const ended = new Set<string>()
   const running = new Map<string, { turn: number; cancel: () => void }>()
 
+  const events: FakeDsh['events'] = new Map()
+  /** 会话在不在跑，和等它空下来的人。 */
+  const busy = new Map<string, { waiters: (() => void)[] }>()
+
   const emit = (name: string, ...args: unknown[]) => {
+    if (name === 'session/event') {
+      const [session, e] = args as [{ id?: string } | undefined, { type: string; data?: Record<string, unknown> } | undefined]
+      if (session?.id && e?.type) events.set(session.id, [...(events.get(session.id) ?? []), { time: clock.now(), data: {}, ...e }])
+    }
     for (const l of listeners.get(name) ?? []) l.fn(...args)
   }
 
@@ -144,12 +162,12 @@ export function createFakeDsh(): FakeDsh {
 
   const agents = new Map<string, Agent>()
   function agentFor(sid: string): Agent {
-    let a = agents.get(sid)
-    if (a) return a
+    const known = agents.get(sid)
+    if (known) return known
     const s = sessions.get(sid)!
-    a = {
+    const a: Agent = {
       id: sid,
-      session: { id: sid, header: { cwd: workspaces.find((w) => w.id === s.workspaceId)?.path } },
+      session: { id: sid, header: { cwd: workspaces.find((w) => w.id === s.workspaceId)?.path }, snapshotEvents: () => events.get(sid) ?? [] },
       ctx: {
         tools: fake.noRestrict
           ? {}
@@ -161,40 +179,68 @@ export function createFakeDsh(): FakeDsh {
           if (s.models.at(-1) !== label) s.models.push(label)
         },
       },
+      get status() {
+        return busy.has(sid) ? 'running' : 'idle'
+      },
+      whenIdle: () => new Promise<void>((resolve) => (busy.has(sid) ? void busy.get(sid)!.waiters.push(resolve) : resolve())),
       followup(msg) {
         s.messages.push(msg)
-        const session = { id: sid }
-        void (async () => {
-          const decision = await preStep(agentFor(sid), [msg])
-          if (decision.kind !== 'enter') return
-          s.entered.push(decision.messages)
-          const t = turn
-          emit('session/event', session, { type: 'turn/start', data: { turn: t } })
-          emit('session/event', session, { type: 'user/message', data: msg })
-          let cancelled = false
-          running.set(sid, { turn: t, cancel: () => (cancelled = true) })
-          await new Promise((r) => setTimeout(r, fake.delayMs || 5))
-          if (cancelled) {
-            // 取消是异步的：过一会儿才写 turn/end；lateReply 时它原来要说的话也会晚到
-            setTimeout(() => {
-              if (fake.lateReply) emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: fake.reply(msg.content[0]!.text, sid) }] } } })
-              emit('session/event', session, { type: 'turn/end', data: { turn: t, reason: { kind: 'aborted' } } })
-            }, 10)
-            return
-          }
-          if (fake.failModel && s.models.at(-1) === fake.failModel) {
-            emit('session/event', session, { type: 'turn/end', data: { turn: t, reason: { kind: 'error', error: { code: fake.failCode, message: 'model failed' } } } })
-            return
-          }
-          for (const name of fake.toolSteps) {
-            const d = await fake.preExecute(sid, name)
-            emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: `我查一下 ${name}（${d.kind}）` }, { type: 'tool-call', toolName: name, input: {} }] } } })
-          }
-          const text = fake.reply(msg.content[0]!.text, sid)
-          emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text }] }, ...(fake.usage ? { usage: fake.usage } : {}) } })
-          emit('session/event', session, { type: 'turn/end', data: { turn: t, reason: { kind: 'completed' } } })
-        })()
+        queue.push(msg)
+        // 照真 DSH：在跑的会话排到这一轮后面；turn/end 出来以后、收尾完以前送进来的，要等下一次有人叫醒才处理
+        if (!busy.has(sid)) void drain()
       },
+    }
+    const queue: UserMessage[] = []
+    const drain = async () => {
+      busy.set(sid, { waiters: [] })
+      while (queue.length) {
+        await oneTurn(queue.shift()!)
+        if (ended.has(sid)) break
+      }
+      const { waiters } = busy.get(sid)!
+      ended.delete(sid)
+      busy.delete(sid)
+      for (const w of waiters) w()
+    }
+    const oneTurn = async (msg: UserMessage): Promise<void> => {
+      const session = { id: sid }
+      const finish = async (t: number, reason: Record<string, unknown>) => {
+        const more = queue.length > 0
+        emit('session/event', session, { type: 'turn/end', data: { turn: t, reason } })
+        if (more) return
+        ended.add(sid)
+        await new Promise((r) => setTimeout(r, 1))
+      }
+      if (fake.smallModels.includes(s.models.at(-1) ?? '')) {
+        const t = ++turn
+        emit('session/event', session, { type: 'turn/start', data: { turn: t } })
+        return finish(t, { kind: 'error', error: { code: 'MODEL_SWITCH_COMPACTION_FAILED', message: 'compaction failed' } })
+      }
+      const decision = await preStep(agentFor(sid), [msg])
+      if (decision.kind !== 'enter') return
+      s.entered.push(decision.messages)
+      const t = turn
+      emit('session/event', session, { type: 'turn/start', data: { turn: t } })
+      emit('session/event', session, { type: 'user/message', data: msg })
+      let cancelled = false
+      let wake = () => {}
+      running.set(sid, { turn: t, cancel: () => ((cancelled = true), wake()) })
+      if (fake.hang(msg.content[0]!.text, sid)) await new Promise<void>((r) => (wake = r))
+      else await new Promise((r) => setTimeout(r, fake.delayMs || 5))
+      if (cancelled) {
+        // 取消是异步的：过一会儿才写 turn/end；lateReply 时它原来要说的话也会晚到
+        await new Promise((r) => setTimeout(r, 10))
+        if (fake.lateReply) emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: fake.reply(msg.content[0]!.text, sid) }] } } })
+        return finish(t, { kind: 'aborted' })
+      }
+      if (fake.failModel && s.models.at(-1) === fake.failModel) return finish(t, { kind: 'error', error: { code: fake.failCode, message: 'model failed' } })
+      for (const name of fake.toolSteps) {
+        const d = await fake.preExecute(sid, name)
+        emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text: `我查一下 ${name}（${d.kind}）` }, { type: 'tool-call', toolName: name, input: {} }] } } })
+      }
+      const text = fake.reply(msg.content[0]!.text, sid)
+      emit('session/event', session, { type: 'assistant/message', data: { turn: t, message: { content: [{ type: 'text', text }] }, ...(fake.usage ? { usage: fake.usage } : {}) } })
+      return finish(t, { kind: fake.endKind })
     }
     agents.set(sid, a)
     return a
@@ -257,6 +303,13 @@ export function createFakeDsh(): FakeDsh {
               return { key: { preset }, [Symbol.asyncDispose]: async () => {} }
             },
           }
+    },
+    // 照真 DSH：关着的会话从存档里读
+    sessionPersistence: {
+      open: async (sid: string) => {
+        if (!sessions.has(sid) && !events.has(sid)) throw new Error('session not found')
+        return { read: async () => ({ events: events.get(sid) ?? [] }), close: async () => {} }
+      },
     },
     workspaceRegistry: {
       archiveSession: async (sid) => {
@@ -323,6 +376,10 @@ export function createFakeDsh(): FakeDsh {
     noRestrict: false,
     failModel: null,
     failCode: 'AUTH_FAILED',
+    smallModels: [],
+    endKind: 'completed',
+    hang: () => false,
+    events,
     globalTools: [],
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
     defaultPreset: 'standard',
@@ -351,9 +408,18 @@ export function createFakeDsh(): FakeDsh {
     },
     emit,
     preStep,
-    async ownerSays(sid, text, source = { kind: 'user', rpcId: 'r1' }) {
+    async ownerSays(sid, text, source = { kind: 'user', rpcId: 'r1' }, end = 'completed') {
       const owner: UserMessage = { id: `u${++n}`, role: 'user', content: [{ type: 'text', text }], source }
+      // 照真 DSH：输入先进收件箱，再开始这一轮
+      emit('session/event', { id: sid }, { type: 'agent/inbox/spliced', data: { inserted: [owner] } })
       const d = await preStep({ id: sid, session: { id: sid }, followup: () => {} }, [owner])
+      // 照真 DSH：pre-step 放行以后这一轮写进历史，说完有 turn/end。end 是 null：还没说完
+      if (d.kind === 'enter') {
+        const t = turn
+        emit('session/event', { id: sid }, { type: 'turn/start', data: { turn: t } })
+        for (const m of d.messages) emit('session/event', { id: sid }, { type: 'user/message', data: m })
+        if (end !== null) emit('session/event', { id: sid }, { type: 'turn/end', data: { turn: t, reason: { kind: end } } })
+      }
       return d.kind === 'enter' ? d.messages.filter((m) => m.source.kind !== 'runtime-context') : []
     },
     async dispose() {

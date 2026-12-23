@@ -1,7 +1,9 @@
 // 斗地主每局一个会话：牌桌（club-table.ts）在赛前、每一步、赛后找"牌局会话"，
-// 会话由宿主开（DSH 在单独的工作区里开，一局一个）。宿主没有、会话开不了、来不及时返回 null，牌桌照旧无状态地问一次模型，保证能出牌。
+// 会话由宿主开（DSH 在单独的工作区里开，一局一个）。宿主没有、会话开不了、来不及时这一步没有回答，牌桌按规则代出，保证牌局能继续。
 //
 // 牌桌只管什么时候问、给多少时间；会话怎么开、换、归档，工具按阶段放开哪些，都是宿主的事。
+
+import type { StepReply } from './turn.js'
 
 export interface GameMind {
   /**
@@ -13,8 +15,8 @@ export interface GameMind {
   dealt(gameId: number): void
   /** 一步：返回 AI 的整段回答（想法加最后一行的选择）。会话用不了、来不及返回 null。 */
   /** rules：规则，会话第一条消息开头补上（之后每一步不再带）。 */
-  turn(req: { gameId: number; prompt: string; rules?: string; deadline: number }): Promise<string | null>
-  /** 赛后：把结果交给 AI，主人填了赛后的工具就让它用（比如存经验）。最多等到 deadline。失败不重做。 */
+  turn(req: { gameId: number; prompt: string; rules?: string; deadline: number }): Promise<StepReply>
+  /** 赛后：把整局的结果送回她的会话，主人填了赛后的工具就让它用（比如存经验）。最多等到 deadline，没送成由宿主隔一会儿再试。 */
   after(req: { gameId: number; material: string; deadline: number }): Promise<void>
   /** 今天不打了（离开社团）：没用上的会话收起来。 */
   idle(): void

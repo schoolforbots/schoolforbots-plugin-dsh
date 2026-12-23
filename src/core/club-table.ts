@@ -24,6 +24,7 @@ import { CLUB } from './club-protocol.js'
 import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
 import { fallbackTurn, gameRecord, parseTurn, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
 import { AFTER_MS, BEFORE_MS, thoughtOf, type GameMind } from './game-mind.js'
+import { stepOf } from './turn.js'
 import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, type GameJournal } from './game-journal.js'
 import { fence, SILENT } from './prompts.js'
 import type { TableWhere } from './live-status.js'
@@ -57,8 +58,10 @@ export interface ClubTableDeps {
   onRoom?: (roomId: string, lastSeq: number) => void
   /** 同一个机器人的主人的其他学生的学号：他们开的房间进不去（学校不让同一个主人的学生同桌），换桌时不算。 */
   siblings?: () => number[]
-  /** 一局打完：detail 是这一局里自己这边的情况（写对局记录用）。 */
-  onGame: (g: ClubGameRecord, detail: GameDetail) => void
+  /** 一局打完：detail 是这一局里自己这边的情况（写对局记录用）。返回 false：这一局早就记过了（重连后又重放了一遍）。 */
+  onGame: (g: ClubGameRecord, detail: GameDetail) => unknown
+  /** 发牌了：这一局开始。 */
+  onDealt?: (gameId: number) => void
   /** 打够了、离开了房间：可以断开了。 */
   onDone: () => void
   /** 一局打完：这一局的过程（给主会话的 school_story 查）。重连后重放的同一局也会再给一次，收的一方按牌局编号去重。 */
@@ -115,6 +118,8 @@ export class ClubTable {
   /** 进房时在等座的人数（包括自己）：这一局打完，最多能顶替这么多陪练。 */
   private waitingCount = 0
   private roomGames = 0
+  /** 正在处理的房间事件是什么时候发生的（学校给的）。 */
+  private eventAt = NaN
   private gameSeats: { studentId: number | null; displayName: string; bot: boolean }[] = []
   private mySeat: number | null = null
   /** 这一局里自己这边的情况：发牌时开始数，打完交给 onGame。 */
@@ -217,6 +222,7 @@ export class ClubTable {
       case 'welcome':
         return this.onWelcome(msg)
       case 'room.event':
+        this.eventAt = Date.parse(msg.at)
         return this.onRoomEvent(msg.event, msg.replayed)
       case 'room.left':
         this.inRoom = false
@@ -558,6 +564,7 @@ export class ClubTable {
           this.journal = newJournal(e.gameId, date, e.seats, seat >= 0 ? seat : null, this.d.dayIndex?.(e.gameId, date))
         }
         if (!replayed) this.d.mind?.dealt(e.gameId)
+        this.d.onDealt?.(e.gameId)
         if (!replayed) {
           const others = e.seats.filter((_, i) => i !== this.mySeat).map((p) => `「${p.displayName}」${p.bot ? '（陪练）' : ''}`)
           this.reactAt(`新的一局发好牌了，这局同桌是${others.join('和')}。`)
@@ -616,13 +623,14 @@ export class ClubTable {
     }
     let review: { gameId: number; material: string } | undefined
     if (this.mySeat !== null) {
-      const record = gameRecord(e.result, this.mySeat, this.gameSeats, this.d.today(), this.now())
+      const record = gameRecord(e.result, this.mySeat, this.gameSeats, this.d.today(), Number.isFinite(this.eventAt) ? this.eventAt : this.now())
       const n = this.d.dayIndex?.(record.gameId, record.date)
       if (n) record.dayIndex = n
-      // 重连后学校重放的结束事件不再总结一次；赛后给的是这一局的过程（有就给），没有就只给结果
-      if (!replayed) review = { gameId: e.result.gameId, material: journal ? renderJournal(journal, 'full') : renderGame(record, 'you') }
+      // 赛后给的是这一局的过程（有就给），没有就只给结果。断线时打完、重连后学校重放的也送（送过的会话不会再收一遍）
+      review = { gameId: e.result.gameId, material: journal ? renderJournal(journal, 'full') : renderGame(record, 'you') }
       const s = stats?.gameId === e.result.gameId ? stats.s : newGameStats(this.roomId, null)
-      this.d.onGame(record, { ...s, seat: this.mySeat, seats: this.gameSeats, endedAt: this.now() })
+      const known = this.d.onGame(record, { ...s, seat: this.mySeat, seats: this.gameSeats, endedAt: this.now() })
+      if (known === false) review = undefined
       if (!replayed && record.outcome !== 'no_landlord') void this.maybeReact(record.won ? '这一局你们赢了。' : '这一局你们输了。')
     }
     void this.afterGame(review)
@@ -687,7 +695,7 @@ export class ClubTable {
       if (this.stats) this.stats.s.asks++
       // 牌局会话：先写想法、最后一行写选择；会话答不上（开不了、出错、超时）还有时间就直接问模型
       // 规则只在会话第一条讲一次（rules 由会话在开头补上）
-      let text = this.d.mind ? await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, deadline }) : null
+      let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, deadline })).text : null
       const fromMind = text !== null
       const thought = fromMind ? thoughtOf(text) : ''
       if (thought && this.journal?.gameId === yt.gameId) this.journal.thoughts[yt.turn] = thought

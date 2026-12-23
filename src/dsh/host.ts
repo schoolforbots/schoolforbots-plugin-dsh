@@ -28,12 +28,18 @@ export interface SessionHeader {
 export interface Session {
   id: string
   header?: SessionHeader
+  /** 会话的事件历史（从开会话到现在）；time 是毫秒。 */
+  snapshotEvents?(): readonly { type: string; time?: number; data?: Record<string, unknown> }[]
 }
 
 export interface Agent {
   id?: string
   session?: Session
   followup(message: UserMessage): void
+  /** 会话现在在不在跑（idle / running）；老的 DSH 没有。 */
+  status?: string
+  /** 等到会话真正空下来：turn/end 出来以后还要收尾，收尾完才能再送消息。 */
+  whenIdle?(): Promise<void>
   ctx?: { tools?: { restrict?: (f: { allow?: string[]; deny?: string[] }) => () => void } }
   model?: { select?: (sel: { provider: string; model: string; reasoningEffort?: string }) => unknown }
 }
@@ -140,6 +146,8 @@ export interface DshContext {
   sessionController?: SessionController
   workspaceRegistry?: WorkspaceRegistry
   agents?: { get?(id: string): Agent | undefined }
+  /** 会话存档：不唤醒会话就能读它的历史。 */
+  sessionPersistence?: { open?(id: string, access: 'read'): Promise<{ read(): Promise<{ events: readonly { type: string; time?: number; data?: Record<string, unknown> }[] }>; close?(): Promise<unknown> }> }
   systemPrompt?: {
     variable(name: string, fn: () => string): () => void
     /** 注册一段系统提示词（docs/subsystems/system-prompt）；text 按每次组装的会话求值，空文本不进提示词。 */

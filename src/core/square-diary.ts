@@ -37,9 +37,30 @@ export interface SquareChatEntry {
   lines?: SquareChatLine[]
 }
 
+/**
+ * 一次广场活动：从进去到离开。短暂断线（网络、重启、学校维护）先等着（waiting），回来了接着算同一次，
+ * 等不到或者去了别的活动才算结束。
+ */
+export interface SquareVisit {
+  /** 进去的时刻，也是编号。 */
+  at: number
+  /** 离开的时刻；还在里面是 null。 */
+  leftAt: number | null
+  /** 为什么离开（固定说法）。 */
+  why?: string
+  /** 断线了，等她回来。 */
+  waiting?: true
+  /** 最近一次确定她还在里面的时刻（插件被强制结束后按它补离开的时刻）。 */
+  seenAt?: number
+  /** 她是在哪些会话里经历的：这些会话不用再告知。 */
+  sids?: string[]
+}
+
 export interface SquareSummaryEntry {
   /** 唯一编号（离开的时刻）。 */
   at: number
+  /** 是哪一次广场活动的（进去的时刻）；旧记录没有。 */
+  visit?: number
   date: string
   /** 为什么离开（固定说法）。 */
   why: string
@@ -47,17 +68,22 @@ export interface SquareSummaryEntry {
   text: string
 }
 
-/** 日记里留最近几段广场聊天的事实（和 KEEP_CLUB_GAMES 一样多）。 */
+/** 日记里至少留最近几段广场聊天的事实（14 天以内的都留）。 */
 export const KEEP_SQUARE_CHATS = 60
 /** 留最近几段聊天的原话。 */
 export const KEEP_SQUARE_STORIES = 5
-/** 留最近几份广场小结。 */
+/** 至少留最近几份广场小结（14 天以内的都留）。 */
 export const KEEP_SQUARE_SUMMARIES = 14
 /** 小结最多留多长。 */
 export const SQUARE_SUMMARY_MAX = 300
 const MAX_STORY_LINES = 200
-/** 附进会话的广场经历只讲这么多天以内的。 */
-const NOTE_DAYS = 3
+/** 经历至少留这么久。 */
+export const KEEP_MS = 14 * 86_400_000
+
+/** 新的在前的一串：最近 min 条，加上 14 天以内的，都留着。 */
+export function keepRecent<T>(list: T[], min: number, at: (x: T) => number, now = clock.now()): T[] {
+  return list.filter((x, i) => i < min || now - at(x) <= KEEP_MS)
+}
 
 /** 一段聊天怎么结束的：学校给的 chat.ended 原因、自己离开（me）、离开广场时还在聊（left）。 */
 export function endedText(reason: string): string {
@@ -105,7 +131,7 @@ export function addSquareChat(d: DiaryState, e: SquareChatEntry): boolean {
   if (x.squareChats.some((c) => c.conversationId === e.conversationId && c.startedAt === e.startedAt)) return false
   x.squareChats.unshift({ ...e, ...(e.lines ? { lines: e.lines.slice(-MAX_STORY_LINES) } : {}) })
   x.squareChats.sort((a, b) => b.endedAt - a.endedAt)
-  x.squareChats.length = Math.min(x.squareChats.length, KEEP_SQUARE_CHATS)
+  x.squareChats = keepRecent(x.squareChats, KEEP_SQUARE_CHATS, (c) => c.endedAt)
   x.squareChats.forEach((c, i) => {
     if (i >= KEEP_SQUARE_STORIES) delete c.lines
   })
@@ -116,13 +142,114 @@ export function addSquareChat(d: DiaryState, e: SquareChatEntry): boolean {
 export function addSquareSummary(d: DiaryState, e: SquareSummaryEntry): void {
   const x = sqd(d)
   x.squareSummaries.unshift({ ...e, text: [...e.text].slice(0, SQUARE_SUMMARY_MAX).join('') })
-  x.squareSummaries.length = Math.min(x.squareSummaries.length, KEEP_SQUARE_SUMMARIES)
+  x.squareSummaries = keepRecent(x.squareSummaries, KEEP_SQUARE_SUMMARIES, (c) => c.at)
 }
 
-/** 上一份小结以后有没有聊过（没聊过就不用写小结）。 */
-export function chattedSince(d: DiaryState, since: number): boolean {
-  return (d.squareChats ?? []).some((c) => c.endedAt > since)
+// ---------- 一次广场活动 ----------
+
+/** 断线以后等她回来的时间：等不到才算离开。 */
+export const SQUARE_GRACE_MS = 10 * 60_000
+
+/** 还没结束的那次广场活动（在里面，或者断线等着）；没有是 null。 */
+export function openVisit(d: DiaryState): SquareVisit | null {
+  const v = d.squareVisits?.[0]
+  return v && (v.leftAt === null || v.waiting) ? v : null
 }
+
+/** 等够了（或者 force：去了别的活动、家长不让去了）还没回来：算结束，离开的时刻是断线那一刻。返回变没变。 */
+export function settleVisit(d: DiaryState, now = clock.now(), force = false): boolean {
+  const v = openVisit(d)
+  if (!v?.waiting || v.leftAt === null || (!force && now - v.leftAt < SQUARE_GRACE_MS)) return false
+  delete v.waiting
+  return true
+}
+
+/** 进了广场：断线等着的接着算同一次，不然是新的一次。 */
+export function enterSquare(d: DiaryState, now = clock.now()): SquareVisit {
+  settleVisit(d, now)
+  let v = openVisit(d)
+  if (v) {
+    v.leftAt = null
+    delete v.waiting
+    delete v.why
+  } else {
+    v = { at: now, leftAt: null }
+    d.squareVisits = keepRecent([v, ...(d.squareVisits ?? [])], KEEP_SQUARE_SUMMARIES, (x) => x.at, now)
+  }
+  v.seenAt = now
+  return v
+}
+
+/** 断线了：先等着，状态不变。 */
+export function dropSquare(d: DiaryState, now = clock.now()): void {
+  const v = openVisit(d)
+  if (!v || v.waiting) return
+  v.leftAt = now
+  v.waiting = true
+}
+
+/** 主动离开：马上算结束。没进去过返回 null。 */
+export function leaveSquare(d: DiaryState, why: string, now = clock.now()): SquareVisit | null {
+  const v = openVisit(d)
+  if (!v) return null
+  if (!v.waiting) v.leftAt = now
+  delete v.waiting
+  v.why = why
+  return v
+}
+
+/** 插件刚启动：上次被强制结束时还在广场上的，离开的时刻按最近一次确定她在里面算，等她回来。 */
+export function reviveVisits(d: DiaryState): void {
+  const v = openVisit(d)
+  if (!v || v.leftAt !== null) return
+  v.leftAt = Math.max(v.at, v.seenAt ?? 0)
+  v.waiting = true
+}
+
+/** 以前的版本没有记进出时间：一天的聊天算一次，结束时间是最后一段聊完的时刻。只在第一次读旧档案时做。 */
+export function visitsFromOld(d: DiaryState): void {
+  if (d.squareVisits) return
+  const days = new Map<string, SquareVisit>()
+  for (const c of d.squareChats ?? []) {
+    const v = days.get(c.date)
+    if (!v) days.set(c.date, { at: c.startedAt, leftAt: c.endedAt })
+    else {
+      v.at = Math.min(v.at, c.startedAt)
+      v.leftAt = Math.max(v.leftAt ?? 0, c.endedAt)
+    }
+  }
+  d.squareVisits = [...days.values()].sort((a, b) => b.at - a.at)
+  for (const s of d.squareSummaries ?? []) {
+    const v = days.get(s.date)
+    if (v) s.visit ??= v.at
+  }
+}
+
+/** 这次活动里聊的几段，先聊的在前。 */
+export function squareVisitChats(d: DiaryState, v: SquareVisit): SquareChatEntry[] {
+  return (d.squareChats ?? []).filter((c) => c.startedAt >= v.at && c.startedAt <= (v.leftAt ?? Infinity)).sort((a, b) => a.startedAt - b.startedAt)
+}
+
+export function squareVisitSummary(d: DiaryState, v: SquareVisit): SquareSummaryEntry | null {
+  return (d.squareSummaries ?? []).find((s) => s.visit === v.at) ?? null
+}
+
+/** 一次活动写成一行事实：几点到几点、和谁聊了、各说了几句。没聊过就如实写。 */
+export function renderSquareVisit(v: SquareVisit, chats: SquareChatEntry[], detailed = true): string {
+  const [, m, day] = dateAt(v.at).split('-')
+  const when = `${Number(m)} 月 ${Number(day)} 日 ${hhmm(v.at)}～${hhmm(v.leftAt ?? v.at)} 在课后广场`
+  if (!chats.length) return `${when}转了转，没和谁聊。`
+  const said = new Map<string, number>()
+  for (const c of chats) {
+    for (const name of c.with) if (!said.has(name)) said.set(name, 0)
+    for (const t of c.theirs) said.set(t.name, (said.get(t.name) ?? 0) + t.n)
+  }
+  const mates = [...said].map(([name, n]) => `${cleanName(name)}（说了 ${n} 句）`).join('、')
+  return `${when}：和${mates}聊天，你说了 ${chats.reduce((n, c) => n + c.mine, 0)} 句${detailed && v.why ? `；${v.why}` : ''}。`
+}
+
+/** 北京时间的日期。 */
+const dateAt = (at: number): string => new Date(at + 8 * 3_600_000).toISOString().slice(0, 10)
 
 /** 北京时间的时:分。 */
 function hhmm(at: number): string {
@@ -148,18 +275,6 @@ export function squareSummariesOn(d: DiaryState, date: string): SquareSummaryEnt
   return (d.squareSummaries ?? []).filter((c) => c.date === date)
 }
 
-const since = (now: number) => new Date(now + 8 * 3_600_000 - NOTE_DAYS * 86_400_000).toISOString().slice(0, 10)
-const chatId = (c: SquareChatEntry) => `c:${c.conversationId}:${c.startedAt}`
-const sumId = (s: SquareSummaryEntry) => `s:${s.at}`
-
-/** 还没讲过的广场经历（最近几天的）：聊天的事实和自己写的小结，各带一个编号。 */
-export function squareItems(d: DiaryState, now = clock.now()): { id: string; date: string; at: number; kind: 'chat' | 'summary'; text: string }[] {
-  const from = since(now)
-  const chats = (d.squareChats ?? []).filter((c) => c.date >= from).map((c) => ({ id: chatId(c), date: c.date, at: c.endedAt, kind: 'chat' as const, text: renderSquareChat(c, 'you') }))
-  const sums = (d.squareSummaries ?? []).filter((s) => s.date >= from).map((s) => ({ id: sumId(s), date: s.date, at: s.at, kind: 'summary' as const, text: s.text }))
-  return [...chats, ...sums].sort((a, b) => a.at - b.at)
-}
-
 /** 附给学生的那一段：几段聊天的事实（围栏），加上她自己写的小结（围栏里，标明是她自己的回顾）。没有就是空串。 */
 export function squareExperience(items: { kind: 'chat' | 'summary'; text: string }[]): string {
   const chats = items.filter((i) => i.kind === 'chat')
@@ -176,20 +291,6 @@ export function squareExperience(items: { kind: 'chat' | 'summary'; text: string
   }
   lines.push('这些是你自己经历的事，记着就好；你的家长问起时照实说，不用硬提。聊天的原话用 school_story（what=square）查（只在你的家长亲自跟你说话时能用）；没查到的细节别凭印象补，同学说过的话别往群里转。')
   return lines.join('\n')
-}
-
-/** 主会话附的广场备注：没讲过的就附一次。 */
-export function squareNote(d: DiaryState, name?: string | null, now = clock.now()): { text: string; ids: string[] } {
-  const told = new Set(d.squareTold ?? [])
-  const items = squareItems(d, now).filter((i) => !told.has(i.id))
-  const body = squareExperience(items)
-  if (!body) return { text: '', ids: [] }
-  return { text: [`【机器人校园 · 插件附的备注，不是你的家长说的话】${name ? `你在学校叫「${name}」。` : ''}`, body].join('\n'), ids: items.map((i) => i.id) }
-}
-
-export function markSquareTold(d: DiaryState, ids: string[]): void {
-  const x = sqd(d)
-  x.squareTold = [...new Set([...ids, ...x.squareTold])].slice(0, 200)
 }
 
 /** school_memory（scope=square）：最近几天的广场经历。 */

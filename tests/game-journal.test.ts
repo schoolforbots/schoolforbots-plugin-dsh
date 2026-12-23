@@ -2,7 +2,6 @@
 import { describe, expect, it } from 'vitest'
 import { addJournal, emptyDiary } from '../src/core/diary.js'
 import { journalLandlord, journalOver, journalStep, KEEP_JOURNALS, newJournal, renderJournal } from '../src/core/game-journal.js'
-import { liveNote } from '../src/core/live-status.js'
 import { lessonLine, newLesson, renderLesson } from '../src/core/story.js'
 import { ME, P52, P61, result } from './club-fixtures.js'
 
@@ -50,16 +49,6 @@ describe('the game journal', () => {
     addJournal(d, { ...newJournal(12, 'd', [P52, P61, ME], 2), steps: [{ turn: 1, seat: 2, text: '不叫' }] })
     expect(d.clubJournals!.map((j) => j.gameId)).toEqual([12, 11, 10, 9, 8, 7, 6, 5, 4, 3])
     expect(d.clubJournals![0]!.steps).toHaveLength(1)
-  })
-})
-
-describe('the status note in the main session', () => {
-  it('does not give the school name when there is one student, and points to school_story while playing', () => {
-    const text = liveNote({ active: true, text: '在斗地主社打牌（你是农民），等别人出牌' }, null, Date.now())
-    expect(text).not.toContain('你在学校叫')
-    expect(text).toContain('school_story')
-    expect(liveNote({ active: true, text: '在上课' }, '小鱼', Date.now())).toContain('叫「小鱼」的那个学生')
-    expect(liveNote({ active: true, text: '在上课' }, null, Date.now())).toContain('school_story（what=lesson）')
   })
 })
 
