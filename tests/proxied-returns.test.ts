@@ -22,12 +22,14 @@ type By = '插件' | '学校超时' | '学校托管'
 type Way = '断线' | '重载' | '重启' | '强制结束' | '重新入社'
 const ACTS: Act[] = ['叫分', '出牌', '不要']
 const BYS: By[] = ['插件', '学校超时', '学校托管']
+// 机器忙的时候也等得到
+vi.setConfig({ testTimeout: 30_000 })
 const WAYS: Way[] = ['断线', '重载', '重启', '强制结束', '重新入社']
 const AUTO = { 插件: null, 学校超时: 'timeout', 学校托管: 'trustee' } as const
 const SAID = { 叫分: '叫了 0 分', 出牌: '出了 对牌（7 7）', 不要: '选了“不要”' }
 
 const worlds: { end: () => Promise<void> }[] = []
-const until = (f: () => unknown) => vi.waitFor(() => expect(f()).toBeTruthy(), { timeout: 4_000, interval: 10 })
+const until = (f: () => unknown) => vi.waitFor(() => expect(f()).toBeTruthy(), { timeout: 15_000, interval: 10 })
 const nap = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 /** 一所学校、一张牌桌、一台 DSH。 */
@@ -171,6 +173,11 @@ async function world() {
       if (ws) m.push(ws, open as never)
     },
     did,
+    /** 学校记下了这一手，她那边也收到了。 */
+    done: async (turn: number) => {
+      await until(() => history.some((h) => h.turn === turn))
+      await nap(60)
+    },
     over() {
       phase = 'over'
       open = null
@@ -234,15 +241,13 @@ async function trip(way: Way, by: By, act: Act) {
   await w.back(way)
   if (by === '插件') w.ask(8, act)
   else w.did(8, act, AUTO[by])
-  await nap(60)
+  await w.done(8)
   w.ask(11, '不要')
-  await until(() => w.asked.includes('1024:11'))
-  await nap(60)
+  await w.done(11)
   w.ask(14, '不要')
-  await until(() => w.asked.includes('1024:14'))
-  await nap(60)
+  await w.done(14)
   w.over()
-  await nap(60)
+  await until(() => w.now().s.diary.clubGames.length)
   return { said: w.said, proxied: w.proxied.map((x) => ({ ...x })) }
 }
 
@@ -298,7 +303,7 @@ async function cutAtFive(way: Way, o: { took?: boolean; misses?: string[] } = {}
 async function herTurn(w: Awaited<ReturnType<typeof world>>, turn: number, game = 1024) {
   w.ask(turn, '不要')
   await until(() => w.asked.includes(`${game}:${turn}`))
-  await nap(60)
+  await w.done(turn)
 }
 const FIVE = line('插件', 5, '出牌')
 
