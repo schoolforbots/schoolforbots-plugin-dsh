@@ -987,8 +987,13 @@ export class School {
     const heard = s.heard?.find((h) => h.id === id) ?? kept
     const lesson = (s.heard ?? []).flatMap((h) => h.lesson)
     const people = chats.flatMap((c) => c.people ?? []).map((p) => ({ studentId: p.studentId, displayName: p.name, ...(p.fullName ? { fullName: p.fullName } : {}) }))
-    const names = [...new Set([...(heard?.names ?? []), ...people.flatMap(calledAs).map(bareName)])]
-    const summary = heard && !heard.done ? numberIn(withoutQuotes(cutText(wrote, SQUARE_SUMMARY_MAX, names), { ...heard, names, lesson }), people, 'sentence') : ''
+    // 在广场上看见、没聊过的也要认得；她自己的名字认得、不补学号
+    const seen = heard && 'people' in heard ? heard.people ?? [] : []
+    const me = [{ studentId: s.studentId, displayName: displayNameOf(s) }, ...seen.filter((p) => p.studentId === s.studentId)]
+    const all = [...people, ...seen.filter((p) => p.studentId !== s.studentId)]
+    const names = [...new Set([...(heard?.names ?? []), ...[...all, ...me].flatMap(calledAs).map(bareName)])]
+    // 先认出是谁、补好学号，最后才截短：先截的话，不认得的人可能只剩半个名字，正好和另一位同学一样
+    const summary = heard && !heard.done ? cutText(numberIn(withoutQuotes(wrote, { ...heard, names, lesson }), all, 'sentence', me), SQUARE_SUMMARY_MAX, names) : ''
     forget((s.heard ??= []), id)
     if (!summary) {
       this.save()

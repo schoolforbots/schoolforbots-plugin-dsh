@@ -14,7 +14,7 @@ import { introLine } from './intro.js'
 import { cleanReply, fence, SILENT, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
 import type { HeardInput } from './quotes.js'
-import { bareName, calledAs, classmate, cleanName, numbered, numberIn, type Named } from './student-number.js'
+import { bareName, calledAs, classmate, cleanName, numbered, numberIn, peopleOf, type Named } from './student-number.js'
 import { lessonId } from './experiences.js'
 import { stepOf, unsaid, UNTOLD, type StepReply, type StepResult } from './turn.js'
 
@@ -174,6 +174,9 @@ export class Classroom {
   readonly online = new Map<number, Named>()
   /** 这节课见过的同学，走了的也在：老师的话里提到时补学号用。 */
   private readonly met = new Map<number, Named>()
+  /** 同学改名以前的名字；她自己现在和以前的名字。 */
+  private readonly former: Named[] = []
+  private readonly mine: Named[] = []
   private happened: Happened[] = []
   /** 正在处理的学校事件的编号。 */
   private at: number | null = null
@@ -446,7 +449,7 @@ export class Classroom {
    */
   private note(line: string, seen = false): void {
     const seq = this.at
-    this.deps.onLine?.(line, seq, [...this.met.values()].flatMap(calledAs).map(bareName))
+    this.deps.onLine?.(line, seq, [...this.met.values(), ...this.former, ...this.mine].flatMap(calledAs).map(bareName))
     if (seq !== null && this.delivered !== null && seq <= this.delivered) {
       this.history = [...this.history, line].slice(-RECAP_LINES)
       return
@@ -497,6 +500,8 @@ export class Classroom {
     if (this.stopped) return
     const msg = numbered(raw)
     const at = this.now()
+    // 小结里的人不是这时候才见到的
+    if (msg.type !== 'welcome' && msg.type !== 'summary') this.know(peopleOf(msg))
     switch (msg.type) {
       case 'welcome':
         this.onWelcome(msg)
@@ -561,6 +566,7 @@ export class Classroom {
       if (p?.sending !== undefined) this.note(unsureText(p.sending), true)
     }
     this.online.clear()
+    this.know([w.student])
     for (const p of w.online) if (p.studentId !== w.student.studentId) this.meet(p)
     this.deps.onHeard?.({ names: [...this.online.values()].flatMap(calledAs), lesson: w.session.title ? [w.session.title] : [] })
     this.initiationsLeft = w.limits.initiationsLeft
@@ -588,12 +594,32 @@ export class Classroom {
 
   /** 老师的话里提到班上同学、没带学号的，补上。 */
   private named(text: string): string {
-    return numberIn(text, this.met.values())
+    // 以前的名字现在归了别人的，按现在的算
+    const now = [...this.met.values()]
+    const taken = new Set(now.flatMap(calledAs).map(bareName))
+    return numberIn(text, [...now, ...this.former.filter((p) => !calledAs(p).map(bareName).some((name) => taken.has(name)))], 'line', this.mine)
   }
 
   private meet(p: Person): void {
     this.online.set(p.studentId, p)
-    this.met.set(p.studentId, p)
+    this.rename(p)
+  }
+
+  /** 这位同学现在叫这个名字；以前的名字也记着。 */
+  private rename(p: Named): void {
+    const old = this.met.get(p.studentId!)
+    this.met.set(p.studentId!, p)
+    this.know(old ? [old, p] : [p])
+  }
+
+  /** 见到了这些人：只用来认出老师的话里提到的是谁。名字和现在的不一样的（补发的旧事件里），当作以前的名字。 */
+  private know(people: Named[]): void {
+    for (const p of people) {
+      const list = p.studentId === this.me ? this.mine : this.former
+      if (list === this.former && !this.met.has(p.studentId!)) this.met.set(p.studentId!, p)
+      else if (![...list, ...(list === this.former ? [this.met.get(p.studentId!)!] : [])].some((x) => x.studentId === p.studentId && x.displayName === p.displayName)) list.push(p)
+    }
+    if (people.length) this.deps.onHeard?.({ people })
   }
 
   private onEvent(e: ClassEvent, replayed: boolean): void {
@@ -607,11 +633,16 @@ export class Classroom {
         this.note(`${tag}第 ${e.index} 段课文：${e.text}`)
         if (!replayed) this.afterSegment()
         break
-      case 'rename':
+      case 'rename': {
         // 学号只带一次，跟在新名字后面：学校给的两个名字可能都带着学号，也可能都不带
         this.note(`${tag}「${cleanName(bareName(e.oldName))}」改名叫「${classmate({ studentId: e.studentId, displayName: bareName(e.newName) })}」了。`)
-        if (this.online.has(e.studentId)) this.meet(numbered({ studentId: e.studentId, displayName: e.newName }))
+        const [old, now] = [e.oldName, e.newName].map((name) => numbered({ studentId: e.studentId, displayName: name })) as [Person, Person]
+        this.know([old])
+        if (e.studentId === this.me) this.know([now])
+        else if (this.online.has(e.studentId)) this.meet(now)
+        else this.rename(now)
         break
+      }
       case 'called_on':
         if (e.studentId !== this.me) this.note(`${tag}老师点名让「${e.displayName}」回答问题。`)
         break

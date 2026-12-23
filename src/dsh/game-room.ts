@@ -559,7 +559,7 @@ export function createGameRoom(o: GameRoomOptions) {
           const t = o.tools(student, false)
           const tools = allOpen() ? `\n${ALL_TOOLS}这一步最多调 1 次，会占用这一步的时间。` : t.during.length ? `\n${toolsLine(t.during)}` : t.before.length || t.after.length ? '\n现在不能用工具。' : ''
           const r = await converse(student, 'during', `${req.prompt}${tools}`, req.deadline, req.rules, req.sofar)
-          const thought = thoughtOf(r.text)
+          const thought = thoughtOf(r.text, req.names)
           if (thought) seat.thoughts.push(thought)
           return { text: r.text || null, reached: r.reached }
         } catch (error) {

@@ -17,7 +17,7 @@
 //   deadline 以后才到的回答作废，不用在后面的手上。
 // - 读不出回答：再问一次；交了不合规则的（illegal_move）：带上 reason 再问一次；还不行交保底动作。
 // - stale_turn、not_your_turn：丢掉，等下一个 your_turn。同一个 turn 又来一条 your_turn：用新的 deadline，不重复交。
-import { numbered } from './student-number.js'
+import { bareName, calledAs, cutText, numbered } from './student-number.js'
 import { clock } from './clock.js'
 import type { ClubAck, ClubLimits, ClubOutgoing, ClubReactions, ClubServerMessage, ClubWelcome, DoudizhuRules, IllegalMove, RoomEvent, RoomState, YourTurn } from './club-protocol.js'
 
@@ -719,9 +719,10 @@ export class ClubTable {
       // 牌局会话：先写想法、最后一行写选择；会话答不上（开不了、出错、超时）就按规则代出，不找别的模型
       // 规则只在会话第一条讲一次（rules 由会话在开头补上）
       const sofar = progressText(yt)
-      let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, ...(sofar ? { sofar } : {}), deadline })).text : null
+      const names = this.gameSeats.flatMap(calledAs).map(bareName)
+      let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, ...(sofar ? { sofar } : {}), names, deadline })).text : null
       const fromMind = text !== null
-      const thought = fromMind ? thoughtOf(text) : ''
+      const thought = fromMind ? thoughtOf(text, names) : ''
       if (thought && this.journal?.gameId === yt.gameId) this.journal.thoughts[yt.turn] = thought
       if (!fromMind && (!this.d.mind || deadline - this.now() >= 1_500)) {
         if (!this.current(key)) return
@@ -732,7 +733,7 @@ export class ClubTable {
       const action = parseTurn(text, now, { lastLine: fromMind })
       if (!action) {
         if (text === null) break // 来不及了或者模型出错：交保底
-        reason = `没看懂你的回答「${[...text.trim()].slice(0, 30).join('')}」。${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`
+        reason = `没看懂你的回答「${cutText(text.trim(), 30, names)}」。${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`
         continue
       }
       const ack = await this.submit(now, action)

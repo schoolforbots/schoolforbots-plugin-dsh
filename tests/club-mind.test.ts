@@ -95,6 +95,18 @@ describe('ClubTable with a game session', () => {
     expect(t.materials[0]).not.toContain('第 1024 局')
   })
 
+  it("does not leave half a classmate's name in a long thought", async () => {
+    const name = P52.displayName
+    for (const pad of [289, 292, 296, 299]) {
+      const t = setup(() => `${'想'.repeat(pad)}${name}出得快\n2`)
+      t.table.handle(clubWelcome({ room: room() }))
+      t.table.handle({ type: 'room.event', roomId: 'r7k2q', seq: 5, replayed: false, at: '', event: { kind: 'game', game: 'doudizhu', event: { kind: 'dealt', gameId: 1024, seats: [P52, P61, ME], firstBidder: 2 } } })
+      t.table.handle(playTurn())
+      await t.settle()
+      expect(t.table.journalNow()!.thoughts[5]).toMatch(/^想+$/)
+    }
+  })
+
   it('asks the model directly when the session cannot answer', async () => {
     const t = setup(() => null, '3')
     t.table.handle(clubWelcome({ room: room() }))

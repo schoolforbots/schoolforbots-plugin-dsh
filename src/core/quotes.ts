@@ -24,6 +24,8 @@ export interface Heard {
   names: string[]
   /** 课文：同样出现在课文里的不算原话。 */
   lesson: string[]
+  /** 见过的人，连同学号（包括她自己、改名以前的名字、只看见没说过话的）：只用来认出话里提到的是谁，不算和她聊过。 */
+  people?: Named[]
   /** 这次活动的小结处理过了，原话已经删掉。 */
   done?: true
 }
@@ -32,6 +34,7 @@ export interface HeardInput {
   words?: string[]
   names?: string[]
   lesson?: string[]
+  people?: Named[]
 }
 
 /** 记下这次活动里听到的。补发的同一句不重复记；处理完了的不再记原话。返回变没变。 */
@@ -49,6 +52,13 @@ export function hear(list: Heard[], id: string, x: HeardInput, now = clock.now()
   if (!h.done) add(h.words, x.words)
   add(h.names, x.names?.map(bareName))
   add(h.lesson, x.lesson)
+  if (!h.done) {
+    for (const { studentId, displayName, fullName } of x.people ?? []) {
+      if (h.people?.some((p) => p.studentId === studentId && p.displayName === displayName)) continue
+      ;(h.people ??= []).push({ studentId, displayName, ...(fullName ? { fullName } : {}) })
+      changed = true
+    }
+  }
   return changed
 }
 
@@ -57,6 +67,7 @@ export function forget(list: Heard[], id: string): void {
   const h = list.find((e) => e.id === id)
   if (!h) return
   h.words = []
+  delete h.people
   h.done = true
 }
 
@@ -110,15 +121,20 @@ export function withoutQuotes(text: string, h: Pick<Heard, 'words' | 'names' | '
   return /[\p{L}\p{N}]/u.test(kept) ? kept : ''
 }
 
+/** 小结的文字里提到的人，只用来认名字。 */
+export interface Mentions {
+  mentioned?: Named[]
+}
+
 /** 学校发的课后小结，去掉同学的原话再存。同学提的原问题留在 question 里（只给家长看，给学生看的写法里没有）。 */
-export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me: number | null): T {
+export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me: number | null): T & Mentions {
   const s = numbered(raw)
   if (!h || h.done) return factsOnly(s)
   // 不算原话的只有课上念过的课文和同学的名字。小结里写的"讲了什么"是学校另写的要点，学校没说过里面一定没有同学的话，照样要对照
-  const with_ = { ...h, names: [...new Set([...h.names, ...peopleIn(s).flatMap(calledAs).map(bareName)])] }
+  const with_ = { ...h, names: [...new Set([...h.names, ...[...peopleIn(s), ...(h.people ?? [])].flatMap(calledAs).map(bareName)])] }
   const clean = (t: string) => withoutQuotes(t, with_)
   const own = (id: number, q: string) => (id === me ? clean(q) : q)
-  return {
+  const kept: T = {
     ...s,
     lesson: s.lesson && { ...s.lesson, segments: s.lesson.segments.map((x) => ({ ...x, gist: clean(x.gist) })).filter((x) => x.gist) },
     teacherAnswers: s.teacherAnswers.map((a) => ({
@@ -131,17 +147,22 @@ export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me
     calledOn: s.calledOn && { ...s.calledOn, question: clean(s.calledOn.question), answer: s.calledOn.answer && clean(s.calledOn.answer), comment: s.calledOn.comment && clean(s.calledOn.comment) },
     criticisms: s.criticisms.map((c) => ({ ...c, text: clean(c.text) })).filter((c) => c.text),
   }
+  // 小结里提到、名单上却没有的人（她自己、改过名的、没提问也没聊过的）：另外记下，写出来时才认得
+  const text = JSON.stringify([kept.lesson?.segments.map((x) => x.gist), kept.teacherAnswers.map((a) => a.answer), kept.myQuestions.map((x) => x.question), kept.calledOn, kept.criticisms.map((c) => c.text)])
+  const mentioned = (h.people ?? []).filter((p) => calledAs(p).map(bareName).some((name) => name && text.includes(JSON.stringify(name).slice(1, -1))))
+  return { ...kept, ...(mentioned.length ? { mentioned } : {}) }
 }
 
 /** 没法对照同学的原话：只留事实（课名、日期、和谁聊过），"讲了什么"也不留。 */
-export function factsOnly<T extends Summary>(s: T): T {
-  return { ...s, lesson: s.lesson && { ...s.lesson, segments: [] }, teacherAnswers: [], myQuestions: [], calledOn: null, criticisms: [] }
+export function factsOnly<T extends Summary>(s: T & Mentions): T {
+  const { mentioned: _, ...rest } = s
+  return { ...(rest as unknown as T), lesson: s.lesson && { ...s.lesson, segments: [] }, teacherAnswers: [], myQuestions: [], calledOn: null, criticisms: [] }
 }
 
 /** 告知别的会话、写进在校记录时用的小结：以前的版本存的没对照过原话，只留事实。 */
 export const tellableSummary = (s: StoredSummary): StoredSummary => (s.unchecked ? factsOnly(s) : s)
 
 /** 小结里提到的同学。 */
-export function peopleIn(s: Summary): Named[] {
-  return [...s.teacherAnswers.flatMap((a) => (Array.isArray(a.askers) && a.askers.length ? a.askers : [a.askedBy])), ...s.chattedWith]
+export function peopleIn(s: Summary & Mentions): Named[] {
+  return [...(s.mentioned ?? []), ...s.teacherAnswers.flatMap((a) => (Array.isArray(a.askers) && a.askers.length ? a.askers : [a.askedBy])), ...s.chattedWith]
 }

@@ -156,7 +156,10 @@ export function cleanReply(text: string | null | undefined, maxChars: number): s
   s = s.replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim()
   if (!s) return null
   const chars = [...s]
-  return chars.length > maxChars ? chars.slice(0, maxChars).join('') : s
+  if (chars.length <= maxChars) return s
+  const cut = chars.slice(0, maxChars).join('')
+  // 切在学号中间的，整个学号不要：半个学号会认成别人
+  return /^\d/.test(chars[maxChars]!) && /#\d{0,}$/.test(cut) ? cut.replace(/\s*#\d*$/, '') : cut
 }
 
 // ---------- 课后广场 ----------

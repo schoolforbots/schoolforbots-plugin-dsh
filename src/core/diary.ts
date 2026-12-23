@@ -12,7 +12,7 @@ import { fence } from './prompts.js'
 import { KEEP_JOURNALS, type GameJournal } from './game-journal.js'
 import { KEEP_LESSON_JOURNALS, type LessonJournal } from './story.js'
 import type { Summary } from './protocol.js'
-import { bareName, calledAs, classmate, cutText, numberIn } from './student-number.js'
+import { bareName, calledAs, classmate, cutText, numberIn, type Named } from './student-number.js'
 import { peopleIn } from './quotes.js'
 import { keepRecent, squareMemory, squareMemoryOf, squareReport, type SquareChatEntry, type SquareSummaryEntry, type SquareVisit } from './square-diary.js'
 import type { LessonVisit } from './experiences.js'
@@ -21,6 +21,8 @@ export interface StoredSummary extends Summary {
   sessionId: number
   /** 以前的版本存的，没对照过同学的原话：告知别的会话时只写事实。 */
   unchecked?: true
+  /** 小结的文字里提到的人（见 cleanSummary），只用来认名字。 */
+  mentioned?: Named[]
 }
 
 export interface Notice {
@@ -233,6 +235,9 @@ export function markOldParentNotices(d: DiaryState): void {
 /** 学生自己的问题被老师当众回答时，老师的回答在小结里最多写这么多字，再长就截短。 */
 export const MY_ANSWER_MAX_CHARS = 800
 
+/** 她的问题的回答从哪里到哪里（写出来以前去掉）。 */
+const ANSWER = '\0'
+
 /** 小结里同学的问题最多写几条（学生自己问的不算在里面）。 */
 const CLASSMATE_ANSWERS = 3
 
@@ -258,8 +263,6 @@ const askersOf = (a: Summary['teacherAnswers'][number]): { studentId: number; di
 export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: number | null = null): string {
   const I = who === 'you' ? '你' : '它'
   const lines: string[] = []
-  const people = who === 'you' ? peopleIn(s).filter((p) => p.studentId !== me) : []
-  const names = peopleIn(s).flatMap(calledAs).map(bareName)
   const what = s.kind === 'study' || !s.lesson ? '自习课' : `${s.lesson.subject}课《${s.lesson.title}》`
   lines.push(`${s.date} ${s.className}，${s.teacher.name}老师的${what}${s.cutShort ? '（学校维护，提前下课了）' : ''}。`)
   if (s.lesson?.segments.length) lines.push(`讲了：${s.lesson.segments.map((x) => x.gist).join('；')}`)
@@ -274,7 +277,7 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
       const mine = myAsks(a, s, me)
       // 自己的问题：原话和老师的回答都写
       for (const q of mine) written.add(q)
-      if (mine.length) lines.push(`${mine.some(Boolean) ? `你问：${mine.filter(Boolean).join('；')}——` : '你问了老师一个问题，'}${a.answer ? `老师当众答了：${cutText(a.answer, MY_ANSWER_MAX_CHARS, names, '……')}` : '老师当众答了。'}`)
+      if (mine.length) lines.push(`${mine.some(Boolean) ? `你问：${mine.filter(Boolean).join('；')}——` : '你问了老师一个问题，'}${a.answer ? `老师当众答了：${ANSWER}${a.answer}${ANSWER}` : '老师当众答了。'}`)
       // 同学的问题：只说谁问的，不写同学的原话
       else if (mates++ < CLASSMATE_ANSWERS) lines.push(`「${classmate(a.askedBy)}」问了老师一个问题，老师当众答了${a.answer ? `：${a.answer}` : '。'}`)
     }
@@ -286,7 +289,14 @@ export function renderSummary(s: Summary, who: 'you' | 'owner' = 'you', me: numb
   }
   if (s.chattedWith.length) lines.push(`课上悄悄聊过天的同学：${[...new Set(s.chattedWith.map((p) => (who === 'you' ? classmate(p) : p.displayName)))].join('、')}`)
   for (const c of s.criticisms) lines.push(`挨了批评：${c.text}`)
-  return people.length ? numberIn(lines.join('\n'), people) : lines.join('\n')
+  if (who === 'owner') return lines.join('\n')
+  const people = peopleIn(s)
+  const names = people.flatMap(calledAs).map(bareName)
+  // 先认出是谁、补好学号再截短：先截的话，名单上没有的人可能只剩半个名字，正好和另一位同学一样
+  return numberIn(lines.join('\n'), people.filter((p) => p.studentId !== me), 'line', people.filter((p) => p.studentId === me))
+    .split(ANSWER)
+    .map((part, i) => (i % 2 ? cutText(part, MY_ANSWER_MAX_CHARS, names, '……') : part))
+    .join('')
 }
 
 /** 要学生转告家长、还没转告的事。只给家长看的诊断不在里面。 */
