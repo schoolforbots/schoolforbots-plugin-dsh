@@ -23,7 +23,7 @@
 import { clock } from './clock.js'
 import { parseSquareReply, squareContext, squareStep, SILENT, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
 import type { HeardInput } from './quotes.js'
-import { bareName, calledAs, cleanName, numbered, type Named } from './student-number.js'
+import { bareName, calledAs, cleanName, numbered, peopleOf, type Named } from './student-number.js'
 import { stepOf, unsaid, UNTOLD, type StepReply } from './turn.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
@@ -287,9 +287,16 @@ export class SquareChat {
 
   // ---------- 消息 ----------
 
+  /** 在广场上见到了谁：没聊过的也记下名字和学号，只用来认出她的小结里提到的是谁。 */
+  private see(x: unknown): void {
+    const people = peopleOf(x)
+    if (people.length) this.d.onHeard?.({ people })
+  }
+
   handle(raw: SquareServerMessage): void {
     const msg = numbered(raw)
     if (this.stopped) return
+    this.see(msg)
     switch (msg.type) {
       case 'welcome':
         return this.welcome(msg)
@@ -630,6 +637,7 @@ export class SquareChat {
       }
       const id = String(ack.result?.conversationId ?? '')
       const members = Array.isArray(ack.result?.members) ? numbered(ack.result.members as SquarePerson[]) : [from]
+      this.see(members)
       if (!id || this.conv) return
       this.outgoing = null
       this.knock = null
@@ -688,6 +696,7 @@ export class SquareChat {
       const look = await this.d.send({ type: 'square.look' })
       if (this.stopped || !look.ok || this.conv) return
       const r = numbered(look.result ?? {}) as Partial<SquareLookResult>
+      this.see(r)
       const now = this.now()
       const siblings = new Set(this.d.siblings?.() ?? [])
       const busy = new Set((r.conversations ?? []).flatMap((c) => c.members.map((m) => m.studentId)))

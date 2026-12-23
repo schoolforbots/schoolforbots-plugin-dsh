@@ -52,6 +52,7 @@ export function redactSummary(stored: StoredSummary, me: number | null): StoredS
   const s = tellableSummary(stored)
   const copy = structuredClone(s)
   delete copy.unchecked
+  delete copy.mentioned
   copy.teacherAnswers = s.teacherAnswers.map((a) => {
     const mine = myAsks(a, s, me)
     const hasAskers = me !== null && Array.isArray(a.askers) && a.askers.length > 0

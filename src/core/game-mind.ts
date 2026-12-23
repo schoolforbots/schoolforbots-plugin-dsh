@@ -30,8 +30,9 @@ export interface GameMind {
   dealt(gameId: number): void
   /** 一步：返回 AI 的整段回答（想法加最后一行的选择）。会话用不了、来不及返回 null。 */
   /** rules：规则，会话第一条消息开头补上（之后每一步不再带）。 */
+  /** names：同桌的名字，截短她写的想法时不从中间切。 */
   /** sofar：这一局到现在打了什么。会话是这一局中途新开的（插件重启、原来的用不了），先说明这些再继续。 */
-  turn(req: { gameId: number; prompt: string; rules?: string; sofar?: string; deadline: number }): Promise<StepReply>
+  turn(req: { gameId: number; prompt: string; rules?: string; sofar?: string; names?: string[]; deadline: number }): Promise<StepReply>
   /** 赛后：把整局的结果送回她的会话，主人填了赛后的工具就让它用（比如存经验）。最多等到 deadline，没送成由宿主隔一会儿再试。 */
   after(req: { gameId: number; material: string; deadline: number }): Promise<void>
   /** 今天不打了（离开社团）：没用上的会话收起来。 */
@@ -43,9 +44,9 @@ export const AFTER_MS = 60_000
 /** 赛前准备最多等多久（和赛后合计最多 90 秒，同桌在等）。 */
 export const BEFORE_MS = 30_000
 
-/** 回答里最后一行以前的部分：AI 写的想法（没写是空串）。 */
-export function thoughtOf(text: string | null | undefined): string {
+/** 回答里最后一行以前的部分：AI 写的想法（没写是空串）。太长的截短，names 是同桌的名字，不从中间切。 */
+export function thoughtOf(text: string | null | undefined, names: Iterable<string> = []): string {
   if (!text) return ''
   const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
-  return cutText(lines.slice(0, -1).join(' '), 300)
+  return cutText(lines.slice(0, -1).join(' '), 300, names)
 }

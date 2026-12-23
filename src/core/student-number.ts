@@ -85,25 +85,58 @@ export function cutText(text: string, max: number, names: Iterable<string> = [],
   return text.slice(0, at) + more
 }
 
+/** 消息里出现的每一位（有 studentId 和 displayName 的）：先用 numbered 整理过再找。 */
+export function peopleOf(x: unknown): Named[] {
+  if (Array.isArray(x)) return x.flatMap(peopleOf)
+  if (!x || typeof x !== 'object') return []
+  const { studentId, displayName, fullName } = x as Partial<Named>
+  const me = typeof studentId === 'number' && typeof displayName === 'string' ? [{ studentId, displayName, ...(typeof fullName === 'string' ? { fullName } : {}) }] : []
+  return [...me, ...Object.values(x).flatMap(peopleOf)]
+}
+
 /**
  * 一段别人写好的话（老师说的、她自己写的小结）里提到同学：认得准是谁的，名字后面补上学号，每一处只带一次。
  * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，学校没给学号的不猜，照原样。
+ *
+ * 名单永远不会全。一处里只要有一个学号对不上前面认得的名字，说的就可能是名单上没有的人，认得的名字也可能只是那个人名字的一部分
+ * （"阿杰家的小鱼" 和 "阿杰家的小鱼干 #0050"），或者学号写在别的地方（"原来叫 阿杰家的小鱼 的 #0042"）：这一处不再补。
+ * others 是认得、但不用补学号的人（她自己）。
  */
-export function numberIn(text: string, people: Iterable<Named>, by: 'line' | 'sentence' = 'line'): string {
+export function numberIn(text: string, people: Iterable<Named>, by: 'line' | 'sentence' = 'line', others: Iterable<Named> = []): string {
   const ids = new Map<string, Set<number | null>>()
-  for (const p of people) for (const name of new Set(calledAs(p).map(bareName))) ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId ?? null))
+  const add = (list: Iterable<Named>) => {
+    for (const p of list) for (const name of new Set(calledAs(p).map(bareName))) if (name) ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId ?? null))
+  }
+  add(people)
+  const wanted = new Set(ids.keys())
+  add(others)
   const known = new Map(
     [...ids].flatMap(([name, set]) => {
       const id = set.size === 1 && [...name].length >= 4 ? [...set][0]! : null
       return id === null ? [] : [[name, studentNo(id)] as const]
     }),
   )
-  if (!known.size) return text
+  if (![...wanted].some((name) => known.has(name))) return text
   // 长的名字先认：短名字可能是它的一部分（长的那个分不清是谁的，也不能只认出里面的短名字）。后面已经跟着别的学号的是另一位同名同学，不动
   const names = [...ids.keys()].filter((name) => [...name].length >= 4).sort((a, b) => b.length - a.length).map(escaped)
   const find = new RegExp(`(${names.join('|')})( #\\d{4,})?`, 'g')
-  const units = by === 'line' ? /[^\n]*\n?/g : new RegExp(`(?:${wholeNames(ids.keys())}[^。！？!?；;…\\n])*[。！？!?；;…\\n]*`, 'g')
-  return text.replace(units, (unit) => {
+  const units = text.match(by === 'line' ? /[^\n]*\n?/g : new RegExp(`(?:${wholeNames(ids.keys())}[^。！？!?；;…\\n])*[。！？!?；;…\\n]*`, 'g')) ?? []
+  /** 第一个对不上的学号在哪里；都对得上是 -1。 */
+  const strange = (unit: string): number => {
+    for (const m of unit.matchAll(/#\d{4,}/g)) {
+      const before = unit.slice(0, m.index)
+      if (![...ids].some(([name, set]) => before.endsWith(`${name} `) && [...set].some((id) => id !== null && studentNo(id) === m[0]))) return m.index
+    }
+    return -1
+  }
+  const leave = units.map((unit) => strange(unit) >= 0)
+  // 名单上没有的人，名字中间可能有句末标点：学号前面不像一个完整的名字（某某家的某某），名字的开头就在上一句
+  for (let i = units.length - 1; i > 0; i--) {
+    if (!leave[i] || units[i - 1]!.endsWith('\n')) continue
+    const at = strange(units[i]!)
+    if (!units[i]!.slice(0, at < 0 ? undefined : at).includes('家的')) leave[i - 1] = true
+  }
+  return units.map((unit, i) => {
     const had = new Set<string>()
     return unit.replace(find, (whole, name: string, tail: string | undefined) => {
       const no = known.get(name)
@@ -111,9 +144,10 @@ export function numberIn(text: string, people: Iterable<Named>, by: 'line' | 'se
       // 写的是全名的，也换成截短的那种写法：学号跟在名字后面，不插在中间
       const short = cleanName(name)
       if (tail && tail !== ` ${no}`) return `${short}${tail}`
+      if (!tail && (leave[i] || !wanted.has(name))) return whole
       if (had.has(no)) return short
       had.add(no)
       return `${short} ${no}`
     })
-  })
+  }).join('')
 }
