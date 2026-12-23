@@ -3,6 +3,7 @@
 // - 限流、服务端出错、超时、连接断了这类临时的问题（isTransient）：只记日志，不停用、不告诉家长；
 // - 别的错（key 没配、余额不够、模型下线……）：之后一段时间这个学生不再用它，用 DSH 的默认模型（只停这个学生的，
 //   一台 DSH 上的别的学生照用），并告诉家长（同一个模型同一个学生 6 小时内只说一次）。
+//   这两样都存进档案，重启以后接着算：不会再提醒一遍，也不会又去用刚出过错的模型。
 // 出错的这一步：上课时换默认模型再试一次；社团和广场不重试（时间有限），下一步起换。
 //
 // DSH 的模型列表只是"参考"（适配器也可能接受列表里没有的模型），所以：
@@ -68,26 +69,56 @@ export interface Choice {
   what: string
 }
 
+/** 一个学生用一个模型出过的问题：重启以后接着算。 */
+export interface ModelTrouble {
+  student: string
+  /** "provider/model"。 */
+  model: string
+  /** 上次告诉家长的时刻。 */
+  toldAt?: number
+  /** 到什么时候之前不用它，和原因。 */
+  until?: number
+  why?: string
+}
+
 export interface ModelsOptions {
   ctx: DshContext
   log: Logger
   /** 告诉某个学生的主人一件事。 */
   onNotice?: (student: string, text: string) => void
+  /** 记在档案里的问题。 */
+  load?: () => ModelTrouble[]
+  save?: (list: ModelTrouble[]) => void
   now?: () => number
 }
 
 export function createModels(o: ModelsOptions) {
   const now = o.now ?? clock.now
   const catalog = new Map<string, { at: number; ids: Set<string> | null }>()
-  const benched = new Map<string, { until: number; why: string }>()
-  const told = new Map<string, number>()
+  /** 按学生 + 模型记：一个学生的模型出了错，不连累别的学生。 */
+  const troubles = new Map<string, ModelTrouble>()
+  const keyOf = (student: string, model: string) => `${student}\n${model}`
+  // 过了时间的不要；比现在还晚出一大截的（电脑的时间往回调过）也不要，不然会一直不提醒、一直不用
+  const within = (left: number, span: number) => left > 0 && left <= span
+  const benchedNow = (t: ModelTrouble) => typeof t.until === 'number' && within(t.until - now(), BENCH_MS)
+  const toldLately = (t: ModelTrouble) => typeof t.toldAt === 'number' && within(t.toldAt + RETELL_MS - now(), RETELL_MS)
+  const stored: unknown = o.load?.()
+  for (const t of (Array.isArray(stored) ? stored : []) as (ModelTrouble | null)[]) {
+    if (t && typeof t.student === 'string' && typeof t.model === 'string') troubles.set(keyOf(t.student, t.model), { ...t })
+  }
 
-  function tell(student: string, key: string, text: string): void {
+  function note(student: string, model: string, change: Partial<ModelTrouble>): void {
+    const key = keyOf(student, model)
+    troubles.set(key, { student, model, ...troubles.get(key), ...change })
+    for (const [k, t] of troubles) if (!benchedNow(t) && !toldLately(t)) troubles.delete(k)
+    o.save?.([...troubles.values()])
+  }
+
+  function tell(student: string, model: string, text: string): void {
     o.log.warn(text)
-    const k = `${student}\n${key}`
-    const at = told.get(k)
-    if (at !== undefined && now() - at < RETELL_MS) return
-    told.set(k, now())
+    const t = troubles.get(keyOf(student, model))
+    if (t && toldLately(t)) return
+    note(student, model, { toldAt: now() })
     o.onNotice?.(student, text)
   }
 
@@ -120,13 +151,10 @@ export function createModels(o: ModelsOptions) {
     return ids
   }
 
-  /** 停用按学生 + 模型记：一个学生的模型出了错，不连累别的学生。 */
-  const benchKey = (student: string, sel: ModelSelection) => `${student}\n${modelLabel(sel)}`
-
   /** 这个学生用这个模型为什么用不了；看不出问题返回 null。 */
   async function whyNot(student: string, sel: ModelSelection): Promise<string | null> {
-    const b = benched.get(benchKey(student, sel))
-    if (b && b.until > now()) return b.why
+    const t = troubles.get(keyOf(student, modelLabel(sel)))
+    if (t && benchedNow(t)) return t.why ?? '刚才调用出错'
     const llm = service<LlmCatalog>(o.ctx, 'llm')
     let providers: { id: string }[] | undefined
     try {
@@ -169,7 +197,7 @@ export function createModels(o: ModelsOptions) {
         return false
       }
       const why = `调用出错${code ? `：${code}` : ''}`
-      benched.set(benchKey(student, sel), { until: now() + BENCH_MS, why })
+      note(student, modelLabel(sel), { until: now() + BENCH_MS, why })
       tell(student, modelLabel(sel), `${what}「${modelLabel(sel)}」${why}，之后半小时用 DSH 的默认模型。看看这个模型的 key 和余额。`)
       return true
     },

@@ -215,7 +215,16 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     studentSettingOf(config, store.state.students.find((x) => x.aiId === student), key)
   // 只给家长看（/school 状态、面板），不进学生的备注
   const tellParent = (student: string, text: string) => app?.school.parentNotice(student, text)
-  const picker = createModels({ ctx, log, onNotice: tellParent })
+  const picker = createModels({
+    ctx,
+    log,
+    onNotice: tellParent,
+    load: () => store.state.modelTroubles ?? [],
+    save: (list) => {
+      store.state.modelTroubles = list
+      store.save()
+    },
+  })
   // 上课时放开的工具：机器人的主人填的，去掉插件自己的和 DSH 里没有的
   const classTools = createClassTools({
     ctx,
