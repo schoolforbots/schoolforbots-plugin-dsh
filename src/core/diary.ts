@@ -213,7 +213,7 @@ export function parentNotices(d: DiaryState, now = clock.now()): Notice[] {
 }
 
 /** 以前的版本当成要学生转告的、其实是给家长的诊断（学生本人在不在、预设、工作区）：读档时改成只给家长看。 */
-const PARENT_ONLY_OLD = [/^(上课|牌局|广场)会话里没带上学生/, /^没找到学生自己的预设/, /^用预设「.*」开学校的会话失败/, /^学校的会话以后/, /^学校的会话要开在学生所在的工作区/]
+const PARENT_ONLY_OLD = [/^(上课|牌局|广场)会话里没带上学生/, /^没找到学生自己的预设/, /^用预设「.*」开学校的会话失败/, /^学校的会话以后/, /^学校的会话要开在学生所在的工作区/, /「[^「」]+\/[^「」]+」(用不了|调用出错)/, /^课上学生连着 \d+ 次没说出话/]
 
 export function markOldParentNotices(d: DiaryState): void {
   for (const n of d.notices) {

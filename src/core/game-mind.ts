@@ -6,6 +6,8 @@
 import type { StepReply } from './turn.js'
 
 export interface GameMind {
+  /** 入座、点“准备”之前：先把下一局的会话真正打开。打不开返回 false（宿主已经提醒家长），这一局先不坐。不提供就当能打开。 */
+  ready?(): Promise<boolean>
   /**
    * 赛前：开好这一局的会话，主人填了赛前的工具就让 AI 用（比如查以前存的经验）。最多等到 deadline，
    * 出错、超时都照样往下走。同一个会话还没开打（进房后没打成）时不重做。

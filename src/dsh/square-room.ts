@@ -21,6 +21,7 @@ import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
+import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
 import { isArchived, isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Models } from './models.js'
@@ -52,6 +53,8 @@ export interface SquareSessionRecord {
   frameInMessage?: true
   /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
   stay?: true
+  /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
+  with?: OpenedWith
 }
 
 export interface SquareStudentInfo {
@@ -86,11 +89,13 @@ export interface SquareRoomOptions {
   now?: () => number
   /** 用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /** 开会话：用哪个预设、开在哪、打不开怎么办（opening.ts，三种学校会话共用）。不给就按 places、presets 自己建一个。 */
+  opener?: Opener
   /**
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。
@@ -132,7 +137,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
 
   const places =
     o.places ??
-    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
+    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.dir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null } })
   const turns = createTurns({
     ctx: o.ctx,
     log: o.log,
@@ -163,9 +168,22 @@ export function createSquareRoom(o: SquareRoomOptions) {
     throw new Error(r?.error?.message || '恢复会话失败')
   }
 
-  /** 会话在不在该在的工作区里（以前的版本开在 square/、家长改了「学校会话开在哪」的，不再用）。读不到目录时当作在。 */
-  function inOwnWorkspace(student: string, agent: Agent): boolean {
-    return places.fits(student, agent.session?.header?.cwd)
+  const opener = o.opener ?? createOpener({ ctx: o.ctx, log: o.log, places, ...(o.presets ? { presets: o.presets } : {}) })
+  /** 每个学生现在是哪一次广场活动：同一次用同一个预设和位置（opening.ts）。 */
+  const visits = new Map<string, string>()
+  /** 核对过的会话：是哪一次活动时核对的。 */
+  const checked = new Map<string, string>()
+  /** 核对学校说明和学生本人；核对时出错不影响她去广场，按放不进系统提示词处理。 */
+  async function check(agent: Agent, sid: string, student: string, p: ActivityPlan): Promise<boolean> {
+    checked.set(sid, p.activity)
+    if (!o.checkFrame) return true
+    const excuse = opener.excuse(student, p)
+    try {
+      return await o.checkFrame(agent, sid, { student, ...(p.preset ? { preset: p.preset } : {}), open: true, ...(excuse ? { excuse } : {}) })
+    } catch (error) {
+      o.log.warn('核对学生本人时出错，照常去广场：', (error as Error)?.message ?? error)
+      return false
+    }
   }
 
   /** 放开全部工具（藏掉机器人校园自己的）。每个 agent 对象只做一次；做不到返回 false。 */
@@ -182,10 +200,12 @@ export function createSquareRoom(o: SquareRoomOptions) {
   }
 
   /** 今天的会话（没有、用不了就开新的）。开不了抛错。学生所在的工作区里不按天换，一直接着用那一个。 */
-  async function current(student: string): Promise<{ sid: string; agent: Agent; fresh: boolean }> {
+  const current = (student: string) => opener.guard('square', student, () => currentNow(student))
+
+  async function currentNow(student: string): Promise<{ sid: string; agent: Agent; fresh: boolean }> {
     const day = squareDay(now())
-    const where = await places.where(student)
-    if (!where) throw new Error('还不知道学生所在的工作区，不去课后广场')
+    const activity = visits.get(student) ?? `day:${day}`
+    const { plan: p, place: where } = await opener.plan('square', student, activity)
     let seat = seats.get(student)
     if (!seat || (seat.day !== day && !where.student)) {
       // 过了零点（或者插件刚启动）：今天已经有会话（重启前开的）就接着用；学生所在的工作区里接着用那一个
@@ -199,8 +219,10 @@ export function createSquareRoom(o: SquareRoomOptions) {
       try {
         const agent = await agentOf(seat.sid)
         if (isArchived(o.ctx, seat.sid)) o.log.info('广场会话被归档了，换一个新会话')
-        else if (!inOwnWorkspace(student, agent)) o.log.info('广场会话不在该在的工作区里，换一个新会话')
+        else if (!opener.matches(p, recordOf(seat.sid) ?? NEW_RECORD, agent.session?.header?.cwd)) o.log.info('广场会话和这次定下的预设、位置不一样，换一个新会话')
         else if (openTools(agent)) {
+          // 又一次来广场：接着用这个会话，重新核对一遍
+          if (checked.get(seat.sid) !== activity) await check(agent, seat.sid, student, p)
           seat.day = day
           return { sid: seat.sid, agent, fresh: seat.fresh }
         }
@@ -211,15 +233,11 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
     const info = o.student(student)
     if (!info) throw new Error('没有这个学生')
-    const ws = where
-    // 用学生自己的预设；拿不到就不指定（DSH 的默认预设），家长的人格等插件照常生效
-    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
-    if (o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不去课后广场')
-    const preset = o.presets?.pick(student)
-    const r = o.presets ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset) : await controller()!.create({ workspaceId: ws.id })
-    const sid = String(r.sessionId)
+    // 用学生自己的预设（找不到就用 DSH 默认的），家长的人格等插件照常生效
+    const r = await opener.open('square', student, activity)
+    const sid = r.sid
     ours.add(sid)
-    records.push({ sid, student, day, openedAt: now(), ...(ws.student ? { stay: true as const } : {}) })
+    records.push({ sid, student, day, openedAt: now(), ...(r.place.student ? { stay: true as const } : {}), with: r.with })
     save()
     if (disposed) throw new Error('插件已卸载')
     const agent = await agentOf(sid)
@@ -227,7 +245,7 @@ export function createSquareRoom(o: SquareRoomOptions) {
       retire(sid)
       throw new Error('广场会话藏不住机器人校园自己的工具（DSH 版本不支持 tools.restrict）')
     }
-    if (o.checkFrame && !(await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open: true })) && o.frameInSystem?.()) {
+    if (!(await check(agent, sid, student, r.plan)) && o.frameInSystem?.()) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
       save()
@@ -356,6 +374,24 @@ export function createSquareRoom(o: SquareRoomOptions) {
   return {
     available,
     mindFor,
+    /** 进广场之前先把会话打开。visit 是这一次广场活动的编号。打不开返回 false（已经提醒家长），先不进。 */
+    async ready(student: string, visit: string): Promise<boolean> {
+      if (disposed) return false
+      const run = (chains.get(student) ?? Promise.resolve())
+        .then(() => {
+          visits.set(student, `visit:${visit}`)
+          return current(student)
+        })
+        .then(
+          () => true,
+          (error) => {
+            o.log.warn('广场会话打不开，先不进广场：', (error as Error)?.message ?? error)
+            return false
+          },
+        )
+      chains.set(student, run)
+      return run
+    },
     tidy: () => tidy(),
     isSquareSession: (sid: string) => ours.has(sid),
     /** 还在用的广场会话：系统提示词最后那一段学校说明；别的会话（包括让给家长的）是空的。 */

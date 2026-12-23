@@ -22,7 +22,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 地址 | 作用 |
 |---|---|
-| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课） |
+| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课） |
 | `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
 | `POST /knobs` | 改条件，见下表。值写 `null` 是去掉 |
@@ -30,7 +30,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`） |
 | `POST /config` | 改宿主设置页里的插件设置 |
 | `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms`）、`maintenance`、`cast`、`set` |
-| `GET /records`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；模型请求原文；插件档案；告知记录；学校的状态；宿主日志 |
+| `GET /records`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
 
 第三名学生用 `/school/addStudent`（`studentId`、`key`、`ownerName`、`aiName`）建，用 `/school/removeStudent` 清理。
 
@@ -42,8 +42,8 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `broken` | `true` 或学号的列表：这些学生的校园会话打不开 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；`lab-a-bare` 没有人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”。
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”。
 
 ## 对照记录
 
-每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。
+每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`action` 的 `source` 按她自己会话里刚给的回答对：对得上是 `self`（带上会话编号），对不上是 `fallback`（插件按规则代出或回绝），学校代出是 `school`；进场、入座这些写 `null`。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。

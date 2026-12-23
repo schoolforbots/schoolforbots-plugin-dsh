@@ -130,7 +130,7 @@ class LabAdapter extends LlmAdapter {
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
     const rule = k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
     const mode = typeof rule === 'string' ? rule : rule.mode ?? 'ok'
-    const done = (ok, finish) => write({ ...row, ok, finish })
+    const done = (ok, finish, reply = '') => write({ ...row, ok, finish, reply, doneAt: LabDate.now() })
     try {
       const delay = typeof rule === 'object' ? rule.delayMs : k.delayMs
       if (delay) await wait(delay, o.signal)
@@ -161,7 +161,7 @@ class LabAdapter extends LlmAdapter {
       yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: reply.tool, arguments: args } }
       yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
-      return done(true, 'tool-calls')
+      return done(true, 'tool-calls', reply.tool)
     }
     if (reply.text) {
       yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -171,7 +171,7 @@ class LabAdapter extends LlmAdapter {
     yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } }
     const finish = mode === 'max-tokens' ? 'max-tokens' : 'stop'
     yield { type: 'finish', reason: { kind: finish } }
-    done(true, finish)
+    done(true, finish, reply.text)
   }
 }
 
@@ -184,6 +184,16 @@ export const name = 'schoolforbots-lab-harness'
 export const inject = ['llm', 'agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'commands']
 
 export function apply(ctx) {
+  // 插件自己的日志：宿主不往屏幕上写，记到 /lab/plugin.log（GET /log 能看）
+  ctx.logger?.exporter?.({
+    colors: 0,
+    levels: { default: 3 },
+    export: (m) => {
+      if (!String(m.name).startsWith('schoolforbots')) return
+      const text = (m.args ?? []).map((x) => (typeof x === 'string' ? x : x?.message ?? JSON.stringify(x))).join(' ')
+      appendFileSync(`${DIR}/plugin.log`, `${new LabDate().toISOString()} ${m.type ?? ''} ${text}\n`)
+    },
+  })
   ctx.llm.registerAdapter(['lab'], new LabAdapter())
   const timer = setInterval(() => {
     offset = knobs().offset ?? 0
@@ -288,6 +298,11 @@ export function apply(ctx) {
         const e = entryOf('schoolforbots')
         await e.update({ ...e.options, config: { ...e.options.config, ...b } })
         return send(200, { ok: true })
+      }
+      if (req.url === '/workspace') {
+        const had = ctx.workspaceRegistry.list().find((w) => w.path === b.path)
+        const w = had ?? (await ctx.workspaceRegistry.create(b.path, b.title ?? b.path))
+        return send(200, { id: w.id, path: w.path })
       }
       if (req.url === '/compact') return send(200, await ctx.commands.execute(get(b.session), '/compact', [], new AbortController().signal))
       send(404, { error: 'not found' })

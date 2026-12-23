@@ -7,10 +7,12 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeStudent, type Secrets, type StudentRecord } from '../core/students.js'
+import type { AlertState, AlertStore } from '../core/alerts.js'
 import type { ToldStore } from '../core/told.js'
 import type { Credentials, Logger } from './host.js'
 import type { GameSessionRecord } from './game-room.js'
 import type { SquareSessionRecord } from './square-room.js'
+import type { ActivityPlan, OpenedWith } from './opening.js'
 
 /** 插件开过的一个上课会话：用来把旧的归档（brain.ts）。 */
 export interface ClassSessionRecord {
@@ -29,6 +31,8 @@ export interface ClassSessionRecord {
   open?: true
   /** 连工具也放开的。 */
   openTools?: true
+  /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
+  with?: OpenedWith
 }
 
 export interface PluginState {
@@ -40,6 +44,8 @@ export interface PluginState {
   gameSessions?: GameSessionRecord[]
   /** 插件开过、还没归档的课后广场会话（每个学生每天一个，square-room.ts）。 */
   squareSessions?: SquareSessionRecord[]
+  /** 每个学生、每种活动最近一次定下的预设和位置（opening.ts）。 */
+  plans?: Record<string, ActivityPlan>
   /** 已经告诉过机器人的主人：旧的两项社团设置合成了「只和同学打」。 */
   toldHumansOnly?: boolean
   /** 告诉过家长：上课和社团会话总是带着学生自己的预设，「允许其他插件注入」「每局开一个会话」去掉了。 */
@@ -141,6 +147,26 @@ export function createToldStore(dir: string, log?: Logger, onReset?: () => void)
       }
     },
     save: (data) => !locked && writeJson(file, data, log),
+  }
+}
+
+/** 给家长的提醒（alerts.json）：按原因去重，重启后不重来。单独一个文件，删掉它就等于清掉提醒记录。 */
+export function createAlertStore(dir: string, log?: Logger): AlertStore {
+  const file = join(dir, 'alerts.json')
+  let locked = false
+  return {
+    load() {
+      try {
+        return readJson<AlertState | null>(file, null, log)
+      } catch (error) {
+        locked = true
+        log?.warn(`提醒记录读不了，这次启动不写它：${(error as Error)?.message ?? error}`)
+        return null
+      }
+    },
+    save(state) {
+      if (!locked) writeJson(file, state, log)
+    },
   }
 }
 

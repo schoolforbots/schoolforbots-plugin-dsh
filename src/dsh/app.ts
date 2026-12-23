@@ -1,6 +1,7 @@
 // DSH 这一侧的接线：把核心的 School 接到 DSH 的会话（brain）、工具和 /school 命令上。
 // 规矩都在 core/school.ts 里；这里只管 DSH 的形状：会话编号怎么拿、工具和命令长什么样。
 import type { SessionHistory } from '../core/notes.js'
+import type { Alerts } from '../core/alerts.js'
 import type { ToldStore } from '../core/told.js'
 import type { NoteSource } from './note.js'
 import { writeFileSync } from 'node:fs'
@@ -112,8 +113,10 @@ export interface AppDeps {
   classToolsNote?: (student: string) => string
   /** 学生本人在不在：状态里写一行汇总，面板上列出每种会话最近的一个。 */
   presence?: Presence
-  /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行；还不知道学生所在的工作区时，她先不去学校。 */
-  where?: { describe(student: string): string[]; away(student: string): string | null; memoryBlock?(): string | null }
+  /** 给家长的提醒，按原因去重（core/alerts.ts）。 */
+  alerts?: Alerts
+  /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行。 */
+  where?: { describe(student: string): string[] }
   /** 斗地主社的对局记录（club-games.jsonl）。 */
   clubLog?: ClubLog
   /** 给别的插件读的在校记录（diary.jsonl）。 */
@@ -170,8 +173,16 @@ export function createApp(d: AppDeps) {
       ...(d.diaryLog ? { diaryLog: d.diaryLog } : {}),
       ...(d.classToolsNote ? { classToolsNote: d.classToolsNote } : {}),
       ...(d.squareLog ? { squareLog: d.squareLog } : {}),
+      // 进场、入座之前先把这次要用的会话真正打开（opening.ts）；打不开就不进场
+      ready: (student: string, kind: 'class' | 'club' | 'square', key: number) =>
+        kind === 'class' ? d.brain.ready(student, key)
+          : kind === 'square' ? d.squareRoom?.ready(student, String(key)) ?? Promise.resolve(false)
+            : d.gameRoom?.mindFor(student).ready?.() ?? Promise.resolve(false),
+      ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind) } : {}),
+      ...(d.alerts ? { alerts: d.alerts } : {}),
+      // 预设、工作区、记忆插件的情况只给家长看
       ...(d.presets || d.where
-        ? { statusLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }
+        ? { parentLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }
         : {}),
       // "学生本人在不在"的核对结果只给家长看（学生用 school_status 查时没有）
       ...(d.presence
@@ -180,17 +191,14 @@ export function createApp(d: AppDeps) {
       ...(d.presence
         ? {
             presence: (student: string) => {
-              const away = d.where?.away(student)
               return {
                 rows: d.presence!.rows(student),
-                closed: [...(away ? [away] : []), ...d.presence!.closedKinds().map((k) => CLOSED_TEXT[k])],
+                closed: d.presence!.closedKinds().map((k) => CLOSED_TEXT[k]),
                 info: d.where ? d.where.describe(student) : [],
               }
             },
           }
         : {}),
-      ...(d.where ? { away: (student: string) => d.where!.away(student) } : {}),
-      ...(d.where?.memoryBlock ? { memoryBlock: d.where.memoryBlock } : {}),
       // bind 确认：学生就用这个会话现在的预设，哪怕和别的学生一样
       ...(d.presets ? { bound: (student: string, home: string, confirmed: boolean) => d.presets!.bound(student, home, confirmed) } : {}),
       ...(d.replays ? { replays: d.replays } : {}),

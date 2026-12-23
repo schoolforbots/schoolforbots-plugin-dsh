@@ -7,6 +7,7 @@
 //   - School.recall(session, query)：接成校园记忆工具，只在 School.memoryOpen 为真时提供；
 //   - School.noteFor(session)：机器人的主人亲手开口时，把返回的备注附进这一轮（标明不是机器人的主人说的话）；校园记忆关着时总是 null；
 //   - School.classPrompt()：上课会话的系统提示词（AI 的人设加"在学校"的说明）。
+import type { Alerts } from './alerts.js'
 import type { GameMind } from './game-mind.js'
 import type { SessionHistory } from './notes.js'
 import type { SquareChatRecord, SquareMind } from './square-chat.js'
@@ -48,19 +49,19 @@ export interface SchoolHost {
    * 写在她每一步消息开头的一段（和上学人设同一处）；一样就给空串。不提供就没有。
    */
   classToolsNote?(student: string): string
-  /** 宿主自己的几行状态（比如 DSH 里会话用哪个预设）：写进 /school 状态和面板。不提供就没有。 */
-  statusLines?(student: string): string[]
-  /** 只给家长看的几行状态（比如"学生本人在不在"的核对结果）：写进 /school 状态和面板，学生用工具查状态时不给她。不提供就没有。 */
-  parentStatusLines?(student: string): string[]
+  /** 只给家长看的几行状态（会话用哪个预设、开在哪、核对本人的结果）：写进 /school 状态和面板，学生用工具查状态时不给她。不提供就没有。 */
+  parentLines?(student: string): string[]
+  /** 给家长的提醒，按原因去重（alerts.ts）：状态里列出还没恢复的，面板列出发过的。只给家长看。不提供就没有。 */
+  alerts?: Pick<Alerts, 'of' | 'sent' | 'forget'>
+  /**
+   * 进教室、进广场、坐上牌桌之前：把这一次活动要用的会话真正打开。打不开返回 false（宿主自己提醒家长），先不进场，过一会儿再试。
+   * key 是这一次活动的编号：上课是这节课开始的时刻，广场是这一次活动第一次进去之前的时刻（断线重进还是同一个）。不提供就当能打开。
+   */
+  ready?(student: string, kind: 'class' | 'club' | 'square', key: number): Promise<boolean>
+  /** 一次活动结束了（下课、离开社团、离开广场）：宿主可以给这次活动的核对下结论。 */
+  over?(student: string, kind: 'class' | 'club' | 'square'): void
   /** 宿主核对的"学生本人在不在"（每种会话最近的一个），放进面板。info 是放在最前面的几行说明。不提供就没有。 */
   presence?(student: string): { rows: unknown[]; closed: string[]; info?: string[] }
-  /**
-   * 这个学生现在不能去学校的原因（比如宿主还不知道该把她的会话开在哪）：给了原因就不上课、不去社团、不去课后广场，
-   * 状态里写明。能去返回 null。原因消失时宿主调 School.sync() 让她再去。不提供就总能去。
-   */
-  away?(student: string): string | null
-  /** 多学生共用记忆库时，暂停向模型送出学生资料。只影响 AI，家长仍能直接管理。 */
-  memoryBlock?(): string | null
   /** 仅在学生正在处理这次课堂消息时返回其 aiId，供校内课程表使用。 */
   classStudent?(session: string): string | undefined
   /**

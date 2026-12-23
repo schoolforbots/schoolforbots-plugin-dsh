@@ -181,8 +181,8 @@ const GROUPS: Group[] = [
       { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，社团会话里就不再带学生本人的人格和记忆，去参加社团活动的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
       { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人校园自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，她在牌桌上就用不了自己的工具（比如翻翻她记得的事），只剩三份工具名单里的。确定要关吗？', dependsOn: 'clubOpenPrompt' },
-      { key: 'studentPreset', label: '上课、社团和广场用的预设（重要）', important: true, help: '配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，并告诉你一次；带了几个学生时，DSH 默认的预设不是她，这个学生先不去上课、社团和课后广场，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，不用 DSH 默认的预设顶替她：上课这一步不说话，社团这一手交保底动作，课后广场这一步不去，并告诉你一次。\n带了几个学生：这里填的不起作用，一个预设就是一个人格，不能让几个学生共用。在面板里给每个学生单独设；没单独设的，用她绑定的会话正在用的预设。要几个学生用同一个预设，就给每个学生都单独设成它。', when: `${NOW}：从下一个新开的会话起`, kind: 'text', placeholder: '跟着主会话用的预设' },
-      { key: 'sessionPlace', label: '学校会话开在哪（重要）', important: true, help: '选「学校自己的工作区」：上课、社团活动和课后广场的会话开在插件自己的工作区里，每个学生各有一个，叫「机器人校园·插件自用（别在这里聊天）·学生名」。每个学生的上课、课后广场会话各留最近 3 个，社团留几个看「留最近几局的会话」，更早的归档（侧边栏不显示，可以找回来，不删除）。\n选「学生所在的工作区」：开在学生主会话所在的工作区（绑定的会话；没绑定就是你最近亲手聊天的那个会话）。上课、社团活动、课后广场每类只留一个会话，一直接着用，太长时由 DSH 自己压缩。用按工作区存记忆、按工作区选人设的人格或记忆插件时选它，学校的会话才带得上她自己工作区里的人格和记忆；选了以后，学校的会话会出现在她的工作区列表里。还不知道她在哪个工作区时，先不去上课、社团和课后广场，并告诉你一次：在她的会话里亲手说一句话，或者在那个会话里打 /school bind。一个 DSH 里有几个学生、各在各的工作区时，各进各的。', when: `${NOW}：从下一步起，学校的会话换到新的地方`, kind: 'select', options: [['school', '学校自己的工作区'], ['student', '学生所在的工作区']] },
+      { key: 'studentPreset', label: '上课、社团和广场用的预设（重要）', important: true, help: '配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，照常参加，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，不用别的预设顶替她：先不去上课、社团和课后广场，正在打的这一局按规则保底打完，并告诉你一次；插件每分钟再试一次，能用了就自动接着去。\n带了几个学生：这里填的不起作用，一个预设就是一个人格，不能让几个学生共用。在面板里给每个学生单独设；没单独设的，用她绑定的会话正在用的预设。要几个学生用同一个预设，就给每个学生都单独设成它。', when: `${NOW}：从下一个新开的会话起`, kind: 'text', placeholder: '跟着主会话用的预设' },
+      { key: 'sessionPlace', label: '学校会话开在哪（重要）', important: true, help: '选「学校自己的工作区」：上课、社团活动和课后广场的会话开在插件自己的工作区里，每个学生各有一个，叫「机器人校园·插件自用（别在这里聊天）·学生名」。每个学生的上课、课后广场会话各留最近 3 个，社团留几个看「留最近几局的会话」，更早的归档（侧边栏不显示，可以找回来，不删除）。\n选「学生所在的工作区」：开在学生主会话所在的工作区（绑定的会话；没绑定就是你最近亲手聊天的那个会话）。上课、社团活动、课后广场每类只留一个会话，一直接着用，太长时由 DSH 自己压缩。用按工作区存记忆、按工作区选人设的人格或记忆插件时选它，学校的会话才带得上她自己工作区里的人格和记忆；选了以后，学校的会话会出现在她的工作区列表里。还没找到她在哪个工作区时，先开在学校自己的工作区里她单独的位置，照常参加，并告诉你一次：在她的会话里亲手说一句话，或者在那个会话里打 /school bind，从下一次活动起就改回她的工作区。一个 DSH 里有几个学生、各在各的工作区时，各进各的。', when: `${NOW}：从下一步起，学校的会话换到新的地方`, kind: 'select', options: [['school', '学校自己的工作区'], ['student', '学生所在的工作区']] },
       { key: 'userSource', label: '让只认家长消息的记忆插件也在学校里工作（重要）', important: true, help: '启用：插件送进上课、社团活动和课后广场会话的每条消息，在 DSH 里记成“用户发的”（和你亲手发消息走同一条路）。只对用户消息召回、记录的记忆插件，在学校的会话里也能召回和记录，学生在学校里也想得起自己的事。代价：这些插件会把学校送来的话当成“用户说的”记下来；每条消息开头都写着“【机器人校园 · 插件送来的话，不是你的家长说的话】”，给它们留了线索，但不保证每个插件都分得清。插件自己不会把这些消息当成你亲手发的，学校的会话也不会被当成你亲手聊天的会话。默认开着。\n关闭：之后送进学校会话的消息记成插件发的，这类记忆插件在学校的会话里不召回、也不记录，去上学的就不再完整是她本人。', when: `${NOW}：从下一条送进学校会话的消息起`, kind: 'switch', offConfirm: '关掉以后，只认你亲手发的消息的记忆插件在学校的会话里就不工作了：她在学校里想不起自己的事，学校的事也记不进她的记忆，去上学的就不再完整是她本人。确定要关吗？' },
     ],
   },
@@ -786,7 +786,7 @@ interface PanelStudent {
   nextLessonAt: number | null
   /** 家长给她单独设的几项（没有的项用全局的）；旧版插件后台没有这个字段。 */
   settings?: Record<string, unknown>
-  /** 学生本人在不在：最近一次上课、社团、广场会话各一行；closed 是关着的注入开关（标红）。 */
+  /** 学生本人在不在：最近一次上课、社团、广场会话和主会话各一行；closed 是关着的注入开关（标红）。 */
   presence?: { rows: PresenceRow[]; closed: string[]; info?: string[] } | null
 }
 
@@ -804,8 +804,18 @@ interface PresenceRow {
   closed: boolean
 }
 
+/** 给家长的一条提醒。students 是这条说的是哪几个学生（aiId）。 */
+interface PanelNotice {
+  at: number
+  reason: string
+  students: string[]
+  text: string
+}
+
 interface Overview {
   students: PanelStudent[]
+  /** 发过的提醒，新的在前；旧版插件后台没有这个字段。 */
+  notices?: PanelNotice[]
   options: { divisions: Option[]; slots: Option[]; aiTypes: Option[]; colors: Option[] }
 }
 
@@ -1080,8 +1090,8 @@ function RestButton(props: { s: PanelStudent; act: Act; busy: boolean }) {
   return s.club.restingToday ? h(Btn, { onClick: () => act('back'), disabled: busy, kind: 'primary' }, '今天接着去打牌') : h(Btn, { onClick: () => act('rest'), disabled: busy }, '今天先不去打牌')
 }
 
-function OverviewSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
-  const { s, act, busy } = props
+function OverviewSection(props: { s: PanelStudent; notices: PanelNotice[]; act: Act; busy: boolean }) {
+  const { s, notices, act, busy } = props
   const c = s.club
   return h(
     'div',
@@ -1106,18 +1116,37 @@ function OverviewSection(props: { s: PanelStudent; act: Act; busy: boolean }) {
       ),
       h(Card, { accent: 'green', title: '最近在学校的事' }, h(TextView, { student: s.aiId, what: 'today', label: '看最近的事', auto: true })),
     ),
+    h(NoticesCard, { key: `notices-${s.aiId}`, notices: notices.filter((n) => n.students.includes(s.aiId)) }),
     s.presence ? h(PresenceCard, { presence: s.presence }) : null,
   )
 }
 
-/** 学生本人在不在：最近的上课、社团、广场会话里，有没有她本人的人格、记忆和上学人设。 */
+/** 一开始只列这么多条提醒。 */
+const NOTICES_SHOWN = 3
+
+/** 插件给家长的提醒：只在这里和 /school 状态里，学生看不到。 */
+function NoticesCard(props: { notices: PanelNotice[] }) {
+  const [all, setAll] = React.useState(false)
+  const { notices } = props
+  const shown = all ? notices : notices.slice(0, NOTICES_SHOWN)
+  return h(
+    Card,
+    { title: '插件提醒', note: '只给你看，不影响她上课、打牌和去广场。同一个问题没解决以前只提醒一次。' },
+    shown.length
+      ? h('div', { className: 'sfb-stack' }, ...shown.map((n) => h('div', { key: `${n.at}-${n.reason}`, style: { overflowWrap: 'anywhere' } }, h('div', { className: 'sfb-sub' }, when(n.at)), n.text)))
+      : empty('没有提醒。'),
+    notices.length > NOTICES_SHOWN ? row(h(Btn, { onClick: () => setAll(!all) }, all ? '收起' : `展开全部 ${notices.length} 条`)) : null,
+  )
+}
+
+/** 学生本人在不在：最近的上课、社团、广场会话和主会话里，有没有核对到她本人的人格、记忆和上学人设。 */
 function PresenceCard(props: { presence: { rows: PresenceRow[]; closed: string[]; info?: string[] } }) {
   const { rows, closed, info = [] } = props.presence
   const [open, setOpen] = React.useState(null as string | null)
-  const bad = (v: string) => (v.startsWith('不在') ? { color: color.danger } : undefined)
+  const bad = (v: string) => (v.startsWith('不在') || v.startsWith('没有核对到') ? { color: color.danger } : undefined)
   return h(
     Card,
-    { title: '学生本人在不在', note: '插件开的会话里，要有她自己的人格和记忆，再加上上学人设。' },
+    { title: '学生本人在不在', note: '插件每次开会话都核对她自己的人格和记忆在不在。这是插件的判断，可能判断错；不影响她参加活动。' },
     // 学校会话开在哪个工作区、送进去的消息用什么来源
     ...info.map((t) => h('div', { key: t, className: 'sfb-sub', style: { marginBottom: 4 } }, t)),
     ...closed.map((t) => h('div', { key: t, style: { color: color.danger, fontWeight: 600, marginBottom: 6 } }, t)),
@@ -1132,7 +1161,7 @@ function PresenceCard(props: { presence: { rows: PresenceRow[]; closed: string[]
               h('div', { style: r.closed ? { color: color.danger } : undefined }, h('b', null, r.kindText), `（${when(r.at)}）用的预设：${r.preset ?? '没记下'}`),
               row(
                 h('span', { style: bad(r.real) }, `本人人格：${r.real}`),
-                h('span', null, `记忆：${r.memory}`),
+                h('span', { style: bad(r.memory) }, `本人记忆：${r.memory}`),
                 h('span', { style: bad(r.school) }, `上学人设：${r.school}`),
               ),
               r.why ? h('div', { className: 'sfb-sub' }, r.why) : null,
@@ -1143,7 +1172,7 @@ function PresenceCard(props: { presence: { rows: PresenceRow[]; closed: string[]
             ),
           ),
         )
-      : empty('还没开过上课、社团或广场的会话。'),
+      : empty('还没有核对过的会话。'),
   )
 }
 
@@ -1933,7 +1962,7 @@ function SchoolPage() {
   } else if (section === 'clubsquare') {
     body = form ? h(Card, { title: '社团及广场设置', note: whoNote(who) }, h('div', { className: 'sfb-settings' }, h(SettingsPage, { form, groups: CLUB_SQUARE_GROUPS, compact: true, who }))) : empty('这个 DSH 没有设置服务，改不了设置。')
   } else if (!s) body = data ? empty('还没有学生报名：在对话里打 /school 报名。') : null
-  else if (section === 'overview') body = h(OverviewSection, { s, act, busy })
+  else if (section === 'overview') body = h(OverviewSection, { s, notices: data?.notices ?? [], act, busy })
   else if (section === 'class') body = h(ClassSection, { s, act, busy, form, who })
   else if (section === 'club') body = h(ClubSection, { s, act, busy, form })
   else if (section === 'poetry') body = h(PoetrySection, { s, act, busy, form })

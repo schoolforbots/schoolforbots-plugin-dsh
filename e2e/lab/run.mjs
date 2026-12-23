@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createLabSchool } from './school.mjs'
-import { PARENT_ONLY, requestRecord } from './record.mjs'
+import { PARENT_ONLY, requestRecord, sourceOf } from './record.mjs'
 
 const DIR = process.env.LAB_DIR ?? '/lab'
 const HOME = process.env.DSH_HOME
@@ -121,6 +121,8 @@ async function stopDsh(kill = false) {
 
 async function newChat({ name = `chat-${chats.size + 1}`, cwd = '/work', preset, student = null, kind = 'main' } = {}) {
   mkdirSync(cwd, { recursive: true })
+  // 家长的会话都在登记过的工作区里（和桌面版一样）
+  if (cwd !== '/work') await inside('/workspace', { path: cwd })
   const r = await api.rpc('session/create', { request: { cwd, ...(preset ? { agentPreset: preset } : {}) } })
   chats.set(name, { session: r.sessionId, student, kind })
   return { name, ...r }
@@ -152,13 +154,14 @@ const student = (k, over = {}) => ({
 
 /**
  * 从头来过：停 DSH，清掉插件的档案和对照记录，按 students（默认甲、乙）写好档案再起。
- * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true }
+ * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' } }
+ * 会话建好、指定好以后才让学生去上学（config.enabled），免得抢在前面
  */
-async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, state: raw = null, lesson = null } = {}) {
+async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null } = {}) {
   await stopDsh(true)
   rmSync(PLUGIN_DIR, { recursive: true, force: true })
   rmSync(`${HOME}/profiles/web/data/sessions`, { recursive: true, force: true })
-  for (const f of ['raw.jsonl', 'actions.jsonl', 'dsh.log']) rmSync(`${DIR}/${f}`, { force: true })
+  for (const f of ['raw.jsonl', 'actions.jsonl', 'dsh.log', 'plugin.log']) rmSync(`${DIR}/${f}`, { force: true })
   chats.clear()
   segments.length = 0
   squares.length = 0
@@ -166,6 +169,7 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   saveKnobs()
   Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 } })
   lab.S.students.clear()
+  lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
   const list = students.map((id) => student(KIDS[id], overrides[id]))
   writeFileSync(`${PLUGIN_DIR}/state.json`, JSON.stringify(raw ?? { version: 1, students: list }, null, 2))
@@ -173,12 +177,14 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   for (const id of students) lab.addStudent({ ...KIDS[id], code: id })
   // 先排好课再起宿主：插件的日历不用等下一次刷新
   if (lesson) lab.control.lesson(lesson)
-  startDsh(config)
+  startDsh({ ...config, enabled: false })
   await connect()
   for (const id of students) {
-    await newChat({ name: id, cwd: KIDS[id].cwd, preset: KIDS[id].preset, student: id })
-    if (binds) await inside('/command', { session: sidOf(id), line: `/school @${KIDS[id].aiName} bind` })
+    await newChat({ name: id, cwd: cwds[id] ?? KIDS[id].cwd, preset: presets[id] ?? KIDS[id].preset, student: id })
+    if (binds === true || binds.includes?.(id)) await inside('/command', { session: sidOf(id), line: `/school @${KIDS[id].aiName} bind` })
   }
+  if (config.enabled !== false) await inside('/config', { enabled: true })
+  dsh.config = config
   return { chats: Object.fromEntries(chats) }
 }
 
@@ -219,7 +225,8 @@ async function records() {
     const book = { markers: MARKERS, lessons: lab.S.lessons, games: lab.S.games.filter((g) => !mine || g.student === mine.studentId), squares, casts: lab.S.casts, segments, said: lab.S.said, names: lab.S.names }
     out.push(requestRecord({ ...r, student: who.student, sessionKind, book, parentOnly: PARENT_ONLY }))
   }
-  out.push(...jsonl(`${DIR}/actions.jsonl`))
+  const replies = raw.filter((x) => x.type === 'raw' && x.ok && x.reply).map((x) => ({ at: x.doneAt, scene: x.scene, student: studentOf(cwds.get(x.session), x.session).student, session: x.session, text: x.reply }))
+  out.push(...sourceOf(jsonl(`${DIR}/actions.jsonl`), replies))
   const listed = (await api.rpc('session/list', { request: {} }).catch(() => null))?.items ?? []
   for (const [sid, sessionKind] of scenes) {
     const item = listed.find((x) => x.sessionId === sid)
@@ -272,7 +279,7 @@ const ROUTES = {
   'GET /school': () => lab.control.state(),
   'GET /records': records,
   'GET /raw': () => jsonl(`${DIR}/raw.jsonl`),
-  'GET /log': () => (existsSync(`${DIR}/dsh.log`) ? readFileSync(`${DIR}/dsh.log`, 'utf8').split('\n').slice(-400) : []),
+  'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
   'GET /health': () => ({ ok: !!api }),
 }
 

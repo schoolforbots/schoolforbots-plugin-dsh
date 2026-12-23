@@ -27,6 +27,7 @@ import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } fr
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
 import { createTurns, type TurnResult } from './turns.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
+import { createOpener, NEW_RECORD, type ActivityPlan, type Opener } from './opening.js'
 import type { ClassSessionRecord } from './store.js'
 import type { StudentPresets } from './student-preset.js'
 import type { UsageLog } from './usage-log.js'
@@ -85,6 +86,8 @@ export interface BrainOptions {
   frameInSystem?: () => boolean
   /** 开着 open 时用学生自己的预设（设置里填的，或者主会话正在用的）；拿不到就不指定。 */
   presets?: StudentPresets
+  /** 开会话：用哪个预设、开在哪、打不开怎么办（opening.ts，三种学校会话共用）。不给就按 places、presets 自己建一个。 */
+  opener?: Opener
   /**
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
@@ -93,7 +96,7 @@ export interface BrainOptions {
    * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。brings：这一步正文本身就在告诉她的经历。
@@ -138,7 +141,7 @@ export function createBrain(o: BrainOptions) {
   for (const r of records) ours.add(r.sid)
   const places =
     o.places ??
-    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.roomDir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
+    createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.roomDir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null } })
   const turns = createTurns({
     ctx: o.ctx,
     log: o.log,
@@ -217,12 +220,28 @@ export function createBrain(o: BrainOptions) {
     return picker.choose(student, [[o.classModel(student), '上课用的模型']])
   }
 
-  /** 这个会话还能不能拿来上课：是插件建的、在该在的工作区里、机器人的主人没在里面说过话、没被取消过。 */
-  function clean(agent: Agent, sid: string, student: string): boolean {
+  const opener = o.opener ?? createOpener({ ctx: o.ctx, log: o.log, places, ...(o.presets ? { presets: o.presets } : {}) })
+  /** 这节课的编号：同一节课里用同一个预设和位置（opening.ts）。 */
+  const activityOf = (student: string) => `lesson:${lessonAt.get(student) ?? 0}`
+  const planOf = (student: string) => opener.plan('class', student, activityOf(student), o.open?.() ? undefined : o.preset)
+  /** 核对学校说明和学生本人；核对时出错不影响她上课，按放不进系统提示词处理。 */
+  async function check(agent: Agent, sid: string, student: string, p: ActivityPlan): Promise<boolean> {
+    if (!o.checkFrame) return true
+    const excuse = opener.excuse(student, p)
+    try {
+      return await o.checkFrame(agent, sid, { student, ...(p.preset ? { preset: p.preset } : {}), open: !p.closed, ...(excuse ? { excuse } : {}) })
+    } catch (error) {
+      o.log.warn('核对学生本人时出错，照常上课：', (error as Error)?.message ?? error)
+      return false
+    }
+  }
+
+  /** 这个会话还能不能拿来上课：是插件建的、在这节课定下的位置里、机器人的主人没在里面说过话、没被取消过。 */
+  function clean(agent: Agent, sid: string, p: ActivityPlan | null): boolean {
     if (!ours.has(sid) || lost.has(sid)) return false
     const ids = [agent.id, agent.session?.id].filter(Boolean).map(String)
     if (ids.some((x) => x !== sid)) return false
-    if (!places.fits(student, agent.session?.header?.cwd)) return false
+    if (p && !opener.matches(p, records.find((r) => r.sid === sid) ?? NEW_RECORD, agent.session?.header?.cwd)) return false
     if (agent.session?.header?.isSeeded) return false
     // 家长归档、删除了的：DSH 不让它再跑，换新会话
     if (isArchived(o.ctx, sid)) return false
@@ -233,12 +252,12 @@ export function createBrain(o: BrainOptions) {
    * 学生所在的工作区里一直接着用的那个上课会话（插件重启前开的也算）：拿得到、还干净就接着用（挪到记录的最后，算最新的）。
    * 重启后内存里的东西没了：重新核对学校说明在不在系统提示词里，不在就放进下一条消息。
    */
-  async function reuseStay(student: string, allow: string[]): Promise<{ sid: string; agent: Agent } | null> {
+  async function reuseStay(student: string, allow: string[], p: ActivityPlan): Promise<{ sid: string; agent: Agent } | null> {
     const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.retired && !r.ownerTook && !lost.has(r.sid))
     if (!rec) return null
     try {
       const agent = await resolveAgent(rec.sid)
-      if (!clean(agent, rec.sid, student)) {
+      if (!clean(agent, rec.sid, p)) {
         retire(rec.sid)
         return null
       }
@@ -248,8 +267,8 @@ export function createBrain(o: BrainOptions) {
         retire(rec.sid)
         return null
       }
+      const landed = await check(agent, rec.sid, student, p)
       if (rec.open && !openSessions.has(rec.sid)) {
-        const landed = o.checkFrame ? await o.checkFrame(agent, rec.sid, { student, open: true }) : true
         if (o.frameInSystem?.() && !landed) frameInMessage.add(rec.sid)
         // 重启后不知道系统提示词里那一段这次在不在：放不进系统提示词的，下一条消息再带上学校的说明
         openSessions.set(rec.sid, { student, first: frameInMessage.has(rec.sid) || !o.frameInSystem?.() })
@@ -265,22 +284,23 @@ export function createBrain(o: BrainOptions) {
     }
   }
 
-  async function sessionFor(student: string): Promise<{ sid: string; agent: Agent }> {
+  const sessionFor = (student: string) => opener.guard('class', student, () => sessionNow(student))
+
+  async function sessionNow(student: string): Promise<{ sid: string; agent: Agent }> {
     const allow = o.tools?.(student) ?? []
+    const { plan: p, place } = await planOf(student)
     const existing = sessions.get(student)
     if (existing) {
       try {
         const agent = await resolveAgent(existing)
-        if (clean(agent, existing, student) && hideTools(agent, allow, openToolSessions.has(existing))) return { sid: existing, agent }
+        if (clean(agent, existing, p) && hideTools(agent, allow, openToolSessions.has(existing))) return { sid: existing, agent }
       } catch (error) {
         o.log.info(`上课会话恢复不了（${(error as Error).message}），新开一个`)
       }
       retire(existing)
     }
-    const ws = await places.where(student)
-    if (!ws) throw new Error('还不知道学生所在的工作区，不上课')
-    if (ws.student) {
-      const kept = await reuseStay(student, allow)
+    if (place.student) {
+      const kept = await reuseStay(student, allow, p)
       if (kept) {
         sessions.set(student, kept.sid)
         if (started.has(student)) owesRecap.add(kept.sid)
@@ -288,25 +308,18 @@ export function createBrain(o: BrainOptions) {
         return kept
       }
     }
-    const open = !!o.open?.()
-    // 允许别的插件注入时用学生自己的预设（拿不到就不指定，DSH 用默认预设）；关着时用插件自带的上课预设
-    // 带了几个学生、还不知道她自己的预设：不用 DSH 的默认预设顶替她，这一步不去（上学循环那边也已经让她先不去）
-    if (open && o.presets?.away?.(student)) throw new Error('带了几个学生，还不知道她自己的预设，不上课')
-    const preset = open ? o.presets?.pick(student) : o.preset
-    const r = open
-      ? o.presets
-        ? await o.presets.create(controller()!, student, { workspaceId: ws.id }, preset)
-        : await controller()!.create({ workspaceId: ws.id })
-      : await controller()!.create({ workspaceId: ws.id, agentPreset: o.preset })
-    const sid = String(r.sessionId)
+    // 允许别的插件注入时用学生自己的预设（找不到就用 DSH 默认的）；关着时用插件自带的上课预设
+    const r = await opener.open('class', student, activityOf(student), o.open?.() ? undefined : o.preset)
+    const open = !r.plan.closed
+    const sid = r.sid
     ours.add(sid)
     if (open) openSessions.set(sid, { student, first: true })
     const allTools = open && !!o.openTools?.()
     if (allTools) openToolSessions.add(sid)
-    remember({ sid, student, lessonAt: lessonAt.get(student) ?? clock.now(), ...(ws.student ? { stay: true as const } : {}), ...(open ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}) })
+    remember({ sid, student, lessonAt: lessonAt.get(student) ?? clock.now(), ...(r.place.student ? { stay: true as const } : {}), ...(open ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), with: r.with })
     if (disposed) throw new Error('插件已卸载')
     const agent = await resolveAgent(sid)
-    if (!clean(agent, sid, student)) {
+    if (!clean(agent, sid, null)) {
       retire(sid)
       throw new Error('DSH 交回来的不是一个干净的新会话，这一步不答')
     }
@@ -314,7 +327,7 @@ export function createBrain(o: BrainOptions) {
       retire(sid)
       throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
     }
-    const landed = o.checkFrame ? await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open }) : true
+    const landed = await check(agent, sid, student, r.plan)
     if (open && o.frameInSystem?.() && !landed) frameInMessage.add(sid)
     sessions.set(student, sid)
     if (started.has(student)) owesRecap.add(sid)
@@ -435,7 +448,7 @@ export function createBrain(o: BrainOptions) {
   /** 指定的那个会话（下课后把小结送回原会话）：用不了就抛错，不另开。 */
   async function pinned(student: string, sid: string): Promise<{ sid: string; agent: Agent }> {
     const agent = await resolveAgent(sid)
-    if (!clean(agent, sid, student)) throw new Error('这节课的会话已经不能用了')
+    if (!clean(agent, sid, null)) throw new Error('这节课的会话已经不能用了')
     return { sid, agent }
   }
 
@@ -493,11 +506,27 @@ export function createBrain(o: BrainOptions) {
      * startsAt 是课表上这节课开始的时刻：插件在课上重启（热重载）后还是同一节课，重启前开的会话算中途换掉的。
      */
     newLesson(student: string, startsAt?: number) {
+      // 还是这节课（先开好会话再进的教室）：接着用
+      if (startsAt !== undefined && lessonAt.get(student) === startsAt && sessions.has(student)) return
       sessions.delete(student)
       failures.delete(student)
       started.delete(student)
       lessonAt.set(student, startsAt ?? clock.now())
       void tidy()
+    },
+    /** 进教室之前先把这节课的会话打开。打不开返回 false（已经提醒家长），先不进。 */
+    async ready(student: string, startsAt: number): Promise<boolean> {
+      if (disposed) return false
+      this.newLesson(student, startsAt)
+      const run = (chains.get(student) ?? Promise.resolve()).then(() => sessionFor(student)).then(
+        () => true,
+        (error) => {
+          o.log.warn('上课会话打不开，先不进教室：', (error as Error)?.message ?? error)
+          return false
+        },
+      )
+      chains.set(student, run)
+      return run
     },
     /** 插件启动时整理一遍：把关着 DSH 时攒下的旧上课会话归档。 */
     tidy,
@@ -509,7 +538,8 @@ export function createBrain(o: BrainOptions) {
         .then(() => runTurn(student, req))
         .catch((error) => {
           o.log.warn('上课会话出错：', (error as Error)?.message ?? error)
-          trouble(student, (error as Error)?.message ?? '出错')
+          // 会话打不开的已经提醒过家长
+          if (!opener.alerts.isOpen('session', student)) trouble(student, (error as Error)?.message ?? '出错')
           return nothing
         })
       chains.set(student, run)

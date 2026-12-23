@@ -82,6 +82,8 @@ export interface AttendanceDeps {
    * 不能一边在教室上课，一边在别处。课上断线重连不问。
    */
   busy?: () => string | null
+  /** 进教室前先把这节课的会话真正打开：打不开返回 false，先不进，一分钟后再试。课上断线重连不问。 */
+  ready?: (lesson: LessonWindow) => Promise<boolean>
   /** 完整上课记录：每节课开始时要一个录制器，这节课结束时（下课、被断开不再回来、插件停了）调 done。不提供或返回 null 就不录。 */
   recorder?: (lesson: LessonWindow) => { tap: (dir: 'in' | 'out', frame: unknown) => void; linkEnded: (end: LinkEndInfo) => void; done: () => void } | null
   timetable?: () => TimetableOptions
@@ -100,6 +102,9 @@ export const DOOR_SPREAD_MS = 60_000
 
 /** 进教室前她还在别处（busy）：过多久再看一次。 */
 export const BUSY_RECHECK_MS = 5_000
+
+/** 她自己的会话打不开、先没进教室：过多久再试。 */
+export const SHUT_RECHECK_MS = 60_000
 
 /**
  * 这个学生周末上不上课：学校周末有自习（校历的 weekendStudy，旧服务器没有当有），而且家长没关掉她的周末自习
@@ -300,6 +305,14 @@ export class Attendance {
       this.set('waiting', `${busy}，马上进教室。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
       return BUSY_RECHECK_MS
     }
+    // 先把这节课的会话真正打开：打不开就先不进，过一会儿再试（原因只告诉家长）
+    if (this.d.ready && !(await this.d.ready(win))) {
+      if (this.stopped) return MIN
+      this.busyWin = win
+      this.set('waiting', '现在没在上课。', { nextLessonAt: win.startsAt, opensAt: win.opensAt })
+      return SHUT_RECHECK_MS
+    }
+    if (this.stopped) return MIN
     await this.attend(key, win)
     // 下课了（或者学校说了下一节的时刻）：不再算"在上课"，社团、广场马上能去。被顶替、停课这些情况 attend 里已经写了状态
     if (!this.stopped && (this.status.phase === 'in-class' || this.status.phase === 'offline')) this.set('waiting', '下课了。', { nextLessonAt: null })

@@ -54,6 +54,8 @@ export interface SquareVisit {
   seenAt?: number
   /** 她是在哪些会话里经历的：这些会话不用再告知。 */
   sids?: string[]
+  /** 宿主按它认出是同一次活动（SchoolHost.ready 的 key）。 */
+  key?: number
 }
 
 export interface SquareSummaryEntry {
