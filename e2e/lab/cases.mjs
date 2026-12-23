@@ -312,7 +312,8 @@ const comeBack = (way, last = false) => ({
   title: last ? `斗地主：插件代出一手后${way}，离开期间这一局由学校代出打完：逐手跟着结果告诉她 1 次` : `斗地主：插件代出一手后${way}，离开期间学校又代出，回来再代出一手：逐手告诉她 1 次`,
   async run(c) {
     const s = steps(c)
-    await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } })
+    // 每一手想 1 秒：来得及在她叫分以后、打完以前换条件
+    await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000 } })
     await c.post('/school/set', { turnSeconds: { bid: 9, play: 9 }, handSize: last ? 3 : 6 })
     await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
     await c.post('/knobs', { scenes: { club: 'error' } })
@@ -508,7 +509,7 @@ export const cases = [
       // 每种各发一条新广播，只看这一条
       const modes = [['empty', false], ['thinking', false], ['limit', false], ['error', false], ['tool+error', false], ['tool+empty', true], ['tool+thinking', true], ['tool+limit', true], ['tool', true], ['max-tokens', true]]
       for (const kill of [false, true]) for (const [mode, counts] of modes) {
-        const { id } = await c.post('/school/cast', { title: `灯塔第${kill ? '二' : '一'}轮通知之${mode}` })
+        const { id } = await c.post('/school/cast', { title: `灯塔第${kill ? '二' : '一'}轮通知之${mode}式` })
         // 家长自己看一眼广播：插件马上去取，看过不算告诉过她
         await command(c, 'broadcasts')
         await c.post('/knobs', { scenes: { main: mode } })
@@ -1104,7 +1105,7 @@ export const cases = [
       const s = steps(c)
       for (const again of ['ok', 'error']) for (const way of ['断线', '强制结束']) {
         const what = `${way}，回来${again === 'ok' ? '她自己出' : '又由插件代出'}`
-        await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB } })
+        await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000 } })
         await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
         await c.post('/knobs', { scenes: { club: 'error' } })
         await c.post('/school/set', { loseActs: { club: 1 }, ...UP({ club: false }) })
