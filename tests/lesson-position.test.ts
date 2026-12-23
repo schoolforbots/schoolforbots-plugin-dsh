@@ -1,6 +1,6 @@
 // 断线、重启以后接着上同一节课：写进过她会话的内容不再送，没送到的补一次；没等到确认的话绝不自动重发。
 import { describe, expect, it } from 'vitest'
-import { Classroom, type LessonPosition, type ThinkRequest } from '../src/core/classroom.js'
+import { Classroom, type ClassSettings, type LessonPosition, type ThinkRequest } from '../src/core/classroom.js'
 import type { Ack, ClassEvent, Outgoing, Welcome } from '../src/core/protocol.js'
 import type { StepReply } from '../src/core/turn.js'
 
@@ -15,6 +15,7 @@ const welcome = (sessionId = 101): Welcome => ({
 })
 const segment = (seq: number, replayed = false) => ({ type: 'class.event' as const, seq, replayed, at: '', event: { kind: 'segment', index: seq, text: `课文${seq}号。` } as ClassEvent })
 const call = (callId: number) => ({ type: 'called_on', callId, question: `问题${callId}？` }) as never
+const whisper = (lastLine: boolean) => ({ type: 'chat.incoming', conversationId: 'c1', from: { studentId: 8, displayName: '乙同学 #0008' }, text: '你好呀', round: 1, lastLine }) as never
 const tick = () => new Promise((r) => setTimeout(r, 5))
 const failed = (code: string): Ack => ({ type: 'ack', id: 'x', ok: false, error: { code, message: '' } }) as Ack
 
@@ -26,7 +27,7 @@ function school() {
     think: async (r) => (r.onReached?.('s1'), '好的'),
     ack: () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
   }
-  const start = () => {
+  const start = (settings: Partial<ClassSettings> = {}) => {
     const sent: Outgoing[] = []
     const lines: string[] = []
     const thoughts: ThinkRequest[] = []
@@ -36,9 +37,9 @@ function school() {
       onLine: (l) => lines.push(l),
       loadPosition: (id) => (disk.p?.sessionId === id ? structuredClone(disk.p) : null),
       savePosition: (p) => (disk.p = structuredClone(p)),
-      settings: { questionChance: 0, initiateChance: 0 },
+      settings: { questionChance: 0, initiateChance: 0, ...settings },
       random: () => 0.5,
-      sleep: () => new Promise(() => {}),
+      sleep: Object.keys(settings).length ? async () => {} : () => new Promise(() => {}),
     })
     return { room, sent, lines, thoughts }
   }
@@ -149,6 +150,37 @@ describe('where a lesson got to', () => {
     expect(s.texts.at(-1)).toContain('（你回答老师的点名：好的。没收到学校的确认，不确定有没有发出去，不会自动再发）')
     expect(a.lines.filter((l) => l.startsWith('你回答了'))).toEqual([])
   })
+
+  // 她在课上说话的五种方式，都没等到确认，连接没有断开
+  const ways: { name: string; type: Outgoing['type']; settings?: Partial<ClassSettings>; go: (room: Classroom) => void }[] = [
+    { name: '回答点名', type: 'answer', go: (r) => r.handle(call(1)) },
+    { name: '提问', type: 'question', settings: { questionChance: 1 }, go: (r) => r.handle(segment(1)) },
+    { name: '搭话', type: 'chat.start', settings: { initiateChance: 1 }, go: (r) => r.handle(segment(1)) },
+    { name: '回悄悄话', type: 'chat.reply', go: (r) => r.handle(whisper(false)) },
+    { name: '最后一句', type: 'chat.reply', go: (r) => r.handle(whisper(true)) },
+  ]
+  for (const way of ways) {
+    it(`says a line once and is not sure of it when no answer comes: ${way.name}`, async () => {
+      const s = school()
+      s.reply.ack = () => failed('timeout')
+      const a = s.start({ ...way.settings })
+      a.room.handle({ ...welcome(), online: [{ studentId: 8, displayName: '乙同学 #0008' }] })
+      way.go(a.room)
+      await tick()
+      expect(a.sent.map((m) => m.type)).toEqual([way.type])
+      s.reply.ack = () => ({ type: 'ack', id: 'x', ok: true, result: {} })
+      // 换一条连接以后也不再发；这件事跟着下一步告诉她一次
+      a.room.handle({ ...welcome(), online: [{ studentId: 8, displayName: '乙同学 #0008' }] })
+      a.room.handle(call(2))
+      await tick()
+      a.room.handle(call(3))
+      await tick()
+      expect(a.sent.map((m) => m.type)).toEqual([way.type, 'answer', 'answer'])
+      expect(s.texts[1]).toContain('没收到学校的确认，不确定有没有发出去，不会自动再发')
+      expect(s.count('不确定有没有发出去')).toBe(1)
+      expect(s.texts.join('\n')).not.toContain('你没有回答')
+    })
+  }
 
   it('knows after a restart that a line was on its way', async () => {
     const s = school()
