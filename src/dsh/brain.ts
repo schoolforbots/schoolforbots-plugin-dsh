@@ -28,7 +28,7 @@ import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } fr
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
 import { createTurns, type TurnResult } from './turns.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
-import { createOpener, NEW_RECORD, type ActivityPlan, type Opener } from './opening.js'
+import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type Opener } from './opening.js'
 import type { ClassSessionRecord } from './store.js'
 import type { StudentPresets } from './student-preset.js'
 import type { UsageLog } from './usage-log.js'
@@ -333,7 +333,7 @@ export function createBrain(o: BrainOptions) {
 
   /** 刚开好的会话：限好工具、核对学校说明和学生本人。做不到抛错。 */
   async function prepare(student: string, sid: string, p: ActivityPlan, allow: string[], allTools: boolean, open: boolean): Promise<{ sid: string; agent: Agent }> {
-    if (disposed) throw new Error('插件已卸载')
+    if (disposed) throw new PluginStopped()
     const agent = await resolveAgent(sid)
     if (!clean(agent, sid, null)) throw new Error('DSH 交回来的不是一个干净的新会话，这一步不答')
     if (!hideTools(agent, allow, allTools)) throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
@@ -565,6 +565,7 @@ export function createBrain(o: BrainOptions) {
       const run = prev
         .then(() => runTurn(student, req))
         .catch((error) => {
+          if (disposed) return nothing
           o.log.warn('上课会话出错：', (error as Error)?.message ?? error)
           // 会话打不开的已经提醒过家长
           if (!opener.alerts.isOpen('session', student)) trouble(student, (error as Error)?.message ?? '出错')
@@ -646,6 +647,7 @@ export function createBrain(o: BrainOptions) {
     },
     dispose() {
       disposed = true
+      opener.stop()
       turns.dispose()
     },
   }

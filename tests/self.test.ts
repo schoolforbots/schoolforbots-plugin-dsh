@@ -367,6 +367,58 @@ describe('the student herself in every school session', () => {
     })
   })
 
+  describe('when the plugin stops or reloads while a session is being opened', () => {
+    const run = {
+      class: (r: ReturnType<typeof setup>) => (r.brain.newLesson('ai1'), r.brain.think('ai1', 't', { purpose: 'answer', text: '第一步', deadline: Date.now() + 5_000 })),
+      ready: (r: ReturnType<typeof setup>) => r.brain.ready('ai1', 1),
+      club: (r: ReturnType<typeof setup>) => (r.game.mindFor('ai1').dealt(1), r.game.mindFor('ai1').turn({ gameId: 1, prompt: '出牌', deadline: Date.now() + 5_000 })),
+      seat: (r: ReturnType<typeof setup>) => r.game.mindFor('ai1').ready!(),
+      square: (r: ReturnType<typeof setup>) => r.square.mindFor('ai1').step({ prompt: '看看广场', context: '', deadline: Date.now() + 5_000 }),
+    }
+    const what = { class: '上课', ready: '进教室前', club: '打牌', seat: '入座前', square: '课后广场' }
+    /** 开会话开到一半停住：at 是停在哪一步。 */
+    function hold(at: 'create' | 'resolveAgent') {
+      const c = dsh.ctx.sessionController! as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+      const real = c[at]!.bind(c)
+      let go = (_fail: boolean) => {}
+      const gate = new Promise<boolean>((r) => (go = r))
+      let there = () => {}
+      const reached = new Promise<void>((r) => (there = r))
+      c[at] = async (...a) => {
+        there()
+        if (await gate) throw new Error('宿主正在卸载插件')
+        return real(...a)
+      }
+      // 会话开好以后不走 resolveAgent 就能拿到的，也让它走
+      if (at === 'resolveAgent') (dsh.ctx as unknown as { agents: unknown }).agents = { get: () => undefined }
+      return { reached, go }
+    }
+    for (const kind of Object.keys(run) as (keyof typeof run)[]) {
+      for (const at of ['create', 'resolveAgent'] as const) for (const fail of [false, true]) {
+        it(`${what[kind]}：停在 ${at}，之后${fail ? '宿主报错' : '照常返回'}，不提醒会话打不开`, async () => {
+          const r = setup()
+          const gate = hold(at)
+          const step = Promise.resolve(run[kind](r))
+          await gate.reached
+          for (const x of [r.brain, r.game, r.square]) x.dispose()
+          gate.go(fail)
+          await step
+          expect(notices).toEqual([])
+          expect(r.opener.alerts.isOpen('session', 'ai1')).toBe(false)
+        })
+      }
+      it(`${what[kind]}：没停插件、真的打不开，照样提醒一次`, async () => {
+        const r = setup()
+        const gate = hold('create')
+        gate.go(true)
+        await run[kind](r)
+        await run[kind](r)
+        expect(notices).toHaveLength(1)
+        expect(notices[0]).toMatch(/会话打不开.*宿主正在卸载插件/)
+      })
+    }
+  })
+
   // 以前的误报：人设在会话里，只是会话组装出来的文字和预设单独组装的不一样，就说"不在"还提醒了家长。
   // 现在看的是"注没注入"：她预设里人设开头的一小段出现在会话里就是在；找不到才是不在，并写清是哪种情况。
   describe('present means injected, not identical', () => {

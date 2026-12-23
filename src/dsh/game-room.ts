@@ -24,7 +24,7 @@ import { fence } from '../core/prompts.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
-import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
 import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
@@ -322,6 +322,7 @@ export function createGameRoom(o: GameRoomOptions) {
 
   /** 刚开好的会话：放开（限好）工具，核对学校说明和学生本人。做不到抛错。 */
   async function prepare(student: string, sid: string, p: ActivityPlan, openMode: boolean, allTools: boolean, openedAt: number): Promise<Agent> {
+    if (disposed) throw new PluginStopped()
     const agent = await agentOf(sid)
     if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
     const landed = await check(agent, sid, student, p)
@@ -693,6 +694,7 @@ export function createGameRoom(o: GameRoomOptions) {
     },
     dispose() {
       disposed = true
+      opener.stop()
       for (const t of retries) clearTimeout(t)
       turns.dispose()
     },

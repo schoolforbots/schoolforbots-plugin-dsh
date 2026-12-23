@@ -62,6 +62,13 @@ export interface OpenerOptions {
 /** 学生的会话打不开。text 是给家长的原因。 */
 export class CannotOpen extends Error {}
 
+/** 插件停了、重载了，会话开到一半不开了：不是会话打不开，不提醒家长。 */
+export class PluginStopped extends Error {
+  constructor() {
+    super('插件停了')
+  }
+}
+
 const codeOf = (error: unknown): string => {
   const e = error as { code?: unknown; rpcError?: { code?: unknown }; cause?: { code?: unknown } } | null
   return String(e?.code ?? e?.rpcError?.code ?? e?.cause?.code ?? '')
@@ -80,6 +87,7 @@ export function createOpener(o: OpenerOptions) {
   })()
   const keyOf = (kind: OpenKind, student: string) => `${student}\n${kind}`
   const nameOf = (student: string) => o.nameOf?.(student) ?? { display: student, aiName: student }
+  let stopped = false
 
   function save(): void {
     try {
@@ -166,6 +174,10 @@ export function createOpener(o: OpenerOptions) {
 
   return {
     alerts,
+    /** 插件停了、要重载了：开到一半的会话会因此失败，不算打不开。 */
+    stop(): void {
+      stopped = true
+    },
     plan,
     /** 按定下的开一个新会话。返回会话编号、实际用的计划。开不了抛 CannotOpen。 */
     async open(kind: OpenKind, student: string, activity: string, fixed?: string): Promise<{ sid: string; plan: ActivityPlan; place: Place; with: OpenedWith }> {
@@ -203,11 +215,12 @@ export function createOpener(o: OpenerOptions) {
         alerts.clear('session', student, kind)
         return r
       } catch (error) {
+        if (stopped || error instanceof PluginStopped) throw error
         const n = nameOf(student)
         alerts.raise('session', student, `「${n.display}」自己的会话打不开（${KIND_TEXT[kind]}：${whyOf(error)}），先不去；正在打的这一局按规则保底打完。插件每分钟再试一次，能打开了就自动接着去，不用重新报名。`, kind)
         throw error
       } finally {
-        o.onOpened?.()
+        if (!stopped) o.onOpened?.()
       }
     },
   }
