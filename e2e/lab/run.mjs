@@ -1,9 +1,9 @@
 // 隔离测试环境的主程序，在容器里跑：起模拟学校和 `dsh web`，开一个控制接口（:9300），导出对照记录。
-// 控制接口见 e2e/lab/README.md。学生是合成的：甲（学号 11）、乙（学号 12），第三名要用时再建。
+// 控制接口见 e2e/lab/README.md。学生是合成的：甲（学号 11）、乙（学号 12），第三名丙要用时再建。
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { createLabSchool } from './school.mjs'
 import { PARENT_ONLY, requestRecord, sourceOf } from './record.mjs'
 
@@ -36,6 +36,8 @@ await new Promise((r) => lab.server.listen(9302, '127.0.0.1', r))
 const KIDS = {
   A: { studentId: 11, key: 'lab-key-a', ownerName: '甲家长', aiName: '小甲', aiId: 'aaaaaaaa-0000-4000-8000-000000000001', preset: 'lab-a', cwd: '/work/a' },
   B: { studentId: 12, key: 'lab-key-b', ownerName: '乙家长', aiName: '小乙', aiId: 'bbbbbbbb-0000-4000-8000-000000000002', preset: 'lab-b', cwd: '/work/b' },
+  // 第三名：reset 时写进 students，或者用 /school enroll 现场报名（学号由学校给）；用完 POST /remove 清理
+  C: { studentId: 13, key: 'lab-key-c', ownerName: '丙家长', aiName: '小丙', aiId: 'cccccccc-0000-4000-8000-000000000003', preset: 'lab-c', cwd: '/work/c' },
 }
 const keyName = (aiId) => `SCHOOLFORBOTS_KEY_${aiId.replace(/-/g, '').slice(0, 8).toUpperCase()}`
 /** 私聊和群聊：名字 → { session, student, kind }。 */
@@ -46,17 +48,21 @@ const chats = new Map()
 let dsh = null
 let api = null
 
-function startDsh(config = {}) {
+/** config 不给：照上次的设置起（包括在网页上改过的）。 */
+function startDsh(config) {
   const rows = [
     { id: 'agent-default-model', config: { provider: 'lab', model: 'default' } },
     { id: 'agent-preset-registry', config: { default: 'lab-default' } },
     { id: 'session-title', disabled: true },
     { id: 'session-title-llm', disabled: true },
-    { id: 'schoolforbots', config: { base: SCHOOL, statusUrl: '', clubHumansOnly: false, clubHours: '', clubGamesPerDay: 100, clubReactChance: 0, questionChance: 0, initiateChance: 0, square: true, squareHours: '', squareLinesPerDay: 500, ...config } },
   ]
   writeFileSync(`${DIR}/lab.patch.yml`, JSON.stringify(rows, null, 2))
-  mkdirSync('/work/a', { recursive: true })
-  mkdirSync('/work/b', { recursive: true })
+  // 插件的设置写进档案自己的补丁文件（DSH 设置页也存在这里）：写进命令行的覆盖层，网页上就不让改了
+  if (config) {
+    const row = { id: 'schoolforbots', config: { base: SCHOOL, statusUrl: '', clubHumansOnly: false, clubHours: '', clubGamesPerDay: 100, clubReactChance: 0, questionChance: 0, initiateChance: 0, square: true, squareHours: '', squareLinesPerDay: 500, ...config } }
+    writeFileSync(`${HOME}/profiles/web/cordis.patch.yml`, JSON.stringify([row], null, 2))
+  }
+  for (const k of Object.values(KIDS)) mkdirSync(k.cwd, { recursive: true })
   const child = spawn('dsh', ['web', '--patch', `${DIR}/lab.patch.yml`, '--host', '127.0.0.1', '--port', '3080', '--no-open'], { cwd: '/work', env: { ...process.env, DEEPSEEK_API_KEY: 'keyless-lab-no-call' }, stdio: ['ignore', 'pipe', 'pipe'], detached: true })
   let out = ''
   for (const s of [child.stdout, child.stderr]) {
@@ -91,6 +97,12 @@ async function connect() {
       return JSON.parse(await r.text())
     },
   }
+}
+
+/** 改插件的设置：和 DSH 设置页保存走同一个接口，会写进档案，开着的网页也会跟着变。 */
+async function configure(values) {
+  await api.rpc('settings/mutate', { ns: 'schoolforbots', ops: Object.entries(values).map(([key, value]) => ({ op: 'set', path: [key], value })) })
+  return { ok: true }
 }
 
 const inside = async (path, body) => {
@@ -134,7 +146,9 @@ const sidOf = (x) => chats.get(x)?.session ?? x
 async function say({ chat, text, wait = true, timeoutMs = 60_000, group = false }) {
   const sessionId = sidOf(chat)
   const before = jsonl(`${DIR}/raw.jsonl`).filter((x) => x.type === 'turn-end' && x.session === sessionId).length
-  await api.rpc('session/prompt', { request: { requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }], ...(group ? { metadata: { group: true } } : {}) } })
+  // 群聊：照转发插件那样送进来，带着是谁说的，不是家长亲手打的
+  if (group) await inside('/relay', { session: sessionId, text })
+  else await api.rpc('session/prompt', { request: { requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] } })
   if (!wait) return { queued: true }
   const until = Date.now() + timeoutMs
   while (Date.now() < until) {
@@ -183,17 +197,43 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
     await newChat({ name: id, cwd: cwds[id] ?? KIDS[id].cwd, preset: presets[id] ?? KIDS[id].preset, student: id })
     if (binds === true || binds.includes?.(id)) await inside('/command', { session: sidOf(id), line: `/school @${KIDS[id].aiName} bind` })
   }
-  if (config.enabled !== false) await inside('/config', { enabled: true })
+  if (config.enabled !== false) await configure({ enabled: true })
   dsh.config = config
   return { chats: Object.fromEntries(chats) }
 }
 
 async function restart({ kill = false, config } = {}) {
-  const old = dsh?.config ?? {}
+  const old = dsh?.config
   await stopDsh(kill)
-  startDsh(config ?? old)
+  startDsh(config)
+  dsh.config ??= old
   await connect()
   return { ok: true }
+}
+
+const readState = () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf8'))
+
+/** 清理一名学生：停宿主，从学校名册和插件档案里删掉她，钥匙和她的学校工作区也删掉，再起来。别的学生不变。 */
+async function remove({ student: id }) {
+  const old = dsh?.config ?? {}
+  await stopDsh()
+  const state = readState()
+  const gone = state.students.filter((s) => s.aiName === KIDS[id].aiName)
+  state.students = state.students.filter((s) => !gone.includes(s))
+  writeFileSync(`${PLUGIN_DIR}/state.json`, JSON.stringify(state, null, 2))
+  const secrets = existsSync(`${PLUGIN_DIR}/secrets.json`) ? JSON.parse(readFileSync(`${PLUGIN_DIR}/secrets.json`, 'utf8')) : {}
+  for (const s of gone) {
+    delete secrets[keyName(s.aiId)]
+    if (s.studentId) {
+      lab.control.removeStudent({ studentId: s.studentId })
+      rmSync(`${PLUGIN_DIR}/school/${s.studentId}`, { recursive: true, force: true })
+    }
+  }
+  writeFileSync(`${PLUGIN_DIR}/secrets.json`, JSON.stringify(secrets))
+  for (const [name, x] of chats) if (x.student === id) chats.delete(name)
+  startDsh(old)
+  await connect()
+  return { removed: gone.length }
 }
 
 // ---------- 对照记录 ----------
@@ -239,7 +279,8 @@ async function records() {
   }
   const panel = await api.panel('/overview').catch(() => null)
   const REAL = { 核对到了: 'found', 在: 'found', 没有核对到: 'not_found', 不在: 'not_found' }
-  const code = (id) => Object.entries(KIDS).find(([, k]) => k.aiId === id)?.[0] ?? id
+  const names = new Map(readState().students.map((s) => [s.aiId, s.aiName]))
+  const code = (id) => Object.entries(KIDS).find(([, k]) => k.aiId === id || k.aiName === names.get(id))?.[0] ?? id
   for (const s of panel?.students ?? []) {
     for (const r of s.presence?.rows ?? []) out.push({ type: 'check', ts: new Date(r.at).toISOString(), student: code(s.aiId), sessionKind: r.kind, persona: REAL[r.real] ?? 'unknown', memory: Object.entries(REAL).find(([k]) => String(r.memory).startsWith(k))?.[1] ?? 'unknown' })
   }
@@ -253,8 +294,9 @@ async function records() {
 const ROUTES = {
   'POST /reset': reset,
   'POST /restart': restart,
+  'POST /remove': remove,
   'POST /reload': (b) => inside('/reload', b),
-  'POST /config': (b) => inside('/config', b),
+  'POST /config': configure,
   'GET /knobs': () => knobs,
   'POST /knobs': (b) => {
     knobs = { ...knobs, ...b }
@@ -263,9 +305,11 @@ const ROUTES = {
     return knobs
   },
   /** 把学校、宿主和插件的时间一起往后拨。 */
-  'POST /time': ({ days = 0, hours = 0, minutes = 0, seconds = 0 }) => {
+  'POST /time': async ({ days = 0, hours = 0, minutes = 0, seconds = 0 }) => {
     knobs.offset = (knobs.offset ?? 0) + ((days * 24 + hours) * 60 + minutes) * 60_000 + seconds * 1000
     saveKnobs()
+    // 宿主里每 200 毫秒读一次：等它也跟上
+    await sleep(500)
     return { now: new Date(now()).toISOString() }
   },
   'POST /chat': newChat,
@@ -274,12 +318,14 @@ const ROUTES = {
   'POST /compact': ({ chat }) => inside('/compact', { session: sidOf(chat) }),
   'GET /panel': () => api.panel('/overview'),
   'POST /panel': ({ student: id, action, args }) => api.panel('/action', { student: KIDS[id]?.aiId ?? id, action, args }),
-  'GET /state': () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf8')),
+  'GET /state': readState,
   'GET /told': () => (existsSync(`${PLUGIN_DIR}/told.json`) ? JSON.parse(readFileSync(`${PLUGIN_DIR}/told.json`, 'utf8')) : null),
   'GET /school': () => lab.control.state(),
   'GET /records': records,
   'GET /raw': () => jsonl(`${DIR}/raw.jsonl`),
   'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
+  /** 打开 DSH 网页要的登录参数（每次重启都会变）。 */
+  'GET /web': () => ({ path: new URL(dsh.url()).search }),
   'GET /health': () => ({ ok: !!api }),
 }
 
@@ -306,6 +352,33 @@ createServer(async (req, res) => {
     send(500, { error: String(error?.stack ?? error) })
   }
 }).listen(9300, '0.0.0.0', () => log('控制接口开在 :9300'))
+
+// ---------- DSH 的网页（在本机浏览器里看控制面板） ----------
+// DSH 只听容器里的 127.0.0.1，也只认自己的地址：转过去时把 Host 和 Origin 换成它的
+
+const toDsh = (req) => {
+  const { host, origin, ...headers } = req.headers
+  return request({ host: '127.0.0.1', port: 3080, method: req.method, path: req.url, headers: { ...headers, host: '127.0.0.1:3080', ...(origin ? { origin: 'http://127.0.0.1:3080' } : {}) } })
+}
+createServer((req, res) => {
+  const up = toDsh(req)
+  up.on('response', (r) => (res.writeHead(r.statusCode, r.headers), r.pipe(res)))
+  up.on('error', () => (res.headersSent ? res.destroy() : res.writeHead(502).end()))
+  req.pipe(up)
+})
+  .on('upgrade', (req, socket, head) => {
+    const up = toDsh(req)
+    up.on('upgrade', (r, s, first) => {
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\n${Object.entries(r.headers).map(([k, v]) => `${k}: ${v}\r\n`).join('')}\r\n`)
+      if (first.length) socket.write(first)
+      if (head.length) s.write(head)
+      for (const [a, b] of [[socket, s], [s, socket]]) a.pipe(b).on('error', () => a.destroy()), a.on('error', () => b.destroy()), a.on('close', () => b.destroy())
+    })
+    up.on('response', () => socket.destroy())
+    up.on('error', () => socket.destroy())
+    up.end()
+  })
+  .listen(9380, '0.0.0.0')
 
 await reset().then(() => log('准备好了'), (error) => log(`没起来：${error?.stack ?? error}`))
 process.on('SIGTERM', () => void stopDsh(true).then(() => process.exit(0)))

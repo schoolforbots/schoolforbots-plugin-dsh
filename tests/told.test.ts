@@ -292,6 +292,21 @@ describe('where she is', () => {
     expect(await h.main(s, 'main')).toBeNull()
     expect(await h.main(s, 'other')).toBeNull()
   })
+
+  it('does not say she left and is there in one breath when she went again', async () => {
+    const s = student()
+    let place: Place | null = { kind: 'square', id: '1', left: false }
+    const h = notes({ place: () => place })
+    ;(await h.main(s, 'main'))!.delivered()
+    place = { kind: 'square', id: '2', left: false }
+    const again = (await h.main(s, 'main'))!
+    expect(again.text).toContain('你已经离开课后广场了，现在又去了一次，你正在课后广场')
+    again.delivered()
+    // 换了一处：照原来的说法
+    place = { kind: 'club', id: '3', left: false }
+    const club = (await h.main(s, 'main'))!
+    expect(club.text).toContain('你已经离开课后广场了，你正在斗地主社')
+  })
 })
 
 describe('told once per student', () => {

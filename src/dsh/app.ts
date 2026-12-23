@@ -2,6 +2,7 @@
 // 规矩都在 core/school.ts 里；这里只管 DSH 的形状：会话编号怎么拿、工具和命令长什么样。
 import type { SessionHistory } from '../core/notes.js'
 import type { Alerts } from '../core/alerts.js'
+import { NOTE_CLOSED_TEXT, type Switches } from '../core/switches.js'
 import type { ToldStore } from '../core/told.js'
 import type { NoteSource } from './note.js'
 import { writeFileSync } from 'node:fs'
@@ -115,6 +116,8 @@ export interface AppDeps {
   presence?: Presence
   /** 给家长的提醒，按原因去重（core/alerts.ts）。 */
   alerts?: Alerts
+  /** 关掉要家长再确认一次的开关（core/switches.ts）。 */
+  switches?: Switches
   /** 学校会话开在哪、消息用什么来源：状态和面板里各写一行。 */
   where?: { describe(student: string): string[] }
   /** 斗地主社的对局记录（club-games.jsonl）。 */
@@ -154,6 +157,7 @@ export function rescueKey(dir: string, studentId: number | null, key: string): s
 const sessionOf = (agent:{ id?: string; session?: { id?: string } } | undefined) => String(agent?.session?.id ?? agent?.id ?? '')
 
 export function createApp(d: AppDeps) {
+  const noteClosed = () => d.switches?.state('statusNote') === 'off'
   const school = new School(
     {
       think: (student, title, req) => d.brain.think(student, title, req),
@@ -180,20 +184,20 @@ export function createApp(d: AppDeps) {
             : d.gameRoom?.mindFor(student).ready?.() ?? Promise.resolve(false),
       ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind) } : {}),
       ...(d.alerts ? { alerts: d.alerts } : {}),
-      // 预设、工作区、记忆插件的情况只给家长看
-      ...(d.presets || d.where
-        ? { parentLines: (student: string) => [...(d.where ? d.where.describe(student) : []), ...(d.presets ? [d.presets.describe(student)] : [])] }
-        : {}),
-      // "学生本人在不在"的核对结果只给家长看（学生用 school_status 查时没有）
-      ...(d.presence
-        ? { parentStatusLines: (student: string) => d.presence!.summary(student) }
-        : {}),
+      ...(d.switches ? { switches: d.switches } : {}),
+      // 预设、工作区、记忆插件的情况，"学生本人在不在"的核对结果，关掉了的开关：只给家长看（学生用 school_status 查时没有）
+      parentLines: (student: string) => [
+        ...(d.where ? d.where.describe(student) : []),
+        ...(d.presets ? [d.presets.describe(student)] : []),
+        ...(d.presence ? d.presence.summary(student) : []),
+        ...(noteClosed() ? [`注意：${NOTE_CLOSED_TEXT}`] : []),
+      ],
       ...(d.presence
         ? {
             presence: (student: string) => {
               return {
                 rows: d.presence!.rows(student),
-                closed: d.presence!.closedKinds().map((k) => CLOSED_TEXT[k]),
+                closed: [...d.presence!.closedKinds().map((k) => CLOSED_TEXT[k]), ...(noteClosed() ? [NOTE_CLOSED_TEXT] : [])],
                 info: d.where ? d.where.describe(student) : [],
               }
             },

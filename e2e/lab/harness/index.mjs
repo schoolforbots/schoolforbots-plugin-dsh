@@ -249,6 +249,7 @@ export function apply(ctx) {
     const path = ctx.workspaceRegistry.list().find((w) => w.id === req?.workspaceId)?.path ?? ''
     const student = /[\\/]school[\\/](\d+)$/.exec(path)?.[1] ?? null
     if (student && (k.broken === true || k.broken?.includes?.(student))) throw Object.assign(new Error('测试环境让会话打不开'), { code: 'lab/broken' })
+    if (student && k.badPresets?.includes(req.agentPreset)) throw Object.assign(new Error(`Invalid agent preset: ${req.agentPreset}`), { code: 'agent-preset/invalid' })
     if (student && req.agentPreset === 'lab-a-local') throw Object.assign(new Error('Unknown agent preset: lab-a-local'), { code: 'agent-preset/not-found' })
     return create(req, ...rest)
   }
@@ -294,17 +295,17 @@ export function apply(ctx) {
         const r = await ctx.commands.execute(agent, b.line, [], new AbortController().signal)
         return send(200, r)
       }
+      if (req.url === '/relay') {
+        const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
+        agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `群友：${b.text}` }], source: { kind: 'user', plugin: 'lab-relay', principal: { id: 'group-member' } } })
+        return send(200, { ok: true })
+      }
       if (req.url === '/reload') {
         const e = entryOf('schoolforbots')
         if (!e) return send(404, { error: '找不到插件' })
         await e.update({ ...e.options, disabled: true })
         await new Promise((r) => setTimeout(r, b.pauseMs ?? 500))
         await e.update({ ...e.options, disabled: false })
-        return send(200, { ok: true })
-      }
-      if (req.url === '/config') {
-        const e = entryOf('schoolforbots')
-        await e.update({ ...e.options, config: { ...e.options.config, ...b } })
         return send(200, { ok: true })
       }
       if (req.url === '/workspace') {

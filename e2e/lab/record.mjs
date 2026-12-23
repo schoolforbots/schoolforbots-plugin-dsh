@@ -66,12 +66,22 @@ export function outcomeOf(game) {
 }
 
 /**
- * 合成一行的牌局逐局对上学校的战绩。line 形如“12 月 20 日打了 4 局斗地主（……）：19:02 赢、19:20 输”。
+ * 告知里的牌局（单独一行的、合成一行的）逐局对上学校的战绩。合成的line 形如“12 月 20 日打了 4 局斗地主（……）：19:02 赢、19:20 输”。
  * 返回每一局一项 { at, outcome, matched }：对不上、或者同一局对上两次的，matched 是 null。
  */
 export function matchDaily(text, games) {
   const out = []
   const used = new Set()
+  // 只有一局时写的一行：“12 月 20 日 19:02 打完一局斗地主（……）：你当地主，赢了……”
+  for (const m of String(text).matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*(\d{2}):(\d{2}) 打完一局斗地主[^\n]*?(赢|输|作废)/g)) {
+    const want = Number(m[3]) * 60 + Number(m[4])
+    const hit = games.find((x) => {
+      const b = bj(Date.parse(x.endedAt))
+      return b.month === Number(m[1]) && b.day === Number(m[2]) && Math.abs(Number(b.hhmm.slice(0, 2)) * 60 + Number(b.hhmm.slice(3)) - want) <= 1 && outcomeOf(x) === m[5] && !used.has(x.gameId)
+    })
+    if (hit) used.add(hit.gameId)
+    out.push({ at: `${m[1]}-${m[2]} ${m[3]}:${m[4]}`, outcome: m[5], matched: hit ? hit.gameId : null })
+  }
   for (const m of String(text).matchAll(/(\d{1,2})\s*月\s*(\d{1,2})\s*日(?:又)?打了[^：\n]*：([^\n]+)/g)) {
     for (const g of m[3].matchAll(/(\d{2}):(\d{2})\s*(赢|输|作废)/g)) {
       const want = Number(g[1]) * 60 + Number(g[2])

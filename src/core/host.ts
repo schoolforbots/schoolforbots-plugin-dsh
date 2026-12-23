@@ -8,6 +8,7 @@
 //   - School.noteFor(session)：机器人的主人亲手开口时，把返回的备注附进这一轮（标明不是机器人的主人说的话）；校园记忆关着时总是 null；
 //   - School.classPrompt()：上课会话的系统提示词（AI 的人设加"在学校"的说明）。
 import type { Alerts } from './alerts.js'
+import type { Switches } from './switches.js'
 import type { GameMind } from './game-mind.js'
 import type { SessionHistory } from './notes.js'
 import type { SquareChatRecord, SquareMind } from './square-chat.js'
@@ -46,6 +47,8 @@ export interface SchoolHost {
   parentLines?(student: string): string[]
   /** 给家长的提醒，按原因去重（alerts.ts）：状态里列出还没恢复的，面板列出发过的。只给家长看。不提供就没有。 */
   alerts?: Pick<Alerts, 'of' | 'sent' | 'forget'>
+  /** 关掉要家长再确认一次的开关（switches.ts）；不提供就没有。 */
+  switches?: Pick<Switches, 'list' | 'confirm'>
   /**
    * 进教室、进广场、坐上牌桌之前：把这一次活动要用的会话真正打开。打不开返回 false（宿主自己提醒家长），先不进场，过一会儿再试。
    * key 是这一次活动的编号：上课是这节课开始的时刻，广场是这一次活动第一次进去之前的时刻（断线重进还是同一个）。不提供就当能打开。

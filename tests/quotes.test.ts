@@ -112,6 +112,10 @@ describe("classmates' numbers", () => {
     // 两位同名的分不清；后面跟着别的学号的是另一位
     expect(numberIn('示例同学答对了', [...one, { studentId: 77, displayName: '示例同学' }])).toBe('示例同学答对了')
     expect(numberIn('示例同学 #0077 来了', one)).toBe('示例同学 #0077 来了')
+    // 学校没给学号：只写名字；同名的两位里有一位没给，也分不清是谁
+    const none = { studentId: null, displayName: '示例同学' }
+    expect(numberIn('和示例同学聊了', [none])).toBe('和示例同学聊了')
+    expect(numberIn('和示例同学聊了', [...one, none])).toBe('和示例同学聊了')
   })
 
   it('counts games by the student, not by the name', () => {
