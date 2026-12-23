@@ -1140,6 +1140,13 @@ export class School {
     return this.clubRunners.get(s.aiId)?.status ?? null
   }
 
+  /** 按家长的开关，她现在参加不参加这种活动。 */
+  attends(aiId: string, kind: 'class' | 'club' | 'square'): boolean {
+    const s = this.students.find((x) => x.aiId === aiId)
+    if (!s || !this.cfg.enabled || !s.enabled || s.studentId === null) return false
+    return kind === 'class' || (kind === 'club' ? s.club.enabled : !!this.cfg.square)
+  }
+
   /** 按档案开关上学循环：开着、报完名的学生去上学，别的停下。 */
   sync(): void {
     if (this.disposed) return
@@ -1148,12 +1155,11 @@ export class School {
       this.beatTimer.unref?.()
     }
     for (const s of this.students) {
-      const want = this.cfg.enabled && s.enabled && s.studentId !== null
-      if (want) this.startRunner(s)
+      if (this.attends(s.aiId, 'class')) this.startRunner(s)
       else this.stopRunner(s.aiId)
-      if (want && s.club.enabled && this.canPlay()) this.startClubRunner(s)
+      if (this.attends(s.aiId, 'club') && this.canPlay()) this.startClubRunner(s)
       else this.stopClubRunner(s.aiId)
-      if (want && this.cfg.square && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
+      if (this.attends(s.aiId, 'square') && typeof this.host.squareMind === 'function') this.startSquareRunner(s)
       else this.stopSquareRunner(s.aiId)
       if (!this.cfg.square && s.studentId !== null) this.squareOffAtSchool(s)
     }

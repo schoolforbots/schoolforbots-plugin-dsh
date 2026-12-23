@@ -2,6 +2,7 @@
 //
 // 只给家长看：/school 状态、面板。不进学生的任何会话、工具返回和备注。
 // - 按学生记的：人格、记忆、找不到预设、找不到工作区、会话打不开、两份记忆。raise 提醒，clear 恢复。
+//   会话打不开的另外记着是哪几种活动（about）：都恢复了、或者她不再参加了，才算恢复。
 // - 所有学生共用的一项设置：raiseAll 只提醒一次，列给每个学生；clearAll 恢复。
 // - 按共用的那几个学生合成一组记的：可能共用预设、可能共用记忆。share 每次给出现在判断出来的全部分组：
 //   有新的学生加进一组才再提醒一次，有人退出不提醒；一直没再判断出来满 SETTLE_MS 才算恢复（刚启动时别的插件还没加载完，不能马上清掉）。
@@ -22,6 +23,8 @@ export interface Alert {
 interface OpenAlert extends Alert {
   /** 共用的：每个学生最近一次还这样判断的时刻。 */
   seen?: Record<string, number>
+  /** 分活动的：哪几种还没恢复，各是什么说法。 */
+  about?: Record<string, string>
 }
 
 export interface AlertState {
@@ -41,11 +44,13 @@ const KEEP_SENT = 50
 
 export interface Alerts {
   /** 提醒一次；这个原因已经提醒过、还没恢复的不再提醒（只把说法换成最新的）。返回这次有没有提醒。 */
-  raise(reason: AlertReason, student: string, text: string): boolean
+  raise(reason: AlertReason, student: string, text: string, about?: string): boolean
   /** 几个原因合成一条提醒：都提醒过的不再提醒。 */
   raiseTogether(reasons: AlertReason[], student: string, text: string): boolean
-  /** 恢复正常了。 */
-  clear(reason: AlertReason, student: string): void
+  /** 恢复正常了。写了 about 的只是这一种恢复了，别的还没恢复就接着留着。 */
+  clear(reason: AlertReason, student: string, about?: string): void
+  /** 分活动的：她不再参加的那几种不用再等它恢复。 */
+  keepOnly(reason: AlertReason, still: (student: string, about: string) => boolean): void
   isOpen(reason: AlertReason, student: string): boolean
   /** 几个学生共用的一项设置：合成一条，恢复以前只提醒一次（后来报名的学生只加进这一条）。返回这次有没有提醒。 */
   raiseAll(reason: AlertReason, students: string[], text: string): boolean
@@ -96,14 +101,42 @@ export function createAlerts(o: { store?: AlertStore; now?: () => number; onSend
     return fresh.length > 0
   }
 
+  /** 去掉这几种；一种都不剩就算恢复。旧存档没记是哪几种的，恢复一种就算恢复。 */
+  function settle(a: OpenAlert, gone: string[]): void {
+    const left = Object.entries(a.about ?? {}).filter(([k]) => !gone.includes(k))
+    if (left.length) {
+      a.about = Object.fromEntries(left)
+      a.text = left.at(-1)![1]
+    } else state.open = state.open.filter((x) => x !== a)
+    save()
+  }
+
   return {
-    raise: (reason, student, text) => raiseTogether([reason], student, text),
+    raise(reason, student, text, about) {
+      const sent = raiseTogether([reason], student, text)
+      const a = find(reason, student)
+      if (a && about !== undefined && a.about?.[about] !== text) {
+        const { [about]: _, ...rest } = a.about ?? {}
+        a.about = { ...rest, [about]: text }
+        save()
+      }
+      return sent
+    },
     raiseTogether,
-    clear(reason, student) {
+    clear(reason, student, about) {
       const a = find(reason, student)
       if (!a) return
-      state.open = state.open.filter((x) => x !== a)
-      save()
+      if (about === undefined) {
+        state.open = state.open.filter((x) => x !== a)
+        save()
+      } else if (!a.about || about in a.about) settle(a, [about])
+    },
+    keepOnly(reason, still) {
+      for (const a of [...state.open]) {
+        if (a.reason !== reason || !a.about) continue
+        const gone = Object.keys(a.about).filter((k) => !a.students.some((s) => still(s, k)))
+        if (gone.length) settle(a, gone)
+      }
     },
     isOpen: (reason, student) => !!find(reason, student),
     raiseAll(reason, students, text) {

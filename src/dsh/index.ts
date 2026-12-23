@@ -303,7 +303,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     },
     onOpened: () => watch?.review(),
   })
-  watch = createWatch({ ctx, log, alerts, presets, places, opener, students: () => store.state.students.filter((x) => x.studentId !== null).map((x) => x.aiId), nameOf: nameFor })
+  watch = createWatch({ ctx, log, alerts, presets, places, opener, students: () => store.state.students.filter((x) => x.studentId !== null).map((x) => x.aiId), nameOf: nameFor, attends: (student, kind) => app?.school.attends(student, kind) ?? true })
   // 设置「让只认家长消息的记忆插件也在学校里工作」：送进上课、牌局、广场会话的消息用 user 来源
   const asUser = () => !!config.userSource
   const nameOf = (aiId: string) => store.state.students.find((x) => x.aiId === aiId)?.aiName ?? ''

@@ -411,4 +411,21 @@ describe('a preset that cannot be used where the school sessions open', () => {
     await expect(go(opener, 'a')).rejects.toThrow('磁盘满了')
     expect(notices).toEqual([expect.stringMatching(/会话打不开.*磁盘满了/)])
   })
+
+  it.each([false, true])('reminds again about a session that cannot be opened only after that same activity worked again (restart in between: %s)', async (restart) => {
+    const kept = keep()
+    const notices: string[] = []
+    const start = () => testOpener({ ctx: dsh.ctx, log, dir, kept, onAlert: (a) => void notices.push(a.text) })
+    let opener = start()
+    const bad = () => opener.guard('class', 'a', () => Promise.reject(new Error('打不开'))).catch(() => {})
+    await bad()
+    if (restart) opener = start()
+    await opener.guard('square', 'a', async () => {})
+    await bad()
+    expect(notices).toHaveLength(1)
+    if (restart) opener = start()
+    await opener.guard('class', 'a', async () => {})
+    await bad()
+    expect(notices).toHaveLength(2)
+  })
 })
