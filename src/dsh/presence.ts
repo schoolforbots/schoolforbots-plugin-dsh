@@ -288,6 +288,8 @@ export function createPresence(o: PresenceOptions) {
         ownPresets: o.ownPresets(),
         studentPreset: o.studentPreset?.(info.student) ?? null,
         borrowed: info.excuse === 'borrowed',
+        // 没指定预设、又是退到默认的：默认预设不能当成她自己的
+        fallback: info.excuse === 'default' && !info.preset,
       })
       const checked = o.schoolPersona(info.student)
       const check = await look()

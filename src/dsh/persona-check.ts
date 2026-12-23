@@ -16,6 +16,7 @@
 //   或者用了她的预设但人设那一段不见了、被换成 DSH 自带的、被改成别的），方便家长反馈时排查。
 // - 查不出（不提醒，原因写给家长）：不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样）；读不到。
 // 会话用的是哪个预设不决定结果：她的人格也可能是别的插件注入的。
+// 找不到她的预设、这次用 DSH 默认预设的，不能拿默认预设和它自己比：里面的人设是不是她的，插件分不出来，只能写查不出。
 import { service, type Agent, type DshContext } from './host.js'
 import { DSH_STANDARD_PRESET, SCHOOL_FRAME_SECTION } from './student-preset.js'
 
@@ -162,6 +163,8 @@ export interface PresenceInput {
   ownPresets?: string[]
   /** 会话正用着别的学生的预设：核对到的可能是别人的，人格只能写查不出。 */
   borrowed?: boolean
+  /** 没找到她自己的预设，这次用的是 DSH 默认的预设：会话用的预设不能当成她自己的。 */
+  fallback?: boolean
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
   studentPreset?: string | null
 }
@@ -218,7 +221,7 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   const own = i.ownPresets ?? []
   const isStudents = (id: string | null | undefined): id is string => !!id && id !== DSH_STANDARD_PRESET && !own.includes(id)
   // 她自己的预设：设置里填的、她自己的会话用的（studentPreset）；没有就看这个会话要的、用的
-  const ref = [i.studentPreset, i.requested, preset].find(isStudents) ?? null
+  const ref = [i.studentPreset, i.requested, i.fallback ? null : preset].find(isStudents) ?? null
 
   let real: RealPersona
   if (!session || prompt === null) {
@@ -227,6 +230,9 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   } else if (i.borrowed) {
     real = 'unknown'
     why.push('这个会话用的是别的学生的预设，分不出人格是谁的')
+  } else if (!ref && i.fallback) {
+    real = 'unknown'
+    why.push(`没有找到学生自己的预设，这次用的是 DSH 默认的预设${preset ? `「${preset}」` : ''}，分不出里面的人设是不是她的，查不出；请在面板里看系统提示词`)
   } else if (!ref) {
     real = 'unknown'
     why.push('不知道学生自己的预设是哪个（设置「上课、社团和广场用的预设」没填，也没见过她自己的会话用的预设），不知道她的人设长什么样，查不出；请在面板里看系统提示词')
