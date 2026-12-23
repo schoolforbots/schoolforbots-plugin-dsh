@@ -56,4 +56,4 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 ## 对照记录
 
-每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`action` 的 `source` 按她自己会话里刚给的回答对：对得上是 `self`（带上会话编号），对不上是 `fallback`（插件按规则代出或回绝），学校代出是 `school`；进场、入座这些写 `null`。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。
+每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`action` 的 `source` 按她自己会话里刚给的回答对：对得上是 `self`（带上会话编号），对不上是 `fallback`（插件按规则代出或回绝），学校代出是 `school`；进场、入座这些写 `null`。`from` 是这个动作对应的那次模型请求 `{ session, turn, request }`，和 `model_request` 里的同值，不是她本人做的写 `null`；`action` 自己的 `turn` 是牌局的第几手。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。

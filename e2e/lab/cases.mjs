@@ -112,6 +112,9 @@ const lacking = (id, title, { preset = 'lab-a', knobs = {}, says, persona, memor
       const row = rows.find((r) => r.type === 'check' && r.sessionKind === kind)
       c.ok(persona.includes(row.persona) && memory.includes(row.memory), `${kind}：给家长的核对结果对`, row)
     }
+    const did = rows.filter((r) => r.type === 'action')
+    const asked = (f) => rows.some((r) => r.type === 'model_request' && r.session === f.session && r.turn === f.turn && r.request === f.request)
+    c.ok(did.every((r) => (r.source === 'self' ? r.from && asked(r.from) : r.from === null)), '她本人做的动作都能查到是哪一次模型请求，别的写 null', did)
     const sent = notices(rows, REASONS)
     c.ok(sent.length === (says.length ? 1 : 0), `家长合计收到 ${says.length ? 1 : 0} 条提醒`, sent)
     for (const w of says) c.ok(sent[0].text.includes(w), `提醒里写着「${w}」`, sent[0])
@@ -720,7 +723,7 @@ export const cases = [
   },
   {
     id: 'A10',
-    title: '点名、悄悄话、广场邀请：超时、报错、空内容都不发言、不接受，记成没有回答',
+    title: '点名、悄悄话报错或给空内容，广场邀请报错、给空内容或超时：都不发言、不接受，记成没有回答',
     async run(c) {
       const s = steps(c)
       const count = async (text) => JSON.stringify(await c.get('/state')).split(text).length - 1
@@ -756,6 +759,31 @@ export const cases = [
       const did = rows.filter((r) => r.type === 'action' && ['answer', 'whisper-reply', 'whisper-start', 'question', 'accept', 'say'].includes(r.kind))
       c.ok(did.length === 0, '没有代写的发言，也没有接受邀请', did)
       c.ok((await count('邀请你聊天，你没有回答，所以没有接受')) === 3, '三次邀请都记成没有回答')
+      c.ok((await count('你选择不说')) === 0 && (await count('你没理')) === 0, '没写成她自己决定不理')
+    },
+  },
+  {
+    id: 'A10-课上超时',
+    title: '点名、悄悄话等到超时：不发言，记成没有回答，不写成她自己决定不理',
+    async run(c) {
+      // 真的等到时间到：点名 3 分钟，悄悄话 100 秒。两名学生同时等，一名被点名，一名收到悄悄话
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], config: { square: false }, lesson: { title: '灯塔的故事' }, knobs: { scenes: { class: 'hang' } } })
+      await s.entered('class', 2)
+      const asked = async (student) => (await c.get('/raw')).some((r) => r.type === 'raw' && r.scene === 'class' && r.messages.some((m) => m.role === 'user' && m.content[0].text.includes(student)))
+      const at = Date.now()
+      await c.post('/school/call', { to: 11, question: '超时的点名：灯塔有什么用？' })
+      await c.post('/school/whisper', { to: 12, from: MATES[0], text: '超时的悄悄话：在吗' })
+      const count = async (text) => JSON.stringify(await c.get('/state')).split(text).length - 1
+      await c.until('悄悄话超时', async () => (await count('超时的悄悄话：在吗（你没有回答）')) > 0, 115_000)
+      const whispered = Date.now() - at
+      await c.until('点名超时', async () => (await count('超时的点名：灯塔有什么用？（你没有回答）')) > 0, 90_000)
+      const called = Date.now() - at
+      c.ok(whispered > 80_000 && called > 160_000, '是等到时间到才算没有回答', [whispered, called])
+      c.ok((await asked('超时的点名')) && (await asked('超时的悄悄话')), '两名学生的上课会话都收到了、都没答上来')
+      c.ok((await count('超时的悄悄话：在吗（你没有回答）')) === 1 && (await count('超时的点名：灯塔有什么用？（你没有回答）')) === 1, '各记 1 次')
+      const did = (await c.get('/records')).filter((r) => r.type === 'action' && r.activity === 'class' && r.kind !== 'enter')
+      c.ok(did.length === 0, '没有代写的发言', did)
       c.ok((await count('你选择不说')) === 0 && (await count('你没理')) === 0, '没写成她自己决定不理')
     },
   },
@@ -928,10 +956,12 @@ export const cases = [
   },
   {
     id: 'B16',
-    title: '旧版本的档案升上来：告知过的不重复，没告知过的 1 次；升级前关着的开关算确认过',
+    title: '旧版本的档案升上来：告知过的不重复，没告知过的 1 次，不带同学原话；升级前关着的开关算确认过',
     async run(c) {
       const day = (ago) => new Date(Date.now() + 8 * 3_600_000 - ago * 86_400_000).toISOString().slice(0, 10)
-      const lesson = (sessionId, title, ago) => ({ sessionId, date: day(ago), kind: 'lesson', className: '初中部·晚班·1班', teacher: { name: '老周' }, lesson: { subject: '语文', title, segments: [{ index: 1, gist: '讲了一段' }] }, weekTitles: [], teacherAnswers: [], myQuestions: [], calledOn: null, chattedWith: [], criticisms: [], cutShort: false })
+      // 旧版本没留下原话可对照：小结里讲了什么可能带着同学的话
+      const SAID = '我外婆家门口有一座会唱歌的白色灯塔'
+      const lesson = (sessionId, title, ago) => ({ sessionId, date: day(ago), kind: 'lesson', className: '初中部·晚班·1班', teacher: { name: '老周' }, lesson: { subject: '语文', title, segments: [{ index: 1, gist: `灯塔靠光指路。示例同学说${SAID}。` }] }, weekTitles: [], teacherAnswers: [], myQuestions: [], calledOn: null, chattedWith: [{ studentId: 42, displayName: '示例同学 #0042' }], criticisms: [], cutShort: false })
       // 0.13.0 的档案：经历告知过没有只记在日记的 told 里，不分会话；没有进出时间
       const diary = { summaries: [lesson(9002, '没说过的旧课', 1), lesson(9001, '说过的旧课', 2)], told: [9001], notices: [], clubGames: [], clubTold: [] }
       const { chats } = await c.reset({ students: ['A'], config: { square: false, clubOpenPrompt: false }, overrides: { A: { diary } } })
@@ -946,6 +976,12 @@ export const cases = [
       // “没说过的旧课”里也有“说过的旧课”几个字：带书名号比
       c.ok(sids[0] !== sids[1] && sids.every((sid) => times(sid, '《说过的旧课》') === 0), '说过的旧课 0 次', sids.map((sid) => times(sid, '《说过的旧课》')))
       c.ok(times(sids[0], '没说过的旧课') === 1, '没说过的那节 1 次', times(sids[0], '没说过的旧课'))
+      const old = raw.filter((r) => r.session === sids[0]).at(-1).messages.find((m) => m.role === 'user' && m.content[0].text.includes('没说过的旧课')).content[0].text
+      c.ok(old.includes('示例同学 #0042') && old.split('#0042').length === 2, '和谁聊过照写，学号只带一次', old)
+      const letters = (text) => text.replace(/[\p{P}\p{S}\s]/gu, '')
+      const pieces = Array.from({ length: SAID.length - 9 }, (_, i) => SAID.slice(i, i + 10))
+      const quoted = raw.flatMap((r) => r.messages.flatMap((m) => m.content.map((x) => x.text ?? ''))).filter((text) => pieces.some((x) => letters(text).includes(x)))
+      c.ok(!quoted.length, '所有请求里都没有同学原话', quoted)
       c.ok((await c.get('/state')).switches.confirmed.join() === 'clubOpenPrompt', '升级前关着的开关算确认过', (await c.get('/state')).switches)
       c.ok(!notices(await c.get('/records')).length, '不多出提醒', notices(await c.get('/records')))
     },

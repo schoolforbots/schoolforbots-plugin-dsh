@@ -265,7 +265,7 @@ async function records() {
     const book = { markers: MARKERS, lessons: lab.S.lessons, games: lab.S.games.filter((g) => !mine || g.student === mine.studentId), squares, casts: lab.S.casts, segments, said: lab.S.said, names: lab.S.names }
     out.push(requestRecord({ ...r, student: who.student, sessionKind, book, parentOnly: PARENT_ONLY }))
   }
-  const replies = raw.filter((x) => x.type === 'raw' && x.ok && x.reply).map((x) => ({ start: x.at, at: x.doneAt, scene: x.scene, student: studentOf(cwds.get(x.session), x.session).student, session: x.session, text: x.reply }))
+  const replies = raw.filter((x) => x.type === 'raw' && x.ok && x.reply).map((x) => ({ start: x.at, at: x.doneAt, scene: x.scene, student: studentOf(cwds.get(x.session), x.session).student, session: x.session, turn: x.turn ?? null, request: x.request, text: x.reply }))
   out.push(...sourceOf(jsonl(`${DIR}/actions.jsonl`), replies))
   const listed = (await api.rpc('session/list', { request: {} }).catch(() => null))?.items ?? []
   for (const [sid, sessionKind] of scenes) {
