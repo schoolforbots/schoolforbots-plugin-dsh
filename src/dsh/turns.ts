@@ -5,12 +5,13 @@
 // - 送之前先等会话真正空下来（agent.whenIdle）：上一轮的 turn/end 刚出来时会话还没收尾，这时送进去的消息要到下一次才处理。
 // - 换模型时宿主可能先要压缩上下文，压不了就直接 turn/start → turn/end（error），没有 user/message：也认成这一步的，算没交到。
 // - 到点没说完：取消这一轮，会话接着用；下一步等它真正结束再送。迟到的回答作废。
-// - completed 和 max-tokens 都算模型正常回答了。
+// - completed 和 max-tokens 都算这一轮成了；但她一个字没写、也没调用工具的（empty），附上的事不算告诉过，下一步再附。
+// - 插件停了的时候还没答完的：占用留着，下次启动按消息编号去会话历史里查，宿主可能接着把它答完。
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { clock } from '../core/clock.js'
 import { createSender } from './deliver.js'
-import { answered } from './history.js'
+import { answered, isResponse } from './history.js'
 import { service, type Agent, type DshContext, type Logger, type MessageSource, type SessionController, type SessionEvent } from './host.js'
 import type { Choice } from './models.js'
 import type { TokenUsage } from './usage-log.js'
@@ -34,7 +35,7 @@ export interface TurnRequest {
 }
 
 export interface TurnResult extends StepResult {
-  /** 模型正常回答了。 */
+  /** 这一轮成了（可能什么都没写，见 empty）。 */
   ok: boolean
   /** 没成的原因：timeout 到点了；error 模型或宿主出错；stuck 上一轮一直没结束；send 送不进去；taken 会话让给家长了；off 插件停了。 */
   why?: 'timeout' | 'error' | 'stuck' | 'send' | 'taken' | 'off' | 'claim'
@@ -51,6 +52,8 @@ interface Pending {
   turn: number | null
   /** 她最后说的话。 */
   text: string
+  /** 她写过字，或者调用过工具。 */
+  responded: boolean
   req: TurnRequest
   resolve: (r: TurnResult) => void
   timer: NodeJS.Timeout
@@ -79,7 +82,7 @@ export function createTurns(o: TurnsOptions) {
   const sender = createSender({ ctx: o.ctx, log: o.log, kind: o.kind, ...(o.asUser ? { asUser: o.asUser } : {}) })
   const pending = new Map<string, Pending>()
   /** 取消了、还没结束的那一轮。 */
-  const settling = new Map<string, { done: Promise<void>; end: (ok: boolean) => void; key: string; late: (() => void) | null }>()
+  const settling = new Map<string, { done: Promise<void>; end: (ok: boolean) => void; key: string; late: (() => void) | null; responded: boolean }>()
   /** 每个会话最近这一步调了几次工具。 */
   const toolCalls = new Map<string, number>()
   let disposed = false
@@ -155,7 +158,7 @@ export function createTurns(o: TurnsOptions) {
           }
         })
         // 到点时还没写进会话历史：之后宿主还是写进去了，也算交到了（回答作废）
-        settling.set(sid, { done, end, key: msg.key, late: p.armed ? null : () => req.onReached?.(msg.key) })
+        settling.set(sid, { done, end, key: msg.key, late: p.armed ? null : () => req.onReached?.(msg.key), responded: p.responded })
         try {
           controller()?.cancel?.({ sessionId: sid })
         } catch {
@@ -165,7 +168,7 @@ export function createTurns(o: TurnsOptions) {
         o.log.info(`${o.label}没在时限内答完，这一步不等了`)
         resolve({ text: null, reached: p.armed, ok: false, why: 'timeout' })
       }, left)
-      pending.set(sid, { student: req.student, key: msg.key, armed: false, started: false, turn: null, text: '', req, resolve, timer })
+      pending.set(sid, { student: req.student, key: msg.key, armed: false, started: false, turn: null, text: '', responded: false, req, resolve, timer })
       sender.send(agent, sid, msg).catch((error) => {
         const p = pending.get(sid)
         if (p?.key !== msg.key) return
@@ -174,7 +177,7 @@ export function createTurns(o: TurnsOptions) {
       })
     })
     toolCalls.delete(sid)
-    if (result.why !== 'timeout') notes?.settle(msg.key, result.ok)
+    if (result.why !== 'timeout' && result.why !== 'off') notes?.settle(msg.key, result.ok && !result.empty)
     return result
   }
 
@@ -211,7 +214,9 @@ export function createTurns(o: TurnsOptions) {
       const d = (event.data ?? {}) as Record<string, unknown> & { turn?: number; reason?: { kind?: string; error?: { code?: string } } }
       const p = pending.get(sid)
       if (!p) {
-        if (event.type === 'turn/end') settling.get(sid)?.end(answered(d.reason?.kind))
+        const s = settling.get(sid)
+        if (s && isResponse(event)) s.responded = true
+        if (event.type === 'turn/end') s?.end(answered(d.reason?.kind) && s.responded)
         return
       }
       if (event.type === 'turn/start') {
@@ -235,10 +240,11 @@ export function createTurns(o: TurnsOptions) {
         // 带工具调用的那条不算回答，但用量照算
         const text = replyText((d as { message?: unknown }).message)
         if (text) p.text = text
+        if (isResponse(event)) p.responded = true
         o.onAnswer?.(p.student, p.req.choice, (d as { usage?: TokenUsage }).usage)
       } else if (event.type === 'turn/end') {
         const kind = d.reason?.kind
-        if (answered(kind)) return settle(sid, p, { text: p.text, reached: true, ok: true })
+        if (answered(kind)) return settle(sid, p, { text: p.text, reached: true, ok: true, ...(p.responded ? {} : { empty: true as const }) })
         const code = d.reason?.error?.code ?? ''
         o.log.warn(`${o.label}这一轮没正常结束：${kind}${code ? ` ${code}` : ''}`)
         settle(sid, p, { text: null, reached: true, ok: false, why: 'error', ...(kind === 'error' ? { code } : {}) })
