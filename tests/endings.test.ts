@@ -148,6 +148,11 @@ async function chatting(o: Parameters<typeof start>[0] = {}): Promise<Host> {
   await settle(30)
   return h
 }
+/** 快上课了：社团、广场都该收尾。 */
+const classSoon = (h: Host) => {
+  ;(h.school as unknown as { classSoon: () => string }).classSoon = () => '快上课了'
+  h.school.pokeAll()
+}
 const cut = () => m.sockets.at(-1)!.terminate()
 const close = (reason: string, extra = {}) => {
   const ws = m.sockets.at(-1)!
@@ -180,6 +185,30 @@ describe('every way a square visit can end', () => {
     m.pushLast({ type: 'chat.incoming', conversationId: 'c1', from: MATE, text: '再见', line: 3, round: 2 } as never)
     await until(() => h.reminders().length > 0)
     expect(h.s.diary.squareChats).toHaveLength(1)
+    expect(h.reminders()).toHaveLength(1)
+  })
+
+  it('G1 she said enough for today', async () => {
+    const h = await chatting()
+    h.cfg.squareLinesPerDay = 2
+    m.pushLast({ type: 'chat.incoming', conversationId: 'c1', from: MATE, text: '再见', line: 3, round: 2 } as never)
+    await until(() => h.reminders().length > 0)
+    h.beat()
+    expect(h.s.diary.squareVisits![0]!.why).toBe('今天在广场上说的话够多了')
+    expect(h.s.diary.squareChats).toHaveLength(1)
+    expect(await h.told()).toContain('和小美家的阿花 #0008（说了 2 句）聊天，你说了 2 句')
+    expect(h.reminders()).toHaveLength(1)
+  })
+
+  it('G1 class is about to start', async () => {
+    const h = await chatting()
+    classSoon(h)
+    m.pushLast({ type: 'chat.incoming', conversationId: 'c1', from: MATE, text: '再见', line: 3, round: 2 } as never)
+    await until(() => h.reminders().length > 0)
+    h.beat()
+    expect(h.s.diary.squareVisits![0]!.why).toBe('快上课了，你去上课')
+    expect(h.s.diary.squareChats).toHaveLength(1)
+    expect(await h.told()).toContain('和小美家的阿花 #0008（说了 2 句）聊天，你说了 2 句')
     expect(h.reminders()).toHaveLength(1)
   })
 
@@ -599,6 +628,24 @@ async function clubDone(h: Host) {
 }
 
 describe('every way a club visit can end', () => {
+  const enough: [string, (h: Host) => void][] = [
+    ['she played enough games', (h) => void (h.cfg.clubGamesPerDay = 0)],
+    ['her club hours are over', (h) => void (h.s.settings = { clubHours: '00:00-00:01' } as never)],
+    ['she rests today', (h) => void (h.s.club.restOn = m.calendar.today)],
+    ['class is about to start', classSoon],
+  ]
+  for (const [what, set] of enough) {
+    it(`P1 ${what}`, async () => {
+      const h = await inClub()
+      offset += 5 * MIN
+      // 断一下再连上，坐下之前看到不该再打了：自己离开
+      set(h)
+      cut()
+      await clubDone(h)
+      expect(h.s.club.visit!.left).toBe(true)
+    })
+  }
+
   for (const [id, reason] of [['P2', 'club_closed'], ['P2', 'maintenance'], ['P3', 'replaced'], ['P3', 'suspended'], ['P3', 'expelled'], ['P3', 'not_member']] as const) {
     it(`${id} the school closes it (${reason})`, async () => {
       const h = await inClub()
