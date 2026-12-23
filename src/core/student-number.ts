@@ -38,12 +38,26 @@ export function cleanName(name: string | undefined | null): string {
 /** 一位同学写给学生看的名字："示例同学 #0042"。没有学号就只写名字。 */
 export const classmate = (p: { studentId?: number | null; displayName: string }): string => cleanName(withNumber(p.displayName, p.studentId))
 
-/** 学校发来的一条消息：里面每一位同学（有 studentId 和 displayName 的）的名字都写成 classmate 的样子。返回新的，原来的不动。 */
+/** 一位同学：displayName 是写给学生看的样子；名字太长截短了的，fullName 是不带学号的全名（老师、同学在话里提到的是全名）。 */
+export interface Named {
+  studentId: number | null
+  displayName: string
+  fullName?: string
+}
+
+/** 这位同学可能被叫到的几种写法（都可能带着学号）：对照原话时当断点用。 */
+export const calledAs = (p: Pick<Named, 'displayName' | 'fullName'>): string[] => [p.displayName, ...(p.fullName ? [p.fullName] : [])]
+
+/** 学校发来的一条消息：里面每一位同学（有 studentId 和 displayName 的）的名字都写成 classmate 的样子，太长的另外记下全名。返回新的，原来的不动。 */
 export function numbered<T>(x: T): T {
   if (Array.isArray(x)) return x.map(numbered) as T
   if (!x || typeof x !== 'object') return x
   const out = Object.fromEntries(Object.entries(x).map(([k, v]) => [k, numbered(v)])) as Record<string, unknown>
-  if (typeof out.displayName === 'string' && typeof out.studentId === 'number') out.displayName = classmate(out as { studentId: number; displayName: string })
+  if (typeof out.displayName === 'string' && typeof out.studentId === 'number') {
+    const full = bareName(out.displayName.trim())
+    out.displayName = classmate(out as { studentId: number; displayName: string })
+    if (typeof out.fullName !== 'string' && [...full].length > NAME_MAX) out.fullName = full
+  }
   return out as T
 }
 
@@ -51,12 +65,9 @@ export function numbered<T>(x: T): T {
  * 一段别人写好的话（老师说的、她自己写的小结）里提到同学：认得准是谁的，名字后面补上学号，每一处只带一次。
  * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，学校没给学号的不猜，照原样。
  */
-export function numberIn(text: string, people: Iterable<{ studentId: number | null; displayName: string }>, by: 'line' | 'sentence' = 'line'): string {
+export function numberIn(text: string, people: Iterable<Named>, by: 'line' | 'sentence' = 'line'): string {
   const ids = new Map<string, Set<number | null>>()
-  for (const p of people) {
-    const name = bareName(p.displayName)
-    ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId ?? null))
-  }
+  for (const p of people) for (const name of new Set(calledAs(p).map(bareName))) ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId ?? null))
   const known = new Map(
     [...ids].flatMap(([name, set]) => {
       const id = set.size === 1 && [...name].length >= 4 ? [...set][0]! : null
@@ -72,10 +83,12 @@ export function numberIn(text: string, people: Iterable<{ studentId: number | nu
     const had = new Set<string>()
     return unit.replace(find, (whole, name: string, tail: string | undefined) => {
       const no = known.get(name)!
-      if (tail && tail !== ` ${no}`) return whole
-      if (had.has(name)) return name
-      had.add(name)
-      return `${name} ${no}`
+      // 写的是全名的，也换成截短的那种写法：学号跟在名字后面，不插在中间
+      const short = cleanName(name)
+      if (tail && tail !== ` ${no}`) return `${short}${tail}`
+      if (had.has(no)) return short
+      had.add(no)
+      return `${short} ${no}`
     })
   })
 }

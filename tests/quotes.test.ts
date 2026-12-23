@@ -9,7 +9,7 @@ import { cleanSummary, forget, hear, keepHeard, KEEP_HEARD_MS, withoutQuotes, ty
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
 import type { SquareChatRecord } from '../src/core/square-chat.js'
 import { enterSquare, renderSquareVisit, squareVisitChats } from '../src/core/square-diary.js'
-import { classmate, numbered, numberIn } from '../src/core/student-number.js'
+import { classmate, numbered, numberIn, type Named } from '../src/core/student-number.js'
 import { newStudent, normalizeStudent, type StudentRecord } from '../src/core/students.js'
 
 const SAID = '蓝色灯塔在第七个雨夜忽然唱起了歌谣'
@@ -72,6 +72,16 @@ describe('the summary the school sends', () => {
     expect(JSON.stringify(redactSummary(s, 11))).not.toContain('第七个雨夜')
   })
 
+  it("does not take what the school says was taught for lesson text: the teacher may have repeated a classmate's words", () => {
+    const lesson = { subject: '语文', title: '灯塔的故事', segments: [{ index: 0, gist: '灯塔给船指路' }, { index: 1, gist: `有同学说${SAID}` }] }
+    const kept = cleanSummary(summary({ lesson }), heard({ lesson: ['灯塔立在海边，夜里给船指路。'] }), 11)
+    expect(JSON.stringify([kept.lesson, kept.teacherAnswers[0]!.answer, kept.calledOn, kept.myQuestions])).not.toContain('第七个雨夜')
+    expect(kept.lesson!.segments.map((x) => x.gist)).toEqual(['灯塔给船指路'])
+    expect(kept.lesson!.title).toBe('灯塔的故事')
+    // 课上真的念过的课文照留
+    expect(cleanSummary(summary({ lesson }), heard({ lesson: [`从前，${SAID}。`] }), 11).lesson!.segments).toHaveLength(2)
+  })
+
   it('keeps only the facts when it comes after the words were deleted', () => {
     const list: Heard[] = []
     hear(list, 'lesson:1', { words: [SAID], names: ['示例同学'] }, 0)
@@ -116,6 +126,35 @@ describe("classmates' numbers", () => {
     const none = { studentId: null, displayName: '示例同学' }
     expect(numberIn('和示例同学聊了', [none])).toBe('和示例同学聊了')
     expect(numberIn('和示例同学聊了', [...one, none])).toBe('和示例同学聊了')
+  })
+
+  it('keeps the number of a very long name whole, behind the name, once, however the school writes it', () => {
+    const full = '很'.repeat(20) + '长'.repeat(20)
+    const short = `${'很'.repeat(20)}${'长'.repeat(10)} #0300`
+    for (const displayName of [full, `${full} #0300`]) {
+      const p: Named = numbered({ studentId: 300, displayName })
+      expect(p).toMatchObject({ displayName: short, fullName: full })
+      expect(numbered(p)).toEqual(p)
+      // 老师的话里写的是全名，带不带学号都一样
+      for (const said of [full, `${full} #0300`]) expect(numberIn(`${said}答得好，请${said}坐下。`, [p])).toBe(`${short}答得好，请${short.slice(0, -6)}坐下。`)
+      // 同学在话里提到这个名字：说到她的那句不算原话
+      const h: Heard = { id: 'lesson:1', at: 0, words: [], names: [], lesson: [] }
+      hear([h], 'lesson:1', { names: [p.displayName, p.fullName!], words: [`我刚才和${full}聊天了`] })
+      for (const t of [`今天和${full}聊得很开心。`, `今天和${short}聊得很开心。`]) expect(withoutQuotes(t, h)).toBe(t)
+      const text = renderSummary(cleanSummary(summary({ chattedWith: [{ studentId: 300, displayName }], teacherAnswers: [{ segment: 0, askedBy: { studentId: 300, displayName }, question: '塔有多高？', answer: `${displayName}问得好。` }] }), { ...h, words: [`大家好，我是${full}`] }, 11), 'you', 11)
+      for (const line of text.split('\n').filter((l) => l.includes('很很'))) expect(line.match(/#0300/g)).toHaveLength(1)
+      expect(text).toContain(`课上悄悄聊过天的同学：${short}`)
+      expect(text).toContain('问得好')
+      expect(text).not.toContain('长'.repeat(11))
+    }
+  })
+
+  it('tells two classmates of the same name apart in who she chatted with and who asked the teacher', () => {
+    const [a, b] = [{ studentId: 42, displayName: '示例同学' }, { studentId: 77, displayName: '示例同学' }]
+    const text = renderSummary(cleanSummary(summary({ chattedWith: [a, b], teacherAnswers: [a, b].map((askedBy) => ({ segment: 0, askedBy, question: '塔有多高？', answer: '很高。' })) }), heard(), 11), 'you', 11)
+    expect(text).toContain('课上悄悄聊过天的同学：示例同学 #0042、示例同学 #0077')
+    expect(text).toContain('「示例同学 #0042」问了老师')
+    expect(text).toContain('「示例同学 #0077」问了老师')
   })
 
   it('counts games by the student, not by the name', () => {

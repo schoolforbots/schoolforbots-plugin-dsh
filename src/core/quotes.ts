@@ -7,7 +7,7 @@
 import { clock } from './clock.js'
 import type { StoredSummary } from './diary.js'
 import type { Summary } from './protocol.js'
-import { bareName } from './student-number.js'
+import { bareName, calledAs, numbered, type Named } from './student-number.js'
 
 /** 连着这么多个字一样就算原话。 */
 export const QUOTE_CHARS = 10
@@ -110,13 +110,16 @@ export function withoutQuotes(text: string, h: Pick<Heard, 'words' | 'names' | '
 }
 
 /** 学校发的课后小结，去掉同学的原话再存。同学提的原问题留在 question 里（只给家长看，给学生看的写法里没有）。 */
-export function cleanSummary<T extends Summary>(s: T, h: Heard | undefined, me: number | null): T {
+export function cleanSummary<T extends Summary>(raw: T, h: Heard | undefined, me: number | null): T {
+  const s = numbered(raw)
   if (!h || h.done) return factsOnly(s)
-  const with_ = { ...h, lesson: [...h.lesson, ...(s.lesson ? [s.lesson.title, ...s.lesson.segments.map((x) => x.gist)] : [])], names: [...new Set([...h.names, ...peopleIn(s).map((p) => bareName(p.displayName))])] }
+  // 不算原话的只有课上念过的课文和同学的名字。小结里写的"讲了什么"不是课文：老师会复述同学的话，照样要对照
+  const with_ = { ...h, names: [...new Set([...h.names, ...peopleIn(s).flatMap(calledAs).map(bareName)])] }
   const clean = (t: string) => withoutQuotes(t, with_)
   const own = (id: number, q: string) => (id === me ? clean(q) : q)
   return {
     ...s,
+    lesson: s.lesson && { ...s.lesson, segments: s.lesson.segments.map((x) => ({ ...x, gist: clean(x.gist) })).filter((x) => x.gist) },
     teacherAnswers: s.teacherAnswers.map((a) => ({
       ...a,
       question: own(a.askedBy.studentId, a.question),
@@ -138,6 +141,6 @@ export function factsOnly<T extends Summary>(s: T): T {
 export const tellableSummary = (s: StoredSummary): StoredSummary => (s.unchecked ? factsOnly(s) : s)
 
 /** 小结里提到的同学。 */
-export function peopleIn(s: Summary): { studentId: number; displayName: string }[] {
+export function peopleIn(s: Summary): Named[] {
   return [...s.teacherAnswers.flatMap((a) => (Array.isArray(a.askers) && a.askers.length ? a.askers : [a.askedBy])), ...s.chattedWith]
 }

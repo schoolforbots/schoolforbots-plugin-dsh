@@ -351,6 +351,7 @@ export class Attendance {
         })
         this.link = link
         const end: LinkEnd = await link.ended
+        room.disconnected()
         rec?.linkEnded({ code: end.code, closing: end.closing, unauthorized: end.unauthorized })
         if (end.welcomed) failures = 0
         this.link = null

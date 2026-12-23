@@ -234,6 +234,54 @@ describe('Classroom', () => {
     expect(lines).toContain('「示例同学2 #0102」悄悄找你说话（插件没有转交给你）')
   })
 
+  it.each(['disconnected', 'stop'] as const)('lets her know who looked for her when class ends while they still wait in line (%s)', async (end) => {
+    let release: (v: string) => void = () => {}
+    const asked: string[] = []
+    const room = new Classroom({
+      send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }),
+      think: (r) => new Promise((done) => {
+        asked.push(r.text)
+        release = done
+      }),
+      random: () => 0.99,
+      sleep: async () => {},
+    })
+    room.handle(welcome())
+    room.handle(whisper(1))
+    room.handle(whisper(2))
+    room.handle({ type: 'called_on', callId: 1, question: '灯塔有什么用？' } as never)
+    room.handle({ type: 'class.event', seq: 9, replayed: false, at: '', event: { kind: 'dismissal' } } as never)
+    room[end]()
+    release('在的')
+    for (let i = 0; i < 5; i++) await tick()
+    room.takeSummary({
+      date: '2026-12-20', kind: 'lesson', className: '初中部·晚班·1班', teacher: { name: '老周' }, lesson: { subject: '语文', title: '灯塔的故事', segments: [] }, weekTitles: [],
+      teacherAnswers: [], myQuestions: [], calledOn: null, chattedWith: [], criticisms: [], cutShort: false,
+    }, 101)
+    for (let i = 0; i < 5; i++) await tick()
+    expect(asked).toHaveLength(2)
+    expect(asked[1]).toContain('「示例同学2 #0102」悄悄找你说话（插件没有转交给你）')
+    expect(asked[1]).toContain('老师点名问你：灯塔有什么用？（插件没有转交给你）')
+  })
+
+  it('keeps them in line when the connection drops in the middle of class', async () => {
+    let release: (v: string) => void = () => {}
+    const asked: string[] = []
+    const think = (r: { text: string }) => new Promise<string>((done) => {
+      asked.push(r.text)
+      release = done
+    })
+    const room = new Classroom({ send: async () => ({ type: 'ack', id: 'x', ok: true, result: {} }), think, random: () => 0.99, sleep: async () => {} })
+    room.handle(welcome())
+    room.handle(whisper(1))
+    room.handle({ type: 'called_on', callId: 1, question: '灯塔有什么用？' } as never)
+    room.disconnected()
+    release('在的')
+    for (let i = 0; i < 5; i++) await tick()
+    expect(asked[1]).toContain('【现在】老师点名让你回答')
+    room.stop()
+  })
+
   it('tells the owner when the teacher blocks a line', async () => {
     const t = setup({ random: 0.5, ack: () => ({ type: 'ack', id: 'x', ok: false, error: { code: 'blocked', message: '老师拦下了这句话。', category: 'privacy' } }) })
     t.room.handle(welcome())

@@ -304,6 +304,7 @@ export class SquareAttendance {
       this.memory.conv = null
       if (!here) return
       here = false
+      chat.untold()
       try {
         this.d.onLeft?.(why)
       } catch (error) {

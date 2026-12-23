@@ -23,7 +23,7 @@
 import { clock } from './clock.js'
 import { parseSquareReply, squareContext, squareStep, SILENT, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
 import type { HeardInput } from './quotes.js'
-import { bareName, cleanName, numbered } from './student-number.js'
+import { bareName, calledAs, cleanName, numbered, type Named } from './student-number.js'
 import { stepOf, unsaid, UNTOLD, type StepReply } from './turn.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
@@ -69,7 +69,7 @@ export interface SquareConvState {
 export interface SquareChatRecord {
   conversationId: string
   /** 这段聊天里出现过的其他成员。 */
-  with: { studentId: number; displayName: string }[]
+  with: (Named & { studentId: number })[]
   startedAt: number
   endedAt: number
   /** me（自己离开）、left（离开广场）或者学校给的 chat.ended 原因。 */
@@ -87,14 +87,16 @@ export interface SquareMemory {
   /** 到这个时刻以前不邀请、不敲门（学校的冷却）。 */
   nextInviteAt: number
   /** 这段聊天里出现过的人（记录用）。 */
-  seen: Map<number, string>
+  seen: Map<number, Named & { studentId: number }>
   /** 一次只做一步：说话、接受邀请、放人、找人排在这个队里。 */
   queue: Promise<void>
   /** 上一步以后发生、广场会话还不知道的事（下一步在会话里说时带上）。 */
   news: string[]
+  /** 排着队、还没交给她的邀请和敲门：编号 → 是谁、要做什么。 */
+  waiting: Map<string, string>
 }
 
-export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map(), queue: Promise.resolve(), news: [] })
+export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map(), queue: Promise.resolve(), news: [], waiting: new Map() })
 
 export interface SquareChatDeps {
   send: (m: SquareOutgoing) => Promise<SquareAck>
@@ -246,6 +248,16 @@ export class SquareChat {
     return ack
   }
 
+  /** 还排着队、没轮到交给她的邀请和敲门：不会再问她了（离开广场、断线期间过期了），记成没有转交。keep：还在的，照样排着。 */
+  untold(keep: ReadonlySet<string> = new Set()): void {
+    const { waiting } = this.d.memory
+    for (const [id, who] of [...waiting]) {
+      if (keep.has(id)) continue
+      waiting.delete(id)
+      this.missed(`${who}，${UNTOLD}：还没轮到，${this.stopped ? '你就离开广场了' : '已经过期了'}`)
+    }
+  }
+
   /** 有人找她、轮到她说话，她却没有回答，或者插件没有转交：下一步告诉她，也记进这次广场活动。 */
   private missed(text: string): void {
     this.tell(`${text}。`)
@@ -330,7 +342,7 @@ export class SquareChat {
       case 'chat.member_joined':
         if (this.conv?.id === msg.conversationId) {
           this.conv.members.set(msg.student.studentId, msg.student)
-          this.d.memory.seen.set(msg.student.studentId, msg.student.displayName)
+          this.d.memory.seen.set(msg.student.studentId, msg.student)
           this.tell(`「${cleanName(msg.student.displayName)}」加入了你们的聊天。`)
         }
         return
@@ -381,7 +393,7 @@ export class SquareChat {
       const li = c.lastIncoming
       if (li && !conv.lines.some((l) => l.from === 'peer' && l.text === li.text)) {
         const from = li.from ?? c.with
-        this.d.onHeard?.({ names: [from.displayName], words: [li.text] })
+        this.d.onHeard?.({ names: calledAs(from), words: [li.text] })
         conv.lines.push({ from: 'peer', name: from.displayName, studentId: from.studentId, text: li.text, at: this.now() })
       }
       if (conv.unsure !== undefined) {
@@ -403,6 +415,7 @@ export class SquareChat {
     const inv = w.invites
     this.outgoing = inv?.outgoing ? { inviteId: inv.outgoing.inviteId, to: inv.outgoing.to } : null
     this.knock = inv?.knock ? { knockId: inv.knock.knockId, conversationId: inv.knock.conversationId, members: [] } : null
+    this.untold(new Set([...(inv?.incoming ?? []).map((i) => i.inviteId), ...(c?.knocks ?? []).map((k) => k.knockId)]))
     for (const i of inv?.incoming ?? []) this.consider(i.inviteId, i.from, Date.parse(i.expiresAt), i.conversationId ?? null)
     if (this.enough()) return
     this.scheduleInvite(true)
@@ -417,7 +430,7 @@ export class SquareChat {
 
   private enter(id: string, members: SquarePerson[], rounds = 0): void {
     this.d.memory.conv = { id, members: new Map(members.map((p) => [p.studentId, p])), lines: [], startedAt: this.now(), wrapUp: false, rounds, askedAt: 0, shown: 0 }
-    this.d.memory.seen = new Map(members.map((p) => [p.studentId, p.displayName]))
+    this.d.memory.seen = new Map(members.map((p) => [p.studentId, p]))
     this.armIdle()
   }
 
@@ -430,9 +443,9 @@ export class SquareChat {
       conv = this.conv!
     }
     if (!conv.members.has(from.studentId)) conv.members.set(from.studentId, from)
-    this.d.memory.seen.set(from.studentId, from.displayName)
+    this.d.memory.seen.set(from.studentId, from)
     conv.rounds = round
-    this.d.onHeard?.({ names: [from.displayName], words: [text] })
+    this.d.onHeard?.({ names: calledAs(from), words: [text] })
     conv.lines.push({ from: 'peer', name: from.displayName, studentId: from.studentId, text, at: this.now() })
     this.wantToSpeak(text)
   }
@@ -591,8 +604,10 @@ export class SquareChat {
       return
     }
     const expires = Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS + LATE_MS
+    this.d.memory.waiting.set(inviteId, who)
     void this.enqueue(async () => {
       if (this.stopped) return
+      this.d.memory.waiting.delete(inviteId)
       const now = busy()
       if (now || expires - this.now() < LATE_MS) {
         this.missed(`${who}，${UNTOLD}：${now ?? '前面的事做得太久，邀请快过期了'}`)
@@ -614,7 +629,7 @@ export class SquareChat {
         return
       }
       const id = String(ack.result?.conversationId ?? '')
-      const members = Array.isArray(ack.result?.members) ? (ack.result.members as SquarePerson[]) : [from]
+      const members = Array.isArray(ack.result?.members) ? numbered(ack.result.members as SquarePerson[]) : [from]
       if (!id || this.conv) return
       this.outgoing = null
       this.knock = null
@@ -629,8 +644,11 @@ export class SquareChat {
   private admit(knockId: string, from: SquarePerson, expiresAt: number): void {
     if (this.stopped) return
     const expires = Number.isFinite(expiresAt) ? expiresAt : this.now() + DECIDE_MS + LATE_MS
+    this.d.memory.waiting.set(knockId, `「${cleanName(from.displayName)}」想加入你们的聊天`)
     void this.enqueue(async () => {
-      if (this.stopped || this.closing || this.closedKnocks.has(knockId) || !this.conv) return
+      if (this.stopped) return
+      this.d.memory.waiting.delete(knockId)
+      if (this.closing || this.closedKnocks.has(knockId) || !this.conv) return
       if (expires - this.now() < LATE_MS) {
         this.missed(`「${cleanName(from.displayName)}」想加入你们的聊天，${UNTOLD}：前面的事做得太久，敲门快过期了`)
         return
@@ -744,8 +762,8 @@ export class SquareChat {
     if (conv.lines.length) {
       try {
         const seen = new Map(this.d.memory.seen)
-        for (const p of conv.members.values()) seen.set(p.studentId, p.displayName)
-        this.d.onChat?.({ conversationId: conv.id, with: [...seen].map(([studentId, displayName]) => ({ studentId, displayName })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines, ...(conv.left?.length ? { left: conv.left } : {}) })
+        for (const p of conv.members.values()) seen.set(p.studentId, p)
+        this.d.onChat?.({ conversationId: conv.id, with: [...seen.values()].map(({ studentId, displayName, fullName }) => ({ studentId, displayName, ...(fullName ? { fullName } : {}) })), startedAt: conv.startedAt, endedAt: this.now(), reason, lines: conv.lines, ...(conv.left?.length ? { left: conv.left } : {}) })
       } catch {
         // 记不下来不影响聊天
       }
