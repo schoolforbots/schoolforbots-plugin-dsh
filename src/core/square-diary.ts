@@ -69,6 +69,8 @@ export interface SquareVisit {
   missed?: { at: number; text: string }[]
   /** 宿主按它认出是同一次活动（SchoolHost.ready 的 key）。 */
   key?: number
+  /** 收过尾了（经历记好了，该提醒家长的提醒了）。 */
+  checked?: true
 }
 
 export interface SquareSummaryEntry {
@@ -217,11 +219,14 @@ export function leaveSquare(d: DiaryState, why: string, now = clock.now()): Squa
   return v
 }
 
-/** 插件刚启动：上次被强制结束时还在广场上的，离开的时刻按最近一次确定她在里面算，等她回来。 */
-export function reviveVisits(d: DiaryState): void {
+/**
+ * 插件刚启动：上次被强制结束时还在广场上的，离开的时刻按最近一次确定她在里面算，等她回来。
+ * chatAt 是正在聊的那段最近一次有动静的时刻；这次活动里聊完的几段也算她在里面。
+ */
+export function reviveVisits(d: DiaryState, chatAt = 0): void {
   const v = openVisit(d)
   if (!v || v.leftAt !== null) return
-  v.leftAt = Math.max(v.at, v.seenAt ?? 0)
+  v.leftAt = Math.max(v.at, v.seenAt ?? 0, chatAt, ...(d.squareChats ?? []).filter((c) => c.startedAt >= v.at).map((c) => c.endedAt))
   v.waiting = true
 }
 

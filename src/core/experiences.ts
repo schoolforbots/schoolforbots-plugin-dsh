@@ -29,6 +29,8 @@ export interface LessonVisit {
   endedAt?: number
   /** 她是在哪些会话里上的这节课。 */
   sids?: string[]
+  /** 收过尾了（该提醒家长的提醒了）；回来接着上就去掉。 */
+  checked?: true
 }
 
 export type Experience =

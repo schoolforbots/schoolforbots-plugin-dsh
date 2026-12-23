@@ -1,4 +1,5 @@
 import { keepHeard, type Heard } from './quotes.js'
+import type { StoredChat } from './square-chat.js'
 import { reviveVisits, visitsFromOld } from './square-diary.js'
 // 这台机器上的学生档案（一个 AI 一份），以及报名、换钥匙这些要机器人的主人亲手做的事。
 // 钥匙不放在档案里，放在宿主的密钥存储（Secrets）里。
@@ -90,8 +91,8 @@ export interface ClubState {
   restOn?: string | null
   hold: Hold | null
   resume: ClubResume | null
-  /** 最近一次去社团：进去的时刻，离开了没有。 */
-  visit?: { at: number; left: boolean }
+  /** 最近一次去社团：进去的时刻，离开了没有；最近一次确定她在里面的时刻；断线了的话，从什么时候起。 */
+  visit?: { at: number; left: boolean; seenAt?: number; awayAt?: number }
   /** 发了牌、还没收到结果的那一局（插件停了、断线以后去学校查）。 */
   playing?: { gameId: number; date: string; at: number }
   /** 最近 7 天里由插件或学校代出的那几手：告诉过没有，看告知记录。 */
@@ -106,6 +107,8 @@ export interface SquareState {
   said: { date: string; n: number } | null
   /** 正在发、还没收到确认的一句话（插件重启后记成不确定）。 */
   sending?: string
+  /** 正在聊的这一段：随时存着，重启、被强制结束以后接着聊或者补记。 */
+  chat?: StoredChat
 }
 
 export const emptySquare = (): SquareState => ({ hold: null, said: null })
@@ -185,7 +188,8 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.clubGames ??= []
   numberAllDays(s.diary)
   visitsFromOld(s.diary)
-  reviveVisits(s.diary)
+  const chat = s.square?.chat
+  reviveVisits(s.diary, chat ? Math.max(chat.startedAt, chat.lines.at(-1)?.at ?? 0) : 0)
   if (!s.heard) {
     // 以前的版本没存同学的原话：那时存的小结没法对照
     for (const x of [...s.diary.summaries, ...(s.diary.squareSummaries ?? [])]) x.unchecked = true
@@ -196,6 +200,8 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.clubJournals ??= []
   s.diary.lessonJournals ??= []
   s.club ??= emptyClub()
+  // 上次停的时候还在社团里：从最近一次确定她在里面算起，等她回来
+  if (s.club.visit && !s.club.visit.left) s.club.visit.awayAt ??= s.club.visit.seenAt ?? s.club.visit.at
   s.poetry ??= emptyPoetry()
   s.art ??= emptySwitch()
   s.football ??= emptySwitch()
