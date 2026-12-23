@@ -312,16 +312,16 @@ const comeBack = (way, last = false) => ({
   title: last ? `斗地主：插件代出一手后${way}，离开期间这一局由学校代出打完：逐手跟着结果告诉她 1 次` : `斗地主：插件代出一手后${way}，离开期间学校又代出，回来再代出一手：逐手告诉她 1 次`,
   async run(c) {
     const s = steps(c)
-    // 每一手想 1 秒：来得及在她叫分以后、打完以前换条件
-    await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000 } })
+    // 叫分她自己答，后面都答不上来；每一手想 1 秒，来得及在叫分以后、下一手以前换条件
+    await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000, moves: ['ok'], movesRest: 'error' } })
     await c.post('/school/set', { turnSeconds: { bid: 9, play: 9 }, handSize: last ? 3 : 6 })
     await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
-    await c.post('/knobs', { scenes: { club: 'error' } })
     await c.post('/school/set', { ...once('drop', 'club'), ...UP({ club: false }) })
     const plays = async (source) => (await s.actions('club', 'play')).concat(await s.actions('club', 'pass')).filter((r) => r.source === source).length
     await c.until('插件代出了一手，学校收下就断了', async () => (await plays('fallback')) > 0, 40_000)
+    await c.post('/knobs', { moves: null, scenes: { club: 'error' } })
     await WAYS[way].out(c)
-    if (last) await s.games(1, 60_000)
+    if (last) await s.games(1, 120_000)
     else await c.until('学校代出了一手', async () => (await plays('school')) > 0, 40_000)
     if (last) await c.post('/knobs', { scenes: null })
     const before = await plays('fallback')
@@ -1105,13 +1105,12 @@ export const cases = [
       const s = steps(c)
       for (const again of ['ok', 'error']) for (const way of ['断线', '强制结束']) {
         const what = `${way}，回来${again === 'ok' ? '她自己出' : '又由插件代出'}`
-        await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000 } })
+        await c.reset({ students: ['A'], config: { square: false, clubGamesPerDay: 1 }, overrides: { A: CLUB }, knobs: { delayMs: 1_000, moves: ['ok'], movesRest: 'error' } })
         await c.until('她自己叫了分', async () => (await s.actions('club', 'bid')).length > 0, 60_000)
-        await c.post('/knobs', { scenes: { club: 'error' } })
         await c.post('/school/set', { loseActs: { club: 1 }, ...UP({ club: false }) })
         const lost = await c.until('发出去、没收到', async () => (await s.actions('club', 'lost'))[0], 40_000)
         await WAYS[way].out(c)
-        if (again === 'ok') await c.post('/knobs', { scenes: null })
+        await c.post('/knobs', { moves: null, scenes: again === 'ok' ? null : { club: 'error' } })
         await c.post('/school/set', UP())
         const redone = await c.until('同一手重新出了', async () => (await s.actions('club', 'play')).concat(await s.actions('club', 'pass')).find((r) => r.turn === lost.turn), 60_000)
         c.ok(redone.source === (again === 'ok' ? 'self' : 'fallback'), `${what}：重新出的这一手`, redone)
