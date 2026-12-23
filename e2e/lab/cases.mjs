@@ -1120,6 +1120,58 @@ export const cases = [
     },
   },
   {
+    id: 'C05-名单缺人',
+    title: '改名公告、名字互为开头的同学、只在广场看见的同学：学校写好的学号原样留着，不写两遍，不配成别人',
+    async run(c) {
+      const s = steps(c)
+      const [FISH, DRIED] = [{ studentId: 42, displayName: '阿杰家的小鱼 #0042' }, { studentId: 50, displayName: '阿杰家的小鱼干 #0050' }]
+      const summary = '我和阿杰家的小鱼聊了春天。阿杰家的小鱼干也在旁边。风车家的团子 #0078说完就走了。'
+      await c.reset({ students: ['A'], config: { square: true, squareLinesPerDay: 2 }, lesson: { ...ALL.lesson, mates: [FISH], initiations: 0 }, knobs: { summary } })
+      await c.post('/school/set', { squareMates: [FISH, DRIED] })
+      await s.entered('class')
+      const teacher = (text) => c.post('/school/event', { event: { kind: 'teacher', text } })
+      const rename = (studentId, from, to) => {
+        const no = `#${String(studentId).padStart(4, '0')}`
+        return { event: { kind: 'rename', studentId, oldName: `${from} ${no}`, newName: `${to} ${no}` }, text: `原来叫 ${from} 的 ${no} 改名叫 ${to} 了。` }
+      }
+      // 小鱼干不在名单上：她的名字开头正好是小鱼
+      const fixed = ['阿杰家的小鱼干 #0050同学，春天有什么？', '看来阿杰家的小鱼干 #0050同学还在想，我们继续。', '今天阿杰家的小鱼 #0042同学和阿杰家的小鱼干 #0050同学好像有说不完的话呢，下课后再说吧。']
+      for (const text of fixed) await teacher(text)
+      const first = rename(42, '阿杰家的小鱼', '阿杰家的大鱼')
+      await c.post('/school/event', { event: first.event })
+      await teacher(first.text)
+      const back = rename(42, '阿杰家的大鱼', '阿杰家的小鱼')
+      await teacher(back.text)
+      await c.post('/school/event', { event: back.event })
+      const other = rename(50, '阿杰家的小鱼干', '阿杰家的小虾')
+      await teacher(other.text)
+      await teacher('阿杰家的小鱼说得好。')
+      await c.post('/school/event', { event: { kind: 'qa', segment: 0, ...DRIED, question: '灯塔多高？', answer: '阿杰家的小鱼干 #0050问到了这个问题。很高。' } })
+      await s.lesson()
+      await c.post('/time', { minutes: 35 })
+      await c.until('在广场上', async () => (await c.get('/school')).connected.square.length > 0, 60_000)
+      await c.sleep(1_000)
+      const n = (await s.actions('square', 'accept')).length
+      await c.post('/school/invite', { to: 11, from: FISH })
+      await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > n, 60_000)
+      // 说满两句就离开，自己写小结
+      for (const text of ['春天来了', '再见啦']) {
+        const say = (await s.actions('square', 'say')).length
+        await c.post('/school/say', { conversationId: (await c.get('/school')).conversations[0]?.conversationId, text })
+        await c.until('回话', async () => (await s.actions('square', 'say')).length > say, 60_000)
+      }
+      const wrote = await c.until('写了小结', async () => (await c.get('/state')).students[0].diary.squareSummaries?.[0]?.text, 60_000)
+      c.ok(wrote === '我和阿杰家的小鱼 #0042聊了春天。阿杰家的小鱼干 #0050也在旁边。风车家的团子 #0078说完就走了。', '广场小结：聊过的、只看见的都配对了人，没见过的原样', wrote)
+      c.ok((await c.get('/state')).students[0].diary.squareChats.every((x) => !JSON.stringify(x.with).includes('小鱼干')), '只看见的不算聊过')
+      await s.chat('A', 1)
+      const lines = (await c.get('/raw')).filter((r) => r.type === 'raw').flatMap((r) => r.fresh.join('\n').split('\n'))
+      for (const text of [...fixed, first.text, back.text, other.text]) c.ok(lines.some((l) => l.includes(`老师说：${text}`)), `原样交给她：${text}`, lines.filter((l) => l.includes(text.slice(-8))))
+      c.ok(lines.some((l) => l.includes('老师说：阿杰家的小鱼 #0042说得好。')), '没带学号的照旧补一次')
+      const wrong = lines.filter((l) => /小鱼 #0042干|小鱼干 #0042|小鱼 #0050|#(\d+) #\1/.test(l))
+      c.ok(!wrong.length, '哪里都没有配错、写两遍', wrong)
+    },
+  },
+  {
     id: 'C06',
     title: '学校没给学号的同学：只写名字，不猜学号，不留空的「#」',
     async run(c) {
