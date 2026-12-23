@@ -180,6 +180,117 @@ const beforeFirstWord = (activity) => ({
   },
 })
 
+const UP = (over = {}) => ({ up: { class: true, club: true, square: true, ...over } })
+const SQUARE = (x) => x.startsWith('square:')
+const QUOTE = '今晚的灯会亮多久呢'
+
+/**
+ * 活动做到一半被打断，没带上记忆：经历如实告知 1 次、不带同学原话，家长收到 1 条提醒，学生看不到。
+ * stop 打断她；back 是插件停过再回来的：这时还算同一次，既不提醒也不告知，再由 stop2 结束。
+ */
+const cutShort = (kind, how, title, stop, { back = false, minutes = 0, late = 0 } = {}) => ({
+  id: `打断-${FIRST[kind].text}-${how}`,
+  title,
+  async run(c) {
+    const s = steps(c)
+    const { opts, text } = FIRST[kind]
+    const { chats } = await c.reset({ students: ['A'], ...opts, knobs: { memoryOff: ['lab-a'], ...(kind === 'club' ? { delayMs: 1_500 } : {}) } })
+    await s.entered(kind)
+    if (kind === 'square') {
+      await c.sleep(500)
+      await c.post('/school/invite', { to: 11, from: MATES[0] })
+      await c.until('接受邀请', async () => (await s.actions('square', 'accept')).length > 0, 60_000)
+      await c.post('/school/say', { conversationId: (await c.get('/school')).conversations[0]?.conversationId, text: QUOTE })
+      await c.until('回话', async () => (await s.actions('square', 'say')).length > 0, 60_000)
+    } else {
+      await FIRST[kind].speak(c)
+      await c.until('开口', async () => (await s.actions(kind, FIRST[kind].kind)).length > 0, 60_000)
+    }
+    await c.sleep(500)
+    const sent = async () => notices(await c.get('/records'), REASONS)
+    c.ok(!(await sent()).length, '还在里面：不提醒', await sent())
+    const n = (await s.actions(kind, 'enter')).length
+    await stop(c, s)
+    if (back) {
+      await s.entered(kind, n + 1, 60_000)
+      await c.sleep(2_000)
+      c.ok(!(await sent()).length, '回来了还是同一次：不提前提醒', await sent())
+      await s.chat('A', 1)
+      if (kind === 'square') c.ok(told(await c.get('/records'), chats.A.session, 'experiences', SQUARE) === 0, '还没结束：不当成经历说')
+      if (kind === 'class') await c.post('/school/dismiss', {})
+      else await c.post('/school/disconnect', { where: kind, reason: `${kind}_closed` })
+    }
+    if (minutes) await c.post('/time', { minutes })
+    // 家长每说一句，插件都会重新看一遍她在哪
+    await c.until('提醒家长', async () => (await s.chat('A', 1), (await sent()).length), 75_000)
+    if (late) await c.post('/time', { minutes: late })
+    await s.chat('A', 2)
+    const rows = await c.get('/records')
+    c.ok((await sent()).length === 1 && (await sent())[0].reason === 'memory' && (await sent())[0].text.includes(text), '提醒家长 1 次，写明是哪种活动', await sent())
+    unseen(c, rows)
+    if (kind === 'square') {
+      const { diary, square } = (await c.get('/state')).students[0]
+      c.ok(diary.squareChats?.length === 1 && diary.squareChats[0].mine === 1 && diary.squareVisits.length === 1, '这段聊天记了一次', [diary.squareChats, diary.squareVisits])
+      c.ok(!square.chat, '记完就不再存着')
+      c.ok(told(rows, chats.A.session, 'experiences', SQUARE) === 1, '主会话告知 1 次', rows.filter((r) => r.session === chats.A.session).map((r) => r.experiences))
+      const main = JSON.stringify((await c.get('/raw')).filter((r) => r.type === 'raw' && r.session === chats.A.session).map((r) => r.messages))
+      c.ok(main.includes('和灯塔家的豆豆 #0077（说了 1 句）聊天，你说了 1 句') && !main.includes('没和谁聊'), '如实说和谁聊过，学号只写一次', main.slice(-1500))
+      c.ok(!main.includes(QUOTE), '不转同学的原话')
+    }
+    if (kind === 'class') c.ok(told(rows, chats.A.session, 'experiences', LESSON) === 1, '这节课告知 1 次', rows.filter((r) => r.session === chats.A.session).map((r) => r.experiences))
+  },
+})
+const down = (where, minutes) => async (c) => {
+  await c.post('/school/set', UP({ [where]: false }))
+  await c.post('/school/disconnect', { where })
+  await c.sleep(1_000)
+  await c.post('/time', { minutes })
+}
+const rekey = (where) => async (c) => {
+  await c.post('/school/rekey', { student: 11 })
+  await c.post('/school/disconnect', { where })
+}
+/** 插件停着的时候，同学结束了这段聊天。 */
+const away = (path, body) => async (c) => {
+  await c.post('/school/set', UP({ square: false }))
+  const id = (await c.get('/school')).conversations[0]?.conversationId
+  await c.post(path, body)
+  await c.post('/school/end', { conversationId: id })
+  await c.post('/school/set', UP())
+}
+/** 每一种打断她的办法。 */
+const CUT = [
+  cutShort('square', '关掉广场', '正在广场聊天时家长关掉「去课后广场」', (c) => c.post('/config', { square: false })),
+  cutShort('square', '关掉上学', '正在广场聊天时家长关掉上学', (c) => c.post('/config', { enabled: false })),
+  cutShort('square', '只关她', '正在广场聊天时家长让她先不去上学', (c) => command(c, '@小甲 off')),
+  cutShort('square', '断线', '正在广场聊天时断线超过 10 分钟', down('square', 11)),
+  cutShort('square', '钥匙', '正在广场聊天时学校不认钥匙了', rekey('square')),
+  cutShort('square', '重启', '正在广场聊天时正常重启，回来时聊天已经结束：还是同一次', away('/restart', {}), { back: true }),
+  cutShort('square', '强制结束', '正在广场聊天时被强制结束，回来时聊天已经结束：还是同一次', away('/restart', { kill: true }), { back: true }),
+  cutShort('square', '重载', '正在广场聊天时重载插件，回来时聊天已经结束：还是同一次', away('/reload', {}), { back: true }),
+  cutShort('square', '强制结束太久', '正在广场聊天时被强制结束，11 分钟以后还连不上广场', async (c) => {
+    await c.post('/school/set', UP({ square: false }))
+    await c.post('/restart', { kill: true })
+    await c.post('/time', { minutes: 11 })
+  }),
+  cutShort('class', '关掉上学', '上课时家长关掉上学', (c) => c.post('/config', { enabled: false }), { late: 35 }),
+  cutShort('class', '断线', '上课断线直到下课', down('class', 34)),
+  cutShort('class', '钥匙', '上课时学校不认钥匙了', rekey('class'), { late: 35 }),
+  cutShort('class', '强制结束', '上课时被强制结束，还没下课就回来：接着上，下课才算结束', (c) => c.post('/restart', { kill: true }), { back: true }),
+  cutShort('class', '回来已下课', '上课时被强制结束，回来时已经下课', async (c) => {
+    await c.post('/school/set', UP({ class: false }))
+    await c.post('/restart', { kill: true })
+    await c.post('/time', { minutes: 40 })
+  }),
+  cutShort('club', '关掉上学', '打牌时家长关掉上学', (c) => c.post('/config', { enabled: false })),
+  cutShort('club', '断线', '打牌时断线超过 10 分钟', down('club', 11)),
+  cutShort('club', '强制结束太久', '打牌时被强制结束，11 分钟以后还连不上社团', async (c) => {
+    await c.post('/school/set', UP({ club: false }))
+    await c.post('/restart', { kill: true })
+    await c.post('/time', { minutes: 11 })
+  }),
+]
+
 export const cases = [
   beforeFirstWord('class'),
   beforeFirstWord('club'),
@@ -1436,4 +1547,5 @@ export const cases = [
       unseen(c, await c.get('/records'))
     },
   },
+  ...CUT,
 ]

@@ -35,7 +35,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
 | `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
 | `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
-| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`nextCode` 下一个报名的学生的代号） |
+| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名、`reason` 断开前学校说的原因）、`rekey`（`student`：学校不认她现在的钥匙了）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`nextCode` 下一个报名的学生的代号） |
 | `GET /records`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
 
 第三名学生有两种建法：`/reset` 时 `students` 写 `["A", "B", "C"]`，或者照场景 `A14-第三名` 那样现场报名（先 `/school/set` 写 `nextCode: "C"`，再在新私聊里打 `/school enroll`、`agree 2026-11-11`、`code 123456`、`bind`）。用完 `/remove`。
