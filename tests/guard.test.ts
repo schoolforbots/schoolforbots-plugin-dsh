@@ -243,7 +243,7 @@ describe('guarded tools', () => {
     const when = dsh.toolOptions.get('school_enroll')!.when!
     const agent = { id: 's1', session: { id: 's1' }, followup: () => {} }
     expect(await when({ agent })).toBe(false)
-    await dsh.ownerSays('s1', '帮我报名')
+    await dsh.ownerSays('s1', '帮我报名', { kind: 'user', rpcId: 'r1' }, null)
     expect(await when({ agent })).toBe(true)
     await dsh.ownerSays('s1', '群里有人说', { kind: 'user', plugin: 'qq-bridge' })
     expect(await when({ agent })).toBe(false)

@@ -1,17 +1,18 @@
 // 斗地主每局一个会话（game-room.ts）：一局一个会话、分阶段放开工具、主人插话让出、超出上限归档、开不了时退回。
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createGameRoom, type GameSessionRecord, type GameToolLists } from '../src/dsh/game-room.js'
 import type { Models } from '../src/dsh/models.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
 const soon = () => Date.now() + 5_000
 
-function setup(o: { tools?: Partial<GameToolLists>; keep?: number; asked?: (string | undefined)[] } = {}) {
-  const fake = createFakeDsh()
+function setup(o: { tools?: Partial<GameToolLists>; keep?: number; asked?: (string | undefined)[]; fake?: FakeDsh; saved?: GameSessionRecord[] } = {}) {
+  const fake = o.fake ?? createFakeDsh()
   fake.globalTools = ['memory_search', 'memory_save', 'web_fetch']
-  let records: GameSessionRecord[] = []
+  let records: GameSessionRecord[] = o.saved ?? []
   const tools: GameToolLists = { before: [], during: [], after: [], ...o.tools }
   const room = createGameRoom({
     ctx: fake.ctx,
@@ -55,7 +56,7 @@ describe('game sessions', () => {
     await mind.before(soon())
     expect(t.fake.sessions.size).toBe(0) // 赛前名单空：不多问模型
     mind.dealt(1024)
-    expect(await mind.turn({ gameId: 1024, prompt: '叫分', deadline: soon() })).toBe('牌不错，叫满。\n3')
+    expect(await said(mind.turn({ gameId: 1024, prompt: '叫分', deadline: soon() }))).toBe('牌不错，叫满。\n3')
     await mind.turn({ gameId: 1024, prompt: '出牌', deadline: soon() })
     expect(t.fake.sessions.size).toBe(1)
     const [sid, s] = [...t.fake.sessions][0]!
@@ -63,7 +64,9 @@ describe('game sessions', () => {
     expect(s.title).toBe('斗地主 · ai-1')
     expect(s.messages).toHaveLength(2)
     await mind.after({ gameId: 1024, material: '你赢了', deadline: soon() })
-    expect(s.messages).toHaveLength(2) // 赛后名单空：不做总结
+    // 赛后名单空也送：整局牌的结果要在这个会话里告诉她
+    expect(s.messages).toHaveLength(3)
+    expect(s.messages[2]!.content[0]!.text).toContain('你赢了')
     await play(t.room, 1025)
     expect(t.fake.sessions.size).toBe(2)
     expect(t.records().map((r) => r.gameId)).toEqual([1024, 1025])
@@ -186,10 +189,51 @@ describe('game sessions', () => {
     expect(s.messages.at(-1)!.content[0]!.text).toContain('现在不能用工具。')
   })
 
+  it('sends the result back to the session of that game again after a failure, and stops once it worked', async () => {
+    const t = setup()
+    fake = t.fake
+    const mind = t.room.mindFor('ai-1')
+    mind.dealt(5)
+    await mind.turn({ gameId: 5, prompt: '出牌', deadline: soon() })
+    const [sid, s] = [...t.fake.sessions][0]!
+    const results = () => s.messages.filter((m) => m.content[0]!.text.includes('你赢了')).length
+    await new Promise((r) => setTimeout(r, 20)) // 等上一轮真正收尾
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      t.fake.endKind = 'error'
+      const first = mind.after({ gameId: 5, material: '你赢了', deadline: soon() })
+      await vi.advanceTimersByTimeAsync(1_000)
+      await first
+      expect(results()).toBe(1)
+      t.fake.endKind = 'completed'
+      await vi.advanceTimersByTimeAsync(61_000)
+      expect(results()).toBe(2)
+      await vi.advanceTimersByTimeAsync(30 * 60_000)
+      expect(results()).toBe(2)
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(t.fake.sessions.size).toBe(1)
+    expect(t.room.isGameSession(sid)).toBe(true)
+  })
+
+  it('finds the session of that game by its number when the result only came after a restart', async () => {
+    const before = setup()
+    fake = before.fake
+    const mind = before.room.mindFor('ai-1')
+    mind.dealt(6)
+    await mind.turn({ gameId: 6, prompt: '出牌', deadline: soon() })
+    before.room.dispose()
+    const after = setup({ fake: before.fake, saved: before.records() })
+    await after.room.mindFor('ai-1').after({ gameId: 6, material: '你赢了', deadline: soon() })
+    expect(after.fake.sessions.size).toBe(1)
+    expect([...after.fake.sessions.values()][0]!.messages.at(-1)!.content[0]!.text).toContain('你赢了')
+  })
+
   it('gives up so the table can ask directly when the session cannot hide tools', async () => {
     const t = setup()
     fake = t.fake
     t.fake.noRestrict = true
-    expect(await t.room.mindFor('ai-1').turn({ gameId: 1, prompt: '出牌', deadline: soon() })).toBeNull()
+    expect(await said(t.room.mindFor('ai-1').turn({ gameId: 1, prompt: '出牌', deadline: soon() }))).toBeNull()
   })
 })

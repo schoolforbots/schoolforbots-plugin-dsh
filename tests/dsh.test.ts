@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { memoryQuery, schoolNote, type StoredSummary } from '../src/core/diary.js'
+import { memoryQuery, type StoredSummary } from '../src/core/diary.js'
 import { keyName, newStudent } from '../src/core/students.js'
 import { createApp, DEFAULT_CONFIG } from '../src/dsh/app.js'
 import { WORKSPACE_MISSING_NOTICE } from '../src/dsh/school-place.js'
@@ -13,6 +13,7 @@ import { attachNote } from '../src/dsh/note.js'
 import { createSecrets, createStore, forgetStores } from '../src/dsh/store.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
+import { said } from './said.js'
 
 let dir: string
 let school: MockSchool
@@ -147,7 +148,7 @@ describe('class sessions', () => {
   it('opens a school session in the plugin workspace with the preset, hides every tool, and returns the reply', async () => {
     const { brain } = setup()
     dsh.reply = (text) => (text.includes('点名') ? '思乡' : '[沉默]')
-    const got = await brain.think('ai1', '机器人校园 · 12-01 · 小鱼', { purpose: 'answer', text: '老师点名让你回答', deadline: Date.now() + 5000 })
+    const got = await said(brain.think('ai1', '机器人校园 · 12-01 · 小鱼', { purpose: 'answer', text: '老师点名让你回答', deadline: Date.now() + 5000 }))
     expect(got).toBe('思乡')
     const [sid, s] = [...dsh.sessions.entries()][0]!
     expect(s.preset).toBe('schoolforbots')
@@ -164,11 +165,11 @@ describe('class sessions', () => {
     const { brain } = setup()
     dsh.toolSteps = ['school_timetable', 'school_timetable']
     dsh.reply = () => '明天上语文《静夜思》'
-    expect(await brain.think('ai1', 't', { purpose: 'chat-reply', text: '同学问明天上什么课', deadline: Date.now() + 5000 })).toBe('明天上语文《静夜思》')
+    expect(await said(brain.think('ai1', 't', { purpose: 'chat-reply', text: '同学问明天上什么课', deadline: Date.now() + 5000 }))).toBe('明天上语文《静夜思》')
     // 下一步重新数：一步最多 3 次，第 4 次被拒，最后的回答照样交回来
     dsh.toolSteps = ['a', 'b', 'c', 'd']
     dsh.reply = () => '好'
-    expect(await brain.think('ai1', 't', { purpose: 'chat-reply', text: '再问', deadline: Date.now() + 5000 })).toBe('好')
+    expect(await said(brain.think('ai1', 't', { purpose: 'chat-reply', text: '再问', deadline: Date.now() + 5000 }))).toBe('好')
     const [sid] = [...dsh.sessions.keys()]
     const lastSay = (await dsh.preExecute(sid!, 'e'))
     expect(lastSay.kind).toBe('allow') // 这一步已经结束，不再算进去
@@ -180,12 +181,12 @@ describe('class sessions', () => {
     dsh.delayMs = 2_500
     dsh.lateReply = true
     dsh.reply = (text) => (text.includes('第一步') ? '悄悄话' : '点名的回答')
-    expect(await brain.think('ai1', 't', { purpose: 'chat-reply', text: '第一步', deadline: Date.now() + 2_100 })).toBeNull()
+    expect(await said(brain.think('ai1', 't', { purpose: 'chat-reply', text: '第一步', deadline: Date.now() + 2_100 }))).toBeNull()
     dsh.delayMs = 20
-    const got = await brain.think('ai1', 't', { purpose: 'answer', text: '第二步', deadline: Date.now() + 5_000 })
+    const got = await said(brain.think('ai1', 't', { purpose: 'answer', text: '第二步', deadline: Date.now() + 5_000 }))
     expect(got).toBe('点名的回答')
-    // 超时的会话不再用：第二步换了新会话
-    expect(dsh.sessions.size).toBe(2)
+    // 还是同一个会话：等上一轮真正结束，迟到的话不当成这一步的回答
+    expect(dsh.sessions.size).toBe(1)
     expect(troubles).toEqual([])
   }, 10_000)
 
@@ -236,7 +237,7 @@ describe('class sessions', () => {
     dsh.reply = (text) => /【你在学校】在学校里时，你是「阿杰家的(\S+?)」/.exec(text)?.[1] ?? '?'
     const students = store.state.students
     const answers = await Promise.all(
-      students.map((s) => brain.think(s.aiId, `机器人校园 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你在学校】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 })),
+      students.map((s) => said(brain.think(s.aiId, `机器人校园 · 12-01 · ${s.aiName}`, { purpose: 'answer', text: `【你在学校】${app.school.personaNote(s)}\n点名`, deadline: Date.now() + 5000 }))),
     )
     expect(answers).toEqual(['小鱼', '阿花', '团子'])
     expect(dsh.sessions.size).toBe(3)
@@ -254,7 +255,7 @@ describe('class sessions', () => {
   it('refuses to use a session whose tools cannot be hidden', async () => {
     const { brain } = setup()
     dsh.noRestrict = true
-    expect(await brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5000 })).toBeNull()
+    expect(await said(brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5000 }))).toBeNull()
     expect([...dsh.sessions.values()][0]!.messages).toHaveLength(0)
   })
 
@@ -284,7 +285,7 @@ describe('class sessions', () => {
   it('does not count listening in class as failing to speak, whether she says nothing or takes long', async () => {
     const { brain, troubles } = setup()
     dsh.reply = () => '[沉默]'
-    for (let i = 0; i < 3; i++) expect(await brain.think('ai1', 't', { purpose: 'listen', text: '听课', deadline: Date.now() + 5_000 })).toBe('[沉默]')
+    for (let i = 0; i < 3; i++) expect(await said(brain.think('ai1', 't', { purpose: 'listen', text: '听课', deadline: Date.now() + 5_000 }))).toBe('[沉默]')
     dsh.delayMs = 2_300
     for (let i = 0; i < 3; i++) await brain.think('ai1', 't', { purpose: 'listen', text: '听课', deadline: Date.now() + 2_050 })
     expect(troubles).toEqual([])
@@ -335,6 +336,24 @@ describe('the after-school note', () => {
     expect(await dsh.ownerSays('home', '还有呢')).toHaveLength(1)
   })
 
+  it('attaches it again when the turn that carried it failed, and counts only the one that worked', async () => {
+    const { store, run } = setup({ note: true })
+    await enroll(run)
+    store.state.students[0]!.diary.summaries.push(summary())
+    for (const end of ['error', 'aborted', 'interrupted', 'blocked']) expect(await dsh.ownerSays('home', '在吗', undefined, end), end).toHaveLength(2)
+    expect(await dsh.ownerSays('home', '在吗', undefined, 'max-tokens')).toHaveLength(2)
+    expect(await dsh.ownerSays('home', '在吗')).toHaveLength(1)
+  })
+
+  it('does not attach it to a second turn while the first is still running', async () => {
+    const { store, run } = setup({ note: true })
+    await enroll(run)
+    store.state.students[0]!.diary.summaries.push(summary())
+    expect(await dsh.ownerSays('home', '一', undefined, null)).toHaveLength(2)
+    dsh.emit('session/event', { id: 'home' }, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+    expect(await dsh.ownerSays('home', '二')).toHaveLength(1)
+  })
+
   it('passes on what the owner must hear: blocked lines, being replaced', async () => {
     const { store, app, run } = setup({ note: true })
     await enroll(run)
@@ -371,7 +390,6 @@ describe('diagnostics for the parent only', () => {
       expect(status).toContain(t)
       expect(panel).toContain(t)
     }
-    expect(schoolNote(s.diary)).toContain('拦下')
     const tool = (n: string) => app.tools.find((t) => t.name === n)!
     const studentStatus = String(await tool('school_status').execute({}, exec('chat-2')))
     const memory = memoryQuery(s.diary, { scope: 'notices' })
@@ -381,7 +399,6 @@ describe('diagnostics for the parent only', () => {
     const note = msgs[1]!.content[0]!.text
     expect(note).toContain('拦下')
     for (const t of DIAGNOSTICS) {
-      expect(schoolNote(s.diary)).not.toContain(t)
       expect(note).not.toContain(t)
       expect(memory).not.toContain(t)
       expect(studentStatus).not.toContain(t)
@@ -399,8 +416,9 @@ describe('diagnostics for the parent only', () => {
     s.diary.notices.unshift({ at: Date.now(), text: DIAGNOSTICS[0]!, important: true }, { at: Date.now(), text: '美术社：你的画被猜中了', important: true })
     const { normalizeStudent } = await import('../src/core/students.js')
     normalizeStudent(s)
-    expect(schoolNote(s.diary)).not.toContain('没带上学生本人')
-    expect(schoolNote(s.diary)).toContain('美术社')
+    const note = (await dsh.ownerSays('home', '在吗'))[1]!.content[0]!.text
+    expect(note).not.toContain('没带上学生本人')
+    expect(note).toContain('美术社')
     expect((await run('status')).text).toContain(DIAGNOSTICS[0])
     void app
   })

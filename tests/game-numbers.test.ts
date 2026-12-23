@@ -1,7 +1,8 @@
 // 给人看的牌局叫"12月5日第 2 局"（这个学生那天的第几局），学校的牌局编号只出现在"牌局编号 1234"的写法里。
 import Module from 'node:module'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { addClubGame, addJournal, clubDigest, clubGamesOn, dayIndexIn, emptyDiary, gamesNote, memoryQuery, schoolNote, schoolReport, type DiaryState } from '../src/core/diary.js'
+import { addClubGame, addJournal, clubDigest, clubGamesOn, dayIndexIn, emptyDiary, memoryQuery, schoolReport, type DiaryState } from '../src/core/diary.js'
+import { experienceNote, experiencesOf } from '../src/core/experiences.js'
 import { dayText, gameName, gameRecord, gameRef, renderGame, type ClubGameRecord } from '../src/core/doudizhu.js'
 import { newJournal, renderJournal } from '../src/core/game-journal.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
@@ -110,13 +111,11 @@ describe('texts with several games', () => {
 
   it('the AI sees which game of the day it was, with the number in brackets', () => {
     const d = diary()
-    const note = schoolNote(d, '小鱼', now)
-    expect(note).toContain('12月5日第 2 局（牌局编号 1302）')
-    expect(note).toContain('12月4日第 1 局（牌局编号 1201）')
+    // 告知的那一段写哪天、几点、那天第几局，不写学校的编号
+    const note = experienceNote(experiencesOf(d, now), d, { me: null })
+    expect(note).toContain('打完一局斗地主（那天第 2 局）')
+    expect(note).toContain('打完一局斗地主（那天第 1 局）')
     onlyAsRef(note, ids)
-    const g = gamesNote(d, null, now)
-    expect(g.text).toContain('12月5日第 1 局（牌局编号 1300）')
-    onlyAsRef(g.text, ids)
     for (const scope of ['recent', 'club', 'classmate'] as const) {
       const text = memoryQuery(d, { scope, name: '豆豆' })
       expect(text).toContain('12月5日第 2 局（牌局编号 1302）')

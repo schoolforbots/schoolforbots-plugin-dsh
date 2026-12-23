@@ -8,6 +8,7 @@ import { createBrain } from '../src/dsh/brain.js'
 import type { DshContext } from '../src/dsh/host.js'
 import { createModels } from '../src/dsh/models.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const DEFAULT = { provider: 'deepseek-official', model: 'deepseek-flash' }
@@ -151,25 +152,24 @@ describe('class asks again with the default model', () => {
 
   it('uses the default model when the class model is not in DSH', async () => {
     const t = setup('deepseek/typo')
-    expect(await t.brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5_000 })).toBe('好的')
+    expect(await said(t.brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5_000 }))).toBe('好的')
     expect(t.sessions()[0]!.models).toEqual(['deepseek-official/deepseek-flash'])
     expect(t.notices).toEqual(['上课用的模型「deepseek/typo」用不了（deepseek 的模型列表里没有 typo），先用 DSH 的默认模型。'])
   })
 
-  it('asks again with the default model in a new session when the class model fails, and keeps to the default model after that', async () => {
+  it('asks again with the default model in the same session when the class model fails, and keeps to the default model after that', async () => {
     const t = setup('deepseek/deepseek-pro')
     dsh.failModel = 'deepseek/deepseek-pro'
-    const got = await t.brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5_000, recap: ['老师：同学们好'] })
+    const got = await said(t.brain.think('ai1', 't', { purpose: 'answer', text: '点名', deadline: Date.now() + 5_000, recap: ['老师：同学们好'] }))
     expect(got).toBe('好的')
-    const [first, second] = t.sessions()
-    expect(first!.models).toEqual(['deepseek/deepseek-pro'])
-    expect(second!.models).toEqual(['deepseek-official/deepseek-flash'])
-    // 新会话补上了这节课前面的事
-    expect(second!.messages[0]!.content[0]!.text).toContain('老师：同学们好')
+    // 还是她的这个会话：前面的经过都在，不用另开会话补
+    expect(t.sessions()).toHaveLength(1)
+    expect(t.sessions()[0]!.models).toEqual(['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash'])
     expect(t.notices[0]).toContain('上课用的模型「deepseek/deepseek-pro」调用出错：AUTH_FAILED')
     expect(t.troubles).toEqual([])
     // 下一步直接用默认模型，不再开新会话
-    expect(await t.brain.think('ai1', 't', { purpose: 'answer', text: '再点名', deadline: Date.now() + 5_000 })).toBe('好的')
-    expect(t.sessions()).toHaveLength(2)
+    expect(await said(t.brain.think('ai1', 't', { purpose: 'answer', text: '再点名', deadline: Date.now() + 5_000 }))).toBe('好的')
+    expect(t.sessions()).toHaveLength(1)
+    expect(t.sessions()[0]!.models.at(-1)).toBe('deepseek-official/deepseek-flash')
   })
 })

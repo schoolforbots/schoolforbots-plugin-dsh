@@ -13,23 +13,23 @@
 // - 关着注入开关时，别的插件在 agent/pre-step 往上课会话里附的消息（比如记忆插件附的记忆）去掉，只留我们自己的和 runtime-context。
 // - 开过的上课会话记进存档：这节课中途换掉的马上归档；每个学生只留最近 KEEP_LESSONS 节课的，更早的归档（开新一节课时、插件启动时）；
 //   机器人的主人打过字的会话一直不动。归档的会话不在 DSH 侧边栏里显示，能取消归档找回来。
-// - 上课用的模型先查能不能用，不能用就用 DSH 的默认模型；这一轮模型出错，时间还够就换默认模型、开新会话再问一次（models.ts）。
-//
-// 回合对账：真 DSH 的 user/message 事件的 data 就是消息本身，没有 turn。所以先等到我们这条消息的
-// user/message（armed），再认它后面的 turn/start、assistant/message、turn/end；超时取消以后这个会话不再用，
-// 下一步换新会话，免得上一轮迟到的回答被当成下一步的话。
+// - 上课用的模型先查能不能用，不能用就用 DSH 的默认模型；这一轮模型出错，时间还够就在原来的会话里换默认模型再问一次（只送这一步的问题），
+//   换不了才开新会话。一步出错、超时都留在同一个会话里：送过的课文还在，下一步接着用。
+// - 送一条消息、等这一轮结束，见 turns.ts。
 import { clock } from '../core/clock.js'
 import { join, resolve as resolvePath } from 'node:path'
 import type { ThinkRequest } from '../core/classroom.js'
+import type { Attached } from '../core/notes.js'
 import { fence } from '../core/prompts.js'
-import { createSender } from './deliver.js'
+import type { StepResult } from '../core/turn.js'
 import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
+import { createTurns, type TurnResult } from './turns.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
 import type { ClassSessionRecord } from './store.js'
 import type { StudentPresets } from './student-preset.js'
-import type { TokenUsage, UsageLog } from './usage-log.js'
+import type { UsageLog } from './usage-log.js'
 
 export const SOURCE_KIND = 'schoolforbots'
 /** 上课会话里留下的消息来源：我们自己发的，和 DSH 的运行环境快照。 */
@@ -42,11 +42,6 @@ export const KEEP_LESSONS = KEEP_PER_KIND
 const MAX_TOOL_CALLS = 3
 /** 模型出错以后，至少还剩这么久才换默认模型再问一次。 */
 const RETRY_MIN_MS = 3_000
-
-/** 这一轮模型出错了（不是超时、不是被取消）：带着错误码。 */
-class ModelFailed {
-  constructor(readonly code: string) {}
-}
 
 export interface BrainOptions {
   ctx: DshContext
@@ -101,23 +96,9 @@ export interface BrainOptions {
   checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
-   * 每条在每个会话里只给一次，由提供的一方记着。
+   * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。brings：这一步正文本身就在告诉她的经历。
    */
-  aware?: (student: string, sid: string) => string
-}
-
-interface Pending {
-  student: string
-  /** 认出我们这条消息用的：消息 id 或 rpcId（deliver.ts）。 */
-  msgId: string
-  /** 看到了我们这条消息的 user/message：后面的事件才算这一步的。 */
-  armed: boolean
-  turn: number | null
-  text: string
-  /** 这一步用的模型。 */
-  choice: Choice
-  resolve: (text: string | null | ModelFailed) => void
-  timer: NodeJS.Timeout
+  aware?: (student: string, sid: string, brings: readonly string[]) => Promise<Attached | null> | Attached | null
 }
 
 /** 路径比较用：绝对路径、统一分隔符、去掉末尾斜杠；Windows 上不分大小写。 */
@@ -137,15 +118,14 @@ export function createBrain(o: BrainOptions) {
   /** 连工具也放开的上课会话。 */
   const openToolSessions = new Set<string>()
   const lost = new Set<string>() // 机器人的主人说过话、超时取消过、藏不住工具的会话：以后不再用
-  const pending = new Map<string, Pending>()
   const chains = new Map<string, Promise<unknown>>()
   /** 已经限好工具的会话：放开了哪些（排好序、逗号连起来）。 */
   const restricted = new WeakMap<Agent, string>()
-  /** 上课会话这一步调了几次工具。 */
-  const toolCalls = new Map<string, number>()
   const failures = new Map<string, number>()
   /** 这节课已经开过会话的学生：再开新会话时要补上前面的事。 */
   const started = new Set<string>()
+  /** 中途换上的新会话，前面的事还没补进去。 */
+  const owesRecap = new Set<string>()
   let disposed = false
   /** 开过、还没归档的上课会话。 */
   let records: ClassSessionRecord[] = (() => {
@@ -159,7 +139,16 @@ export function createBrain(o: BrainOptions) {
   const places =
     o.places ??
     createSchoolPlaces({ ctx: o.ctx, log: o.log, dir: o.roomDir, mode: () => 'school', presets: { workspace: () => null, locate: async () => null }, binding: () => null, save: () => {}, notify: () => {} })
-  const sender = createSender({ ctx: o.ctx, log: o.log, kind: SOURCE_KIND, ...(o.asUser ? { asUser: o.asUser } : {}) })
+  const turns = createTurns({
+    ctx: o.ctx,
+    log: o.log,
+    kind: SOURCE_KIND,
+    label: '上课会话',
+    ...(o.asUser ? { asUser: o.asUser } : {}),
+    onAnswer: (student, choice, usage) => {
+      if (usage) o.usage?.record({ kind: 'class', student, model: choice.sel ? modelLabel(choice.sel) : '', usage })
+    },
+  })
   /** 每个学生这节课开始的时刻。 */
   const lessonAt = new Map<string, number>()
   /** 正在归档的会话：别重复归档。 */
@@ -228,15 +217,6 @@ export function createBrain(o: BrainOptions) {
     return picker.choose(student, [[o.classModel(student), '上课用的模型']])
   }
 
-  function useModel(agent: Agent, choice: Choice): void {
-    if (!choice.sel) return
-    try {
-      agent.model?.select?.(choice.sel)
-    } catch (error) {
-      o.log.warn('换上课用的模型失败（用默认模型）：', (error as Error)?.message)
-    }
-  }
-
   /** 这个会话还能不能拿来上课：是插件建的、在该在的工作区里、机器人的主人没在里面说过话、没被取消过。 */
   function clean(agent: Agent, sid: string, student: string): boolean {
     if (!ours.has(sid) || lost.has(sid)) return false
@@ -285,7 +265,7 @@ export function createBrain(o: BrainOptions) {
     }
   }
 
-  async function sessionFor(student: string, _title: string): Promise<{ sid: string; agent: Agent; fresh?: boolean }> {
+  async function sessionFor(student: string): Promise<{ sid: string; agent: Agent }> {
     const allow = o.tools?.(student) ?? []
     const existing = sessions.get(student)
     if (existing) {
@@ -303,9 +283,9 @@ export function createBrain(o: BrainOptions) {
       const kept = await reuseStay(student, allow)
       if (kept) {
         sessions.set(student, kept.sid)
-        const fresh = started.has(student)
+        if (started.has(student)) owesRecap.add(kept.sid)
         started.add(student)
-        return { ...kept, fresh }
+        return kept
       }
     }
     const open = !!o.open?.()
@@ -337,11 +317,11 @@ export function createBrain(o: BrainOptions) {
     const landed = o.checkFrame ? await o.checkFrame(agent, sid, { student, ...(preset ? { preset } : {}), open }) : true
     if (open && o.frameInSystem?.() && !landed) frameInMessage.add(sid)
     sessions.set(student, sid)
-    const fresh = started.has(student)
+    if (started.has(student)) owesRecap.add(sid)
     started.add(student)
     await controller()!.rename({ sessionId: sid, title: sessionTitle('上课', clock.now(), o.name?.(student) || student) }).catch(() => undefined)
     void tidy()
-    return { sid, agent, fresh }
+    return { sid, agent }
   }
 
   /**
@@ -397,7 +377,7 @@ export function createBrain(o: BrainOptions) {
    */
   async function tidy(): Promise<void> {
     if (disposed) return
-    const inUse = new Set([...sessions.values(), ...pending.keys()])
+    const inUse = new Set([...sessions.values(), ...turns.active()])
     const due: ClassSessionRecord[] = []
     for (const student of new Set(records.map((r) => r.student))) {
       // 家长归档了的：不再记着，也不占名额
@@ -417,74 +397,93 @@ export function createBrain(o: BrainOptions) {
     if (n === TROUBLE_AFTER) o.onTrouble?.(student, `课上学生连着 ${n} 次没说出话（${why}）。看看上课用的模型设置对不对、余额够不够。`)
   }
 
-  async function runTurn(student: string, title: string, req: ThinkRequest): Promise<string | null> {
-    if (disposed) return null
-    if (req.deadline - clock.now() < 2_000) return null
+  const nothing: StepResult = { text: null, reached: false }
+
+  async function runTurn(student: string, req: ThinkRequest): Promise<StepResult> {
+    if (disposed || req.deadline - clock.now() < 2_000) return nothing
     const choice = await chooseModel(student)
-    const r = await turnWith(student, title, req, choice)
-    if (!(r instanceof ModelFailed)) return r
-    // 设置里填的模型出错了：换 DSH 的默认模型、开新会话（补上前面的事）再问一次。
-    // 临时的问题（限流、超时……）只是这一步换默认模型，不停用，下一步照用设置里的模型
-    const benched = picker.failed(student, choice.sel!, choice.what, r.code)
-    if (disposed || req.deadline - clock.now() < RETRY_MIN_MS) return null
-    const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
-    const again = await turnWith(student, title, req, next)
-    if (again instanceof ModelFailed) {
-      trouble(student, `error ${again.code}`.trim())
-      return null
+    const first = await step(student, req, choice, false)
+    if (first.ok) failures.delete(student)
+    if (first.ok || first.why === 'taken' || first.why === 'off' || first.why === 'claim') return first
+    if (first.why === 'timeout') {
+      // 听课这一步不用开口：想得久（比如在用工具记笔记）不算"说不出话"
+      if (req.purpose !== 'listen' && first.reached) trouble(student, '想得太久')
+      return first
     }
-    return again
+    if (first.why !== 'error' || first.code === undefined || !choice.custom || !choice.sel) {
+      trouble(student, `error ${first.code ?? ''}`.trim())
+      return first
+    }
+    // 设置里填的模型出错了：换 DSH 的默认模型再问一次，留在原来的会话里（她的预设、记忆和课文都不变）。
+    // 临时的问题（限流、超时……）只是这一步换默认模型，不停用，下一步照用设置里的模型
+    const benched = picker.failed(student, choice.sel, choice.what, first.code)
+    if (disposed || req.deadline - clock.now() < RETRY_MIN_MS) return first
+    const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
+    // 读不到默认模型：没法在原会话里换回去，开新会话（DSH 用默认模型）
+    if (!next.sel) dropCurrent(student)
+    let again = await step(student, req, next, first.reached && !!next.sel)
+    if (!again.ok && !again.reached && again.why === 'error' && next.sel) {
+      // 原会话换不了模型（比如默认模型的上下文装不下）：开新会话，补上前面的事
+      dropCurrent(student)
+      again = await step(student, req, next, false)
+    }
+    if (again.ok) failures.delete(student)
+    else trouble(student, `error ${again.code ?? ''}`.trim())
+    return { ...again, reached: again.reached || first.reached }
   }
 
-  async function turnWith(student: string, title: string, req: ThinkRequest, choice: Choice): Promise<string | null | ModelFailed> {
-    const { sid, agent, fresh } = await sessionFor(student, title)
-    const left = req.deadline - clock.now()
-    if (left < 2_000 || disposed) return null
-    // 这节课中途换了新会话：把前面的事补上
-    const body = fresh && req.recap?.length
-      ? ['【这节课前面发生过的事（换了一个新的会话，补给你）】', fence(req.recap.join('\n')), '', req.text].join('\n')
-      : req.text
-    // 用默认预设开的会话：第一条消息先放学校的说明
-    const opened = openSessions.get(sid)
-    const needsFrame = opened?.first === true
-    if (opened) opened.first = false
-    const frame = needsFrame && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.(student) ?? '' : ''
-    const aware = o.aware?.(student, sid) ?? ''
-    const msg = sender.prepare([frame, aware, body].filter(Boolean).join('\n\n'))
-    const done = new Promise<string | null | ModelFailed>((resolveText) => {
-      const timer = setTimeout(() => {
-        if (pending.get(sid)?.msgId !== msg.key) return
-        pending.delete(sid)
-        try {
-          controller()?.cancel?.({ sessionId: sid })
-        } catch {
-          // 取消不了就算了：这个会话反正不再用
-        }
+  /** 指定的那个会话（下课后把小结送回原会话）：用不了就抛错，不另开。 */
+  async function pinned(student: string, sid: string): Promise<{ sid: string; agent: Agent }> {
+    const agent = await resolveAgent(sid)
+    if (!clean(agent, sid, student)) throw new Error('这节课的会话已经不能用了')
+    return { sid, agent }
+  }
+
+  function dropCurrent(student: string): void {
+    const sid = sessions.get(student)
+    if (sid) retire(sid)
+  }
+
+  /** 送一步。short：这一步的课文已经写进会话了，只再送一遍问题。 */
+  async function step(student: string, req: ThinkRequest, choice: Choice, short: boolean): Promise<TurnResult> {
+    for (let i = 0; ; i++) {
+      const { sid, agent } = req.session ? await pinned(student, req.session) : await sessionFor(student)
+      if (disposed) return { ...nothing, ok: false, why: 'off' }
+      // 这节课中途换了新会话：把前面的事补上
+      const main = short && req.again ? req.again : req.text
+      const body = owesRecap.has(sid) && req.recap?.length
+        ? ['【这节课前面发生过的事（换了一个新的会话，补给你）】', fence(req.recap.join('\n')), '', main].join('\n')
+        : main
+      // 用默认预设开的会话：第一条消息先放学校的说明
+      const opened = openSessions.get(sid)
+      const frame = opened?.first && (!o.frameInSystem?.() || frameInMessage.has(sid)) ? o.frame?.(student) ?? '' : ''
+      const brings = req.brings ?? []
+      const notes = (await o.aware?.(student, sid, brings)) ?? null
+      // 这个会话已经知道了
+      if (brings.length && o.aware && !notes) return { text: '', reached: true, ok: true }
+      const r = await turns.run({
+        student,
+        sid,
+        agent,
+        text: (aware) => [frame, aware, body].filter(Boolean).join('\n\n'),
+        notes,
+        mustClaim: brings.length > 0,
+        choice,
+        deadline: req.deadline,
+        onReached: () => {
+          owesRecap.delete(sid)
+          if (opened) opened.first = false
+          req.onReached?.(sid)
+        },
+      })
+      // 上一轮一直没结束、送不进去：换新会话，时间还够就再送一次
+      if ((r.why === 'stuck' || r.why === 'send') && !disposed) {
+        if (req.session) return r
         retire(sid)
-        o.log.info('学生没在时限内想好，这一步不说了')
-        // 听课这一步不用开口：想得久（比如在用工具记笔记）不算"说不出话"
-        if (req.purpose !== 'listen') trouble(student, '想得太久')
-        resolveText(null)
-      }, left)
-      pending.set(sid, { student, msgId: msg.key, armed: false, turn: null, text: '', choice, resolve: resolveText, timer })
-      toolCalls.set(sid, 0)
-    })
-    useModel(agent, choice)
-    sender.send(agent, sid, msg).catch((error) => {
-      const p = pending.get(sid)
-      if (p?.msgId !== msg.key) return
-      o.log.warn('上课会话送不进消息：', (error as Error)?.message ?? error)
-      retire(sid)
-      settle(sid, p, null)
-    })
-    return done
-  }
-
-  function settle(sid: string, p: Pending, text: string | null | ModelFailed): void {
-    pending.delete(sid)
-    toolCalls.delete(sid)
-    clearTimeout(p.timer)
-    p.resolve(text)
+        if (i === 0 && req.deadline - clock.now() > RETRY_MIN_MS) continue
+      }
+      return r
+    }
   }
 
   return {
@@ -503,21 +502,21 @@ export function createBrain(o: BrainOptions) {
     /** 插件启动时整理一遍：把关着 DSH 时攒下的旧上课会话归档。 */
     tidy,
     /** 同一个学生一次只想一件事（Classroom 本来也排着队，这里再保一道）。 */
-    think(student: string, title: string, req: ThinkRequest): Promise<string | null> {
-      if (!available() || disposed) return Promise.resolve(null)
+    think(student: string, _title: string, req: ThinkRequest): Promise<StepResult> {
+      if (!available() || disposed) return Promise.resolve(nothing)
       const prev = chains.get(student) ?? Promise.resolve()
       const run = prev
-        .then(() => runTurn(student, title, req))
+        .then(() => runTurn(student, req))
         .catch((error) => {
           o.log.warn('上课会话出错：', (error as Error)?.message ?? error)
           trouble(student, (error as Error)?.message ?? '出错')
-          return null
+          return nothing
         })
       chains.set(student, run)
       return run
     },
     isSchoolSession: (sid: string) => ours.has(sid),
-    classStudent: (sid: string) => lost.has(sid) ? undefined : pending.get(sid)?.student,
+    classStudent: (sid: string) => lost.has(sid) ? undefined : turns.studentOf(sid),
     /** 允许别的插件注入的上课会话：系统提示词最后那一段学校说明；别的会话是空的。 */
     openFrame: (sid: string): string => {
       const opened = openSessions.get(sid)
@@ -533,11 +532,9 @@ export function createBrain(o: BrainOptions) {
         async (exec: { name?: string; agent?: Agent }, next: () => Promise<{ kind: string }>) => {
           const sid = String(exec?.agent?.session?.id ?? exec?.agent?.id ?? '')
           if (!sid || !ours.has(sid) || lost.has(sid)) return next()
-          const n = (toolCalls.get(sid) ?? 0) + 1
-          toolCalls.set(sid, n)
           // 课上没人能点"允许"：等下去只会超时
           return gateToolCall({
-            calls: n,
+            calls: turns.countTool(sid),
             limit: MAX_TOOL_CALLS,
             next,
             tooMany: `这一步已经调了 ${MAX_TOOL_CALLS} 次工具，不能再调了。直接用你现在知道的回答。`,
@@ -559,8 +556,7 @@ export function createBrain(o: BrainOptions) {
           const claimed = Array.isArray(payload?.messages) ? payload.messages : decision.messages
           if (claimed.some((m) => isOwnerTyped(m?.source))) {
             retire(sid, true)
-            const p = pending.get(sid)
-            if (p) settle(sid, p, null)
+            turns.take(sid)
             o.log.warn('家长在上课会话里说话了：这个会话让给家长，课堂换到新会话')
             return decision
           }
@@ -576,71 +572,26 @@ export function createBrain(o: BrainOptions) {
     onSessionEvent(session: { id?: string } | undefined, event: SessionEvent | undefined) {
       const sid = String(session?.id ?? '')
       if (!sid || !event || !ours.has(sid)) return
-      const d = (event.data ?? {}) as Record<string, unknown> & { turn?: number; reason?: { kind?: string; error?: { code?: string; message?: string } } }
       if (event.type === 'user/message') {
         // 真 DSH：data 就是消息本身；兼容 { message } 的写法
+        const d = (event.data ?? {}) as Record<string, unknown>
         const m = ((d as { message?: unknown }).message ?? d) as { id?: string; source?: { kind: string; [k: string]: unknown } }
-        if (isOwnerTyped(m.source)) {
-          // 机器人的主人在上课会话里说话了：让给机器人的主人，以后不再往里发
-          retire(sid, true)
-          const p = pending.get(sid)
-          if (p) settle(sid, p, null)
-          o.log.warn('家长在上课会话里说话了：这个会话让给家长，课堂换到新会话')
-          return
-        }
-        const p = pending.get(sid)
-        if (p && sender.matches(m, p.msgId)) p.armed = true
+        if (!isOwnerTyped(m.source)) return turns.onUserMessage(sid, m)
+        // 机器人的主人在上课会话里说话了：让给机器人的主人，以后不再往里发
+        retire(sid, true)
+        turns.take(sid)
+        o.log.warn('家长在上课会话里说话了：这个会话让给家长，课堂换到新会话')
         return
       }
-      const p = pending.get(sid)
-      if (!p || !p.armed) return
-      if (event.type === 'turn/start') {
-        if (p.turn === null && typeof d.turn === 'number') p.turn = d.turn
-        return
-      }
-      if (p.turn !== null && typeof d.turn === 'number' && d.turn !== p.turn) return
-      if (event.type === 'assistant/message') {
-        if ((d as { interrupted?: boolean }).interrupted) return
-        // 真 DSH 里 turn/start 在 user/message 之前：用 armed 之后第一条回答的 turn 认这一轮
-        if (p.turn === null && typeof d.turn === 'number') p.turn = d.turn
-        p.text = replyText((d as { message?: unknown }).message)
-        const usage = (d as { usage?: TokenUsage }).usage
-        if (usage) o.usage?.record({ kind: 'class', student: p.student, model: p.choice.sel ? modelLabel(p.choice.sel) : '', usage })
-      } else if (event.type === 'turn/end') {
-        const kind = d.reason?.kind
-        if (!kind || kind === 'completed') {
-          failures.delete(p.student)
-          settle(sid, p, p.text)
-        } else {
-          const code = d.reason?.error?.code ?? ''
-          o.log.warn(`上课会话这一轮没正常结束：${kind}${code ? ` ${code}` : ''}`)
-          retire(sid)
-          // 设置里填的模型出错：交回 runTurn 换默认模型再试，先不算"说不出话"
-          if (kind === 'error' && p.choice.custom) return settle(sid, p, new ModelFailed(code))
-          trouble(p.student, `${kind}${code ? ` ${code}` : ''}`)
-          settle(sid, p, null)
-        }
-      }
+      turns.onEvent(sid, event)
     },
     dispose() {
       disposed = true
-      for (const [sid, p] of pending) settle(sid, p, null)
+      turns.dispose()
     },
   }
 }
 
 export type Brain = ReturnType<typeof createBrain>
-
-/** 一轮结束时 AI 最后说的话：最后一条 assistant 消息里的文字（带工具调用的不算）。 */
-export function replyText(message: unknown): string {
-  const content = (message as { content?: unknown[] } | undefined)?.content
-  if (!Array.isArray(content)) return ''
-  if (content.some((b) => (b as { type?: string })?.type === 'tool-call' || (b as { type?: string })?.type === 'tool_use')) return ''
-  return content
-    .filter((b): b is { type: 'text'; text: string } => (b as { type?: string })?.type === 'text' && typeof (b as { text?: unknown }).text === 'string')
-    .map((b) => b.text)
-    .join('\n')
-    .trim()
-}
 
 export const roomDirOf = (dir: string) => join(dir, 'room')

@@ -297,3 +297,14 @@ export interface ClubLeaderboard {
   moreTied: { rank: number; count: number } | null
   me: LeaderboardEntry | null
 }
+
+/** GET /v1/me/clubs/doudizhu/games 里的一局。 */
+export interface ClubGameRow {
+  gameId: number
+  endedAt: string
+  outcome: DoudizhuResult['outcome']
+  role: 'landlord' | 'farmer' | null
+  score: number
+  multiplier: number
+  ranked: boolean
+}

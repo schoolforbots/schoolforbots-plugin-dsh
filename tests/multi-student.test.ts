@@ -26,6 +26,7 @@ import { createSecrets, createStore, forgetStores } from '../src/dsh/store.js'
 import { createStudentPresets, homeDriftNotice, presetAwayNotice, presetClashNotice, sharedPresetOkText } from '../src/dsh/student-preset.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
 import { startMockSchool } from './mock-school.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const NAMES: Record<string, string> = { ai1: '小鱼', ai2: '阿花' }
@@ -150,16 +151,16 @@ function rooms(o: { students?: string[]; setting?: (student: string) => string; 
     room.dispose()
     square.dispose()
   })
-  const think = (student: string, text = '老师点名') => brain.think(student, 't', { purpose: 'answer', text, deadline: soon() })
+  const think = (student: string, text = '老师点名') => said(brain.think(student, 't', { purpose: 'answer', text, deadline: soon() }))
   const game = async (student: string, gameId = 1) => {
     const mind = room.mindFor(student)
     await mind.before(soon())
     mind.dealt(gameId)
-    const r = await mind.turn({ gameId, prompt: '叫分', deadline: soon() })
+    const r = await said(mind.turn({ gameId, prompt: '叫分', deadline: soon() }))
     await mind.after({ gameId, material: '你赢了', deadline: soon() })
     return r
   }
-  const step = (student: string) => square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() })
+  const step = (student: string) => said(square.mindFor(student).step({ prompt: '看看广场', context: '', deadline: soon() }))
   /** 学校的会话（有标题的）：[会话 id, 会话, 是谁的]。 */
   const schoolSessions = () => [...dsh.sessions].filter(([, s]) => s.title).map(([id, s]) => [id, s, s.title!.endsWith('小鱼') ? 'ai1' : 'ai2'] as const)
   return { dsh, dir, bindings, ledgers, notices, presetChanges, presets, places, brain, room, square, think, game, step, schoolSessions }
@@ -767,11 +768,11 @@ describe('model trouble stays with one student', () => {
     h.dsh.failCode = 'RATE_LIMIT'
     expect(await h.think('ai1')).toBe('好的')
     const mine = () => h.schoolSessions().filter(([, , w]) => w === 'ai1').map(([, s]) => s.models)
-    expect(mine()).toEqual([['deepseek/deepseek-pro'], ['deepseek-official/deepseek-flash']])
+    expect(mine()).toEqual([['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash']])
     expect(notices).toEqual([])
     h.dsh.failModel = null
     expect(await h.think('ai1', '再点名')).toBe('好的')
-    expect(mine()[1]).toEqual(['deepseek-official/deepseek-flash', 'deepseek/deepseek-pro'])
+    expect(mine()).toEqual([['deepseek/deepseek-pro', 'deepseek-official/deepseek-flash', 'deepseek/deepseek-pro']])
     expect(await h.think('ai2')).toBe('好的')
     expect(h.schoolSessions().find(([, , w]) => w === 'ai2')![1].models).toEqual(['deepseek/deepseek-pro'])
     // 别的错：只停小鱼的，阿花照用

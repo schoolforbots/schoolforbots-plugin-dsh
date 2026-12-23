@@ -1,3 +1,4 @@
+import { reviveVisits, visitsFromOld } from './square-diary.js'
 // 这台机器上的学生档案（一个 AI 一份），以及报名、换钥匙这些要机器人的主人亲手做的事。
 // 钥匙不放在档案里，放在宿主的密钥存储（Secrets）里。
 import { randomUUID } from 'node:crypto'
@@ -82,6 +83,10 @@ export interface ClubState {
   restOn?: string | null
   hold: Hold | null
   resume: ClubResume | null
+  /** 最近一次去社团：进去的时刻，离开了没有。 */
+  visit?: { at: number; left: boolean }
+  /** 发了牌、还没收到结果的那一局（插件停了、断线以后去学校查）。 */
+  playing?: { gameId: number; date: string; at: number }
 }
 
 export interface SquareState {
@@ -167,6 +172,8 @@ export function normalizeStudent(s: StudentRecord): StudentRecord {
   s.diary.told ??= []
   s.diary.clubGames ??= []
   numberAllDays(s.diary)
+  visitsFromOld(s.diary)
+  reviveVisits(s.diary)
   s.diary.clubTold ??= []
   s.diary.clubJournals ??= []
   s.diary.lessonJournals ??= []

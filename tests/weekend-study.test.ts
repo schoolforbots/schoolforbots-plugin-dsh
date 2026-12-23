@@ -16,7 +16,7 @@ import { CLASS_SOON_MS, classSoonReason, DEFAULT_SCHOOL_CONFIG, School } from '.
 import { keyName, newStudent, type StudentRecord } from '../src/core/students.js'
 import { handlePanel } from '../src/dsh/panel-api.js'
 import { SquareAttendance } from '../src/core/square-attendance.js'
-import { addSquareChat, LEAVE_TEXT } from '../src/core/square-diary.js'
+import { enterSquare, addSquareChat, LEAVE_TEXT } from '../src/core/square-diary.js'
 import { clubWelcome, ME, P52, P61, result, room } from './club-fixtures.js'
 import { startMockSchool, type MockSchool } from './mock-school.js'
 
@@ -483,6 +483,7 @@ describe('leaving the square because class is soon', () => {
     const t = await schoolWith({ weekendStudy: true, square: true })
     const prompts: string[] = []
     ;(app as unknown as { host: { squareMind: () => unknown } }).host.squareMind = () => ({ step: async (r: { prompt: string }) => (prompts.push(r.prompt), '今天和阿花聊了一会儿，快上课了就先走了。') })
+    enterSquare(t.s.diary, Date.now() - 120_000)
     addSquareChat(t.s.diary, { conversationId: 'c1', date: '2026-12-05', startedAt: Date.now() - 60_000, endedAt: Date.now() - 1_000, with: ['小美家的阿花'], mine: 2, theirs: [{ name: '小美家的阿花', n: 2 }], left: [], ended: '聊完了', lines: [] } as never)
     await app!.squareLeave(t.s, 'class')
     expect(prompts[0]).toContain('你刚离开课后广场（快上课了，你去上课）')

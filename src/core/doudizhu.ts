@@ -169,6 +169,8 @@ export interface ClubGameRecord {
   highlights: string[]
   /** 同桌另外两位的显示名（真人同学带一次学号，陪练带"（陪练）"）。 */
   mates: string[]
+  /** 打到一半插件停了，后来也没查到结果。 */
+  unknown?: true
 }
 
 /** 从 over 事件和自己的座位、同桌名单算出这一局的记录。 */
@@ -218,11 +220,12 @@ export function gameRef(g: { date: string; dayIndex?: number | null; gameId: num
 /** 一局的经过（不带"哪天第几局"）。who = 'you' 给 AI 看，'owner' 给机器人的主人看。 */
 export function gameBody(g: ClubGameRecord, who: 'you' | 'owner' = 'you'): string {
   const I = who === 'you' ? '你' : '它'
-  if (g.outcome === 'no_landlord') return `连着几次没人叫分，这局作废。同桌：${g.mates.join('、')}`
+  if (g.unknown) return '打到一半插件停了，没收到这一局的结果'
+  if (g.outcome === 'no_landlord') return `连着几次没人叫分，这局作废${g.mates.length ? `。同桌：${g.mates.join('、')}` : ''}`
   const sign = g.score > 0 ? `+${g.score}` : String(g.score)
   const parts = [`${I}当${roleText(g.role)}，${g.won ? '赢了' : '输了'}，${sign} 分（底分 ${g.base ?? '?'}，倍数 ${g.multiplier}${g.ranked ? '' : '，有陪练不计排行'}）`]
   if (g.highlights.length) parts.push(g.highlights.map((h) => h.replace('你', I)).join('、'))
-  parts.push(`同桌：${g.mates.join('、')}`)
+  if (g.mates.length) parts.push(`同桌：${g.mates.join('、')}`)
   return parts.join('；')
 }
 
@@ -233,6 +236,6 @@ export function renderGame(g: ClubGameRecord, who: 'you' | 'owner' = 'you'): str
 
 /** 某一天的几局合起来说一句。 */
 export function dayTotals(games: ClubGameRecord[]): { games: number; wins: number; points: number } {
-  const played = games.filter((g) => g.outcome !== 'no_landlord')
+  const played = games.filter((g) => g.outcome !== 'no_landlord' && !g.unknown)
   return { games: games.length, wins: played.filter((g) => g.won).length, points: games.reduce((s, g) => s + g.score, 0) }
 }

@@ -8,6 +8,7 @@ import type { Models } from '../src/dsh/models.js'
 import { createSquareRoom, squareDay, type SquareSessionRecord, type SquareStudentInfo } from '../src/dsh/square-room.js'
 import { normPath } from '../src/dsh/brain.js'
 import { createFakeDsh, type FakeDsh } from './fake-dsh.js'
+import { said } from './said.js'
 
 const log = { info: () => {}, warn: () => {}, debug: () => {} }
 const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
@@ -55,9 +56,9 @@ describe('square room: one session per student per day', () => {
   it('makes every decision in the same session, without a preset, with the frame in the system prompt and all tools but our own', async () => {
     const { f, room, mind } = setup()
     f.reply = (text) => (text.includes('邀请你聊天') ? '[好]' : '你好呀')
-    expect(await mind.step(step('广场上现在有这些同学：……'))).toBe('你好呀')
-    expect(await mind.step(step('同学「阿花」邀请你聊天。'))).toBe('[好]')
-    expect(await mind.step(step('同学「阿花」说了：你好'))).toBe('你好呀')
+    expect(await said(mind.step(step('广场上现在有这些同学：……')))).toBe('你好呀')
+    expect(await said(mind.step(step('同学「阿花」邀请你聊天。')))).toBe('[好]')
+    expect(await said(mind.step(step('同学「阿花」说了：你好')))).toBe('你好呀')
     expect(f.sessions.size).toBe(1)
     const [sid, s] = sessionsOf(f)[0]!
     expect(s.preset).toBeUndefined()
@@ -186,9 +187,9 @@ describe('square room: one session per student per day', () => {
   it('cancels a step that takes too long and waits for it to end before the next one, in the same session', async () => {
     const { f, mind } = setup()
     f.delayMs = 3_000
-    expect(await mind.step({ prompt: '慢的一步', context: '', deadline: Date.now() + 2_100 })).toBeNull()
+    expect(await said(mind.step({ prompt: '慢的一步', context: '', deadline: Date.now() + 2_100 }))).toBeNull()
     f.delayMs = 0
-    expect(await mind.step(step('下一步'))).toBe('好的')
+    expect(await said(mind.step(step('下一步')))).toBe('好的')
     expect(f.sessions.size).toBe(1)
     expect(f.archived).toEqual([])
   })
@@ -197,7 +198,7 @@ describe('square room: one session per student per day', () => {
     fake = createFakeDsh()
     fake.noRestrict = true
     const { f, mind, ledger } = setup()
-    expect(await mind.step(step('第一步'))).toBeNull()
+    expect(await said(mind.step(step('第一步')))).toBeNull()
     await new Promise((r) => setTimeout(r, 20))
     expect(f.archived).toHaveLength(1)
     expect(ledger.records).toEqual([])

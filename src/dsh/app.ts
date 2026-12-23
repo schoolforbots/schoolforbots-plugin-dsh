@@ -1,5 +1,8 @@
 // DSH 这一侧的接线：把核心的 School 接到 DSH 的会话（brain）、工具和 /school 命令上。
 // 规矩都在 core/school.ts 里；这里只管 DSH 的形状：会话编号怎么拿、工具和命令长什么样。
+import type { SessionHistory } from '../core/notes.js'
+import type { ToldStore } from '../core/told.js'
+import type { NoteSource } from './note.js'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -119,6 +122,10 @@ export interface AppDeps {
   replays?: ReplaySink
   /** 上课回放的本地网页（/school replay）。 */
   replayViewer?: ReplayViewer
+  /** 告知记录存在哪；不给就只记在内存里。 */
+  told?: ToldStore
+  /** 会话历史里查得到的事。 */
+  history?: SessionHistory
   /** 敏感工具的把关：这一轮是不是机器人的主人亲手发起的、请机器人的主人在 DSH 界面上批准。不给就不把关（只在测试里）。 */
   guard?: ToolGuard
   log: Logger
@@ -153,6 +160,8 @@ export function createApp(d: AppDeps) {
       // 社团、课后广场的每一步都在学生自己的会话里想（带着她本人的人格和记忆）；不用无状态的单次调用顶替她
       ...(d.gameRoom ? { gameMind: (student: string) => (d.gameRoom!.available() ? d.gameRoom!.mindFor(student) : null) } : {}),
       ...(d.squareRoom ? { squareMind: (student: string) => (d.squareRoom!.available() ? d.squareRoom!.mindFor(student) : null) } : {}),
+      ...(d.told ? { told: d.told } : {}),
+      ...(d.history ? { history: d.history } : {}),
       secrets: d.secrets,
       store: { get students() { return d.store.state.students }, save: () => d.store.save() },
       log: d.log,
@@ -249,8 +258,7 @@ export function createApp(d: AppDeps) {
         const a = (args ?? {}) as Record<string, unknown>
         const count = typeof a.count === 'number' && Number.isInteger(a.count) ? Math.min(20, Math.max(1, a.count)) : undefined
         // 只有机器人的主人亲手发起的这一轮里看的，才算转告过
-        const ownerSees = d.guard ? d.guard.ownerTurn(sessionOf(exec?.agent)) : true
-        return run({ verb: 'broadcasts', ownerSees, ...(count ? { count } : {}) })(args, exec)
+        return run({ verb: 'broadcasts', ...(count ? { count } : {}) })(args, exec)
       },
     }),
     tool({
@@ -752,8 +760,12 @@ export function createApp(d: AppDeps) {
     return r.ok ? { kind: 'success', text: r.text } : { kind: 'error', text: r.text }
   }
 
-  const noteSource = {
-    noteFor: (session: string) => (d.brain.isSchoolSession(session) || d.gameRoom?.isGameSession(session) || d.squareRoom?.isSquareSession(session) ? null : school.noteFor(session)),
+  const schoolSession = (session: string) => d.brain.isSchoolSession(session) || !!d.gameRoom?.isGameSession(session) || !!d.squareRoom?.isSquareSession(session)
+  const noteSource: NoteSource = {
+    prepareNote: async (session) => {
+      if (!schoolSession(session)) await school.prepareNote(session)
+    },
+    noteFor: (session) => (schoolSession(session) ? null : school.noteFor(session)),
   }
 
   return {

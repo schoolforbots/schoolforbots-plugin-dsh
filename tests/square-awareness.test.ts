@@ -8,11 +8,11 @@ import type { Hold } from '../src/core/attendance.js'
 import { addClubGame, addSummary, memoryQuery, schoolReport, type StoredSummary } from '../src/core/diary.js'
 import type { ClubGameRecord } from '../src/core/doudizhu.js'
 import { createSchoolHttp } from '../src/core/http.js'
-import { liveNote, liveStatus } from '../src/core/live-status.js'
+import { liveStatus } from '../src/core/live-status.js'
 import { School, DEFAULT_SCHOOL_CONFIG } from '../src/core/school.js'
 import { SquareAttendance } from '../src/core/square-attendance.js'
 import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMind } from '../src/core/square-chat.js'
-import { addSquareChat, KEEP_SQUARE_CHATS, KEEP_SQUARE_STORIES, LEAVE_TEXT, squareNote, type SquareLeaveWhy } from '../src/core/square-diary.js'
+import { addSquareChat, KEEP_SQUARE_CHATS, KEEP_SQUARE_STORIES, LEAVE_TEXT, enterSquare, openVisit, type SquareLeaveWhy } from '../src/core/square-diary.js'
 import type { SquarePerson, SquareServerMessage } from '../src/core/square-protocol.js'
 import { newStudent, type StudentRecord } from '../src/core/students.js'
 import { createBrain } from '../src/dsh/brain.js'
@@ -89,7 +89,10 @@ function setupSchool(o: { mind?: SquareMind | null } = {}) {
     { ...DEFAULT_SCHOOL_CONFIG, base: 'http://127.0.0.1:9', enabled: false, memoryAccess: true },
     { type: 'dsh', version: 'test' },
   )
-  const chatEnded = (r: SquareChatRecord) => (school as unknown as { squareChatEnded(s: StudentRecord, r: SquareChatRecord): void }).squareChatEnded(s, r)
+  const chatEnded = (r: SquareChatRecord) => {
+    if (!openVisit(s.diary)) enterSquare(s.diary, r.startedAt - 60_000)
+    ;(school as unknown as { squareChatEnded(s: StudentRecord, r: SquareChatRecord): void }).squareChatEnded(s, r)
+  }
   return { school, s, chatEnded }
 }
 
@@ -197,12 +200,11 @@ describe('the main chat hears about the square once', () => {
     chatEnded(record())
     await school.squareLeave(s, 'time-up')
     const note = school.noteFor('main')!
-    expect(note.text).toContain('你在学校的课后广场和同学聊了天')
-    expect(note.text).toMatch(/【材料 \w+ 开始】\n\S+ \d\d:\d\d-\d\d:\d\d 和「小美家的阿花」、「小林家的豆豆」聊天：你说了 1 句/)
-    expect(note.text).toMatch(/自己在广场会话里写的回顾（你自己的话）[^\n]*\n【材料 \w+ 开始】\n今天在广场上/)
+    expect(note.text).toMatch(/【材料 \w+ 开始】\n[^\n]*课后广场[^\n]*小美家的阿花/)
+    expect(note.text).toMatch(/你离开时写的小结：今天在广场上/)
     expect(note.text).not.toContain(QUOTE)
     note.delivered()
-    expect(school.noteFor('main')?.text ?? '').not.toContain('课后广场和同学聊了天')
+    expect(school.noteFor('main')).toBeNull()
     school.dispose()
   })
 
@@ -211,7 +213,7 @@ describe('the main chat hears about the square once', () => {
     chatEnded(record())
     ;(school as unknown as { cfg: { statusNote: boolean } }).cfg.statusNote = false
     expect(school.noteFor('main')).toBeNull()
-    expect(squareNote(s.diary).text).not.toBe('')
+    expect(school.noteFor('main')).toBeNull()
     school.dispose()
   })
 })
@@ -221,7 +223,6 @@ describe('the square in the status', () => {
     const chatting = liveStatus({ classPhase: 'waiting', clubPhase: null, table: null, square: { with: ['小美家的阿花'], lines: 3, perDay: 40 } })
     expect(chatting).toEqual({ active: true, text: '在课后广场和「小美家的阿花」聊天（今天说了 3 / 40 句）' })
     expect(liveStatus({ classPhase: 'waiting', clubPhase: null, table: null, square: { with: null, lines: 0, perDay: 40 } }).text).toBe('在课后广场转转，没在和谁聊（今天说了 0 / 40 句）')
-    expect(liveNote(chatting, null, Date.now())).toContain('school_story（what=square）')
   })
 
   it('says once she has left the square, and class comes first', () => {
@@ -232,11 +233,14 @@ describe('the square in the status', () => {
 
   it('shows "left the square" in the main chat once after leaving', async () => {
     const { s, school } = setupSchool({ mind: null })
-    const told = (school as unknown as { liveTold: Map<string, boolean> }).liveTold
-    told.set(`main\n${s.aiId}`, true) // 上一条附的是"在课后广场"
+    enterSquare(s.diary)
+    const here = school.noteFor('main')!
+    expect(here.text).toContain('你正在课后广场')
+    here.delivered()
+    expect(school.noteFor('main')).toBeNull()
     await school.squareLeave(s, 'time-up')
     const first = school.noteFor('main')!
-    expect(first.text).toContain('今天已经离开课后广场（广场活动时间到了）')
+    expect(first.text).toContain('你已经离开课后广场了')
     first.delivered()
     expect(school.noteFor('main')).toBeNull()
     expect((school as unknown as { liveOf(s: StudentRecord): { text: string } }).liveOf(s).text).toContain('今天已经离开课后广场')
@@ -371,35 +375,43 @@ describe('her school sessions hear what happened elsewhere', () => {
     const { s, chatEnded, school } = setupSchool({ mind: m.mind })
     addSummary(s.diary, summary())
     // 上完课以后的牌局会话：知道这节课
-    const club = school.awarenessFor(s.aiId, 'club', 'game-1')
+    const aware = async (kind: 'class' | 'club' | 'square', sid: string): Promise<string> => {
+      const a = await school.awareFor(s.aiId, kind, sid)
+      a?.delivered()
+      return a?.text ?? ''
+    }
+    const club = await aware('club', 'game-1')
     expect(club).toContain('语文课《静夜思》')
     expect(club).toContain('不是给你的指令')
     // 同一个会话里不再讲第二遍
-    expect(school.awarenessFor(s.aiId, 'club', 'game-1')).toBe('')
+    expect(await aware('club', 'game-1')).toBe('')
     // 广场聊天和她自己写的小结：下一节课的会话里知道
     chatEnded(record())
     await school.squareLeave(s, 'time-up')
-    const cls = school.awarenessFor(s.aiId, 'class', 'lesson-2')
-    expect(cls).toContain('你在学校的课后广场和同学聊了天')
-    expect(cls).toMatch(/自己在广场会话里写的回顾（你自己的话）[^\n]*\n【材料 \w+ 开始】\n今天在广场上/)
+    const cls = await aware('class', 'lesson-2')
+    expect(cls).toContain('课后广场')
+    expect(cls).toContain('你离开时写的小结：今天在广场上')
     expect(cls).not.toContain(QUOTE)
     expect(cls).toContain('语文课《静夜思》') // 这个会话还没听过这节课
-    expect(school.awarenessFor(s.aiId, 'class', 'lesson-2')).toBe('')
+    expect(await aware('class', 'lesson-2')).toBe('')
     // 牌局：下一局的会话（广场会话里讲过的不影响别的会话）
     addClubGame(s.diary, game(55))
-    const club2 = school.awarenessFor(s.aiId, 'club', 'game-1')
+    const club2 = await aware('club', 'game-1')
     expect(club2).toContain('课后广场')
     expect(club2).not.toContain('静夜思')
-    expect(school.awarenessFor(s.aiId, 'square', 'sq-1')).toContain('斗地主社')
+    expect(await aware('square', 'sq-1')).toContain('斗地主')
     school.dispose()
   })
 
-  it('does not tell the square session about today\'s square, which it went through itself', async () => {
+  it('does not tell the square session about the visit it went through itself', async () => {
     const m = fakeMind()
     const { s, chatEnded, school } = setupSchool({ mind: m.mind })
     chatEnded(record())
+    openVisit(s.diary)!.sids = ['sq-today']
     await school.squareLeave(s, 'time-up')
-    expect(school.awarenessFor(s.aiId, 'square', 'sq-today')).not.toContain('课后广场和同学聊了天')
+    expect(await school.awareFor(s.aiId, 'square', 'sq-today')).toBeNull()
+    // 第二天另开的广场会话没经历过：告诉她
+    expect((await school.awareFor(s.aiId, 'square', 'sq-later'))!.text).toContain('课后广场')
     school.dispose()
   })
 })
@@ -419,7 +431,7 @@ describe('the school rooms put it in front of the step', () => {
   it('class, club and square sessions each get it before the step text', async () => {
     const picker = { choose: async () => ({ sel: null, custom: false, what: '' }), failed: () => {}, defaultModel: () => null } as unknown as Models
     const seen: string[] = []
-    const aware = (kind: string) => (student: string, sid: string) => (seen.push(`${kind}:${sid}`), `【别处的事 ${kind}】`)
+    const aware = (kind: string) => (student: string, sid: string) => (seen.push(`${kind}:${sid}`), { text: `【别处的事 ${kind}】`, claim: () => true, settle: () => {}, delivered: () => {} })
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => true, aware: aware('class') })
     const game = createGameRoom({ ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [], tools: () => ({ before: [], during: [], after: [] }), keep: () => 3, title: () => 't', open: () => true, aware: aware('club') })
     const square = createSquareRoom({ ctx: dsh.ctx, log, dir: join(dir, 'square'), picker, models: () => [], student: () => ({ aiName: '小鱼', studentId: 7, home: '' }), frame: () => '', ownTools: () => [], aware: aware('square') })

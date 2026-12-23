@@ -3,10 +3,11 @@
 //
 // - 同一个进程里，同一个文件只有一份内存副本：热重载时新旧实例共用它，旧实例迟到的写入不会把新状态盖掉。
 // - Windows 上换文件可能碰到 EPERM/EBUSY（杀毒、索引占用）：短暂重试，还不行就记日志，不把异常抛进上学循环。
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeStudent, type Secrets, type StudentRecord } from '../core/students.js'
+import type { ToldStore } from '../core/told.js'
 import type { Credentials, Logger } from './host.js'
 import type { GameSessionRecord } from './game-room.js'
 import type { SquareSessionRecord } from './square-room.js'
@@ -117,6 +118,30 @@ export interface Store {
   dir: string
   state: PluginState
   save(): void
+}
+
+/**
+ * 告知记录（told.json）：哪条经历在哪个会话里说过了。内容坏了把原文件改名留着、从空的开始，并调 onReset；
+ * 读不了（被别的程序占着）时这次启动不写它：宁可先不说，也不盖掉、不重复说。
+ */
+export function createToldStore(dir: string, log?: Logger, onReset?: () => void): ToldStore {
+  const file = join(dir, 'told.json')
+  let locked = false
+  return {
+    load() {
+      const had = existsSync(file)
+      try {
+        const data = readJson<unknown>(file, null, log)
+        if (had && data === null) onReset?.()
+        return data
+      } catch (error) {
+        locked = true
+        log?.warn(`告知记录读不了，这次启动先不告知她学校里的事：${(error as Error)?.message ?? error}`)
+        return null
+      }
+    },
+    save: (data) => !locked && writeJson(file, data, log),
+  }
 }
 
 const stores = new Map<string, Store>()

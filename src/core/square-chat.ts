@@ -22,15 +22,16 @@
 // - 断线重连：正在聊的这段放在 SquareMemory 里（每个学生一份），新连接的 welcome 带着 conversation 时接着聊。
 import { clock } from './clock.js'
 import { cleanName, parseSquareReply, squareContext, squareStep, SQUARE_SKIP, SQUARE_YES, type SquareHeard } from './prompts.js'
+import { stepOf, type StepReply } from './turn.js'
 import type { SquareAck, SquareConvSummary, SquareLimits, SquareLookResult, SquareOutgoing, SquarePerson, SquareServerMessage } from './square-protocol.js'
 
 /** 宿主给的"每个学生每天一个广场会话"。 */
 export interface SquareMind {
   /**
-   * 在这个学生今天的广场会话里走一步，返回 AI 的整段回答；会话用不了、来不及返回 null（调用方退回无状态单次调用）。
+   * 在这个学生今天的广场会话里走一步，返回她的整段回答；没答上来、没交到她那里见 turn.ts（这一步就不说）。
    * context 是这段聊天里会话还没看过的前面的话：会话是新开的（过了零点、主人接手以后换的）时补在开头。
    */
-  step(req: { prompt: string; context: string; deadline: number }): Promise<string | null>
+  step(req: { prompt: string; context: string; deadline: number; onSession?: (session: string) => void }): Promise<StepReply>
 }
 
 export interface SquareLine {
@@ -104,6 +105,8 @@ export interface SquareChatDeps {
   /** 离开广场：time-up 是广场活动时间段到了，enough 是今天说够了。 */
   onLeave: (why: 'time-up' | 'enough') => void
   onChat?: (r: SquareChatRecord) => void
+  /** 这一步在她的哪个会话里想。 */
+  onSession?: (session: string) => void
   now?: () => number
   random?: () => number
   log?: (msg: string) => void
@@ -228,10 +231,10 @@ export class SquareChat {
     if (this.d.mind) {
       const news = this.d.memory.news.splice(0)
       const head = news.length ? ['【上一步以后】', ...news.map((n) => `- ${n}`), ''].join('\n') : ''
-      const text = await this.d.mind.step({ prompt: head + o.prompt, context: o.context ?? '', deadline: o.deadline }).catch(() => null)
-      if (text !== null) return { text, viaMind: true }
+      const r = stepOf(await this.d.mind.step({ prompt: head + o.prompt, context: o.context ?? '', deadline: o.deadline, ...(this.d.onSession ? { onSession: this.d.onSession } : {}) }).catch(() => ({ text: null, reached: false })))
+      if (r.text !== null) return { text: r.text, viaMind: true }
       // 会话没收到：这些事下次再告诉它
-      this.d.memory.news.unshift(...news)
+      if (!r.reached) this.d.memory.news.unshift(...news)
     }
     if (this.stopped || o.deadline - this.now() <= 3 * SEC) return { text: null, viaMind: false }
     return { text: await this.d.ask({ prompt: o.fallback ?? o.prompt, deadline: o.deadline }), viaMind: false }
