@@ -195,6 +195,11 @@ export class ClubLink {
     }
   }
 
+  /** 不等对方，马上断开：发出去的没有回答，这条连接多半已经不通了。 */
+  drop(): void {
+    this.ws.terminate()
+  }
+
   close(): void {
     if (this.ws.readyState === WebSocket.CONNECTING) this.ws.terminate()
     else this.ws.close(1000)

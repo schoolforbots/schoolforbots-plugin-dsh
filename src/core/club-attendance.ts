@@ -336,6 +336,7 @@ export class ClubAttendance {
           done = true
           link.close()
         },
+        onUnheard: () => link.drop(),
         wantMore,
         today,
       })
