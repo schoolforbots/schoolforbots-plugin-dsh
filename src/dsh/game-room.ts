@@ -25,6 +25,7 @@ import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
 import { createOpener, NEW_RECORD, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
 import { modelLabel, type Models } from './models.js'
@@ -70,6 +71,8 @@ export interface GameSessionRecord {
   frameInMessage?: true
   /** 开在学生所在的工作区、一直接着用的那个（设置「学校会话开在哪」）。 */
   stay?: true
+  /** 她还没在里面说过话：先归档着（blank-session.ts）。 */
+  blank?: true
   /** 开的时候用的预设和位置：下次活动沿用它之前要对得上。 */
   with?: OpenedWith
 }
@@ -192,6 +195,7 @@ export function createGameRoom(o: GameRoomOptions) {
     return s
   }
   const recordOf = (sid: string) => records.find((r) => r.sid === sid)
+  const blanks = createBlankSessions({ ctx: o.ctx, log: o.log, find: recordOf, save: () => save() })
   const ownerOf = (sid: string): [string, Seat] | null => {
     for (const [student, s] of seats) if (s.sid === sid) return [student, s]
     return null
@@ -300,37 +304,46 @@ export function createGameRoom(o: GameRoomOptions) {
     const seat = seatOf(student)
     const allTools = openMode && !!o.openTools?.()
     const openedAt = now()
-    records.push({ sid, student, openedAt, ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), ...(r.place.student ? { stay: true as const } : {}), with: r.with })
+    records.push({ sid, student, openedAt, ...(seat.gameId !== null ? { gameId: seat.gameId } : {}), ...(openMode ? { open: true as const } : {}), ...(allTools ? { openTools: true as const } : {}), ...(r.place.student ? { stay: true as const } : {}), blank: true, with: r.with })
     save()
-    const agent = await agentOf(sid)
-    if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) {
+    seat.sid = sid
+    seat.used = false
+    seat.fresh = true
+    seat.rulesSent = false
+    try {
+      await blanks.rest(sid)
+      return { sid, agent: await prepare(student, sid, r.plan, openMode, allTools, openedAt) }
+    } catch (error) {
+      // 没准备好的不留着
       retire(sid)
-      throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
+      throw error
     }
-    const landed = await check(agent, sid, student, r.plan)
+  }
+
+  /** 刚开好的会话：放开（限好）工具，核对学校说明和学生本人。做不到抛错。 */
+  async function prepare(student: string, sid: string, p: ActivityPlan, openMode: boolean, allTools: boolean, openedAt: number): Promise<Agent> {
+    const agent = await agentOf(sid)
+    if (agent.session?.header?.isSeeded || !restrict(agent, allTools, student)) throw new Error('牌局会话藏不住工具（DSH 版本不支持 tools.restrict）')
+    const landed = await check(agent, sid, student, p)
     if (openMode && o.frameInSystem?.() && !landed) {
       const rec = recordOf(sid)
       if (rec) rec.frameInMessage = true
       save()
     }
-    seat.sid = sid
-    seat.used = false
-    seat.fresh = true
-    seat.rulesSent = false
     await controller()!.rename({ sessionId: sid, title: o.title(student, openedAt) }).catch(() => undefined)
     void tidy(student)
-    return { sid, agent }
+    return agent
   }
 
   /** 这个会话是不是开在这一局定下的位置、用着定下的预设，还能不能接着用（家长归档、删除了的不再用：DSH 不让它再跑）。 */
-  const fitsHere = (p: ActivityPlan, sid: string, agent: Agent) => opener.matches(p, recordOf(sid) ?? NEW_RECORD, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !isArchived(o.ctx, sid)
+  const fitsHere = (p: ActivityPlan, sid: string, agent: Agent) => opener.matches(p, recordOf(sid) ?? NEW_RECORD, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !blanks.gone(sid)
 
   /**
    * 学生所在的工作区里一直接着用的那个牌局会话（插件重启前开的也算）：拿得到、还在她的工作区里就接着用（算最新的，不归档）。
    * 每一局从头再讲一次规则、补上开场（学校说明放不进系统提示词时也再放一次）。
    */
   async function reuseStay(student: string, p: ActivityPlan): Promise<{ sid: string; agent: Agent } | null> {
-    const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.retired && !r.yielded && r.ownerAt === undefined)
+    const rec = [...records].reverse().find((r) => r.student === student && r.stay && !r.blank && !r.retired && !r.yielded && r.ownerAt === undefined)
     if (!rec) return null
     try {
       const agent = await agentOf(rec.sid)
@@ -408,9 +421,9 @@ export function createGameRoom(o: GameRoomOptions) {
     const students = new Set(records.map((r) => r.student))
     for (const student of students) {
       if (only && student !== only) continue
-      // 家长归档了的：不再记着，也不占名额
+      // 家长归档了的、没说过话就结束了的：不再记着，也不占名额
       const mine = records.filter((r) => r.student === student && !r.yielded && r.ownerAt === undefined).sort((a, b) => b.openedAt - a.openedAt)
-      const gone = mine.filter((r) => isArchived(o.ctx, r.sid))
+      const gone = mine.filter((r) => !inUse.has(r.sid) && (r.blank || isArchived(o.ctx, r.sid)))
       const due = [...gone, ...mine.filter((r) => !gone.includes(r)).filter((r, i) => r.retired || i >= keep)].filter((r) => !inUse.has(r.sid))
       for (const r of due) await archive(r.sid)
     }
@@ -458,9 +471,11 @@ export function createGameRoom(o: GameRoomOptions) {
     // 这个会话已经知道这一局的结果了
     if (brings.length && o.aware && !notes) return { text: '', reached: true, ok: true }
     const choice = await o.picker.choose(student, o.models(student))
-    const r = await turns.run({ student, sid, agent, text, notes, mustClaim: brings.length > 0, choice, deadline, ...(onReached ? { onReached } : {}) })
+    const r = await turns.run({ student, sid, agent, text, notes, mustClaim: brings.length > 0, choice, deadline, wake: () => blanks.wake(agent, sid), ...(onReached ? { onReached } : {}) })
     // 设置里填的模型出错：这一步不重试，下一步起换 DSH 的默认模型（临时的问题照用原来的）
     if (r.why === 'error' && r.code !== undefined && choice.custom && choice.sel) o.picker.failed(student, choice.sel, choice.what, r.code)
+    // 没送成、还是空白的：接着归档
+    await blanks.rest(sid)
     return r
   }
 
@@ -479,7 +494,7 @@ export function createGameRoom(o: GameRoomOptions) {
     const t = setTimeout(() => {
       retries.delete(t)
       const rec = recordOf(sid)
-      if (disposed || !rec || rec.yielded || rec.ownerAt !== undefined || isArchived(o.ctx, sid) || turns.busy(sid) || ownerOf(sid)) return
+      if (disposed || !rec || rec.yielded || rec.ownerAt !== undefined || blanks.gone(sid) || turns.busy(sid) || ownerOf(sid)) return
       void sendResult(student, sid, req, '知道了回一句话就行。', attempt + 1)
     }, wait)
     t.unref?.()
@@ -514,7 +529,9 @@ export function createGameRoom(o: GameRoomOptions) {
         if (disposed) return false
         nextGame(student)
         try {
-          await current(student)
+          const { sid } = await current(student)
+          // 不能先归档着：这个会话只用来确认打得开，她说话时再开正式的
+          if (!blanks.canKeep() && recordOf(sid)?.blank) retire(sid)
           return true
         } catch (error) {
           o.log.warn('牌局会话打不开，先不入座：', (error as Error)?.message ?? error)
@@ -592,8 +609,8 @@ export function createGameRoom(o: GameRoomOptions) {
         const sid = seat.sid
         seat.sid = null
         seat.phase = null
-        // 开了没打成的会话：归档（学生所在的工作区里一直接着用的那个不归档）
-        if (sid && !seat.used && !recordOf(sid)?.stay) retire(sid)
+        // 开了没打成的会话：归档（学生所在的工作区里一直接着用的那个不归档，除非她还没在里面说过话）
+        if (sid && !seat.used && (!recordOf(sid)?.stay || recordOf(sid)?.blank)) retire(sid)
         void tidy(student)
       },
     }
@@ -671,6 +688,7 @@ export function createGameRoom(o: GameRoomOptions) {
         turns.onUserMessage(sid, m)
         return
       }
+      if (event.type === 'turn/start') blanks.spoke(sid)
       turns.onEvent(sid, event)
     },
     dispose() {

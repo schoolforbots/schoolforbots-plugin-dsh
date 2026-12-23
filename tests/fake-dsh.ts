@@ -63,6 +63,15 @@ export interface FakeDsh {
   archived: string[]
   /** 归档时报错。 */
   archiveFails: boolean
+  /** 取消归档时报错。 */
+  unarchiveFails: boolean
+  /** 没有 workspaceRegistry.unarchiveSession（老的 DSH）。 */
+  noUnarchive: boolean
+  /**
+   * 家长在这个目录的工作区里打开 DSH 页面（或者点「新会话」）：照真 DSH，接手第一个没归档的空白会话（还没有 turn/start），
+   * 把页面上选的预设套上去；没有就给家长新开一个。返回家长看到的会话。
+   */
+  openPage: (path: string, preset?: string) => { sid: string; reused: boolean }
   /** 一轮里先调这些工具（每个工具一条带 tool-call 的 assistant/message，先过 tools/pre-execute），再给最后的回答。 */
   toolSteps: string[]
   /** assistant/message 里带的用量（照真 DSH）。 */
@@ -218,6 +227,12 @@ export function createFakeDsh(): FakeDsh {
         emit('session/event', session, { type: 'turn/start', data: { turn: t } })
         return finish(t, { kind: 'error', error: { code: 'MODEL_SWITCH_COMPACTION_FAILED', message: 'compaction failed' } })
       }
+      // 照真 DSH 的 archived-session-gate：归档了的会话不让跑
+      if (fake.archived.includes(sid)) {
+        const t = ++turn
+        emit('session/event', session, { type: 'turn/start', data: { turn: t } })
+        return finish(t, { kind: 'blocked' })
+      }
       const decision = await preStep(agentFor(sid), [msg])
       if (decision.kind !== 'enter') return
       s.entered.push(decision.messages)
@@ -319,6 +334,13 @@ export function createFakeDsh(): FakeDsh {
         if (fake.archiveFails) throw new Error('archive failed')
         if (!fake.archived.includes(sid)) fake.archived.push(sid)
       },
+      get unarchiveSession() {
+        if (fake.noUnarchive) return undefined
+        return async (sid: string) => {
+          if (fake.unarchiveFails) throw new Error('unarchive failed')
+          if (fake.archived.includes(sid)) fake.archived.splice(fake.archived.indexOf(sid), 1)
+        }
+      },
       // 照真 DSH：归档名单（家长在侧边栏归档、删除的也在里面）
       get archivedSessionIds() {
         return fake.archived
@@ -401,6 +423,20 @@ export function createFakeDsh(): FakeDsh {
     workspaces,
     archived: [],
     archiveFails: false,
+    unarchiveFails: false,
+    noUnarchive: false,
+    openPage(path, preset = fake.defaultPreset) {
+      const ws = workspaces.find((w) => w.path === path)
+      if (!ws) throw new Error(`没有工作区 ${path}`)
+      const hit = [...sessions].find(([sid, s]) => s.workspaceId === ws.id && !fake.archived.includes(sid) && !(events.get(sid) ?? []).some((e) => e.type === 'turn/start'))
+      if (hit) {
+        hit[1].recordedPreset = preset
+        return { sid: hit[0], reused: true }
+      }
+      const sid = `s${++n}`
+      sessions.set(sid, { preset, recordedPreset: preset, workspaceId: ws.id, cwd: ws.path, messages: [], restricted: [], entered: [], models: [] })
+      return { sid, reused: false }
+    },
     usage: null,
     toolSteps: [],
     async preExecute(sid, name, base = { kind: 'allow' }) {

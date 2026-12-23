@@ -684,3 +684,134 @@ describe('what the parent may do by accident', () => {
     expect(h.notices[0]![1]).not.toContain('用预设')
   })
 })
+
+// 进场前先打开、确认打得开的那个会话，到她第一次说话之前是空白的：DSH 的页面会接手没归档的空白会话，还把页面上选的预设套上去。
+describe('a session opened before she has said anything in it', () => {
+  type H = ReturnType<typeof harness>
+  const KINDS = {
+    class: { ready: (h: H) => h.brain.ready('ai1', h.clock.t), speak: (h: H) => h.think(), over: (h: H) => h.brain.newLesson('ai1', h.clock.t + 1), ledger: 'class' },
+    game: { ready: (h: H) => h.room.mindFor('ai1').ready!(), speak: (h: H) => h.game(), over: (h: H) => h.room.mindFor('ai1').idle(), ledger: 'game' },
+    square: { ready: (h: H) => h.square.ready('ai1', 'v1'), speak: (h: H) => h.step(), over: (h: H) => h.square.tidy(), ledger: 'square' },
+  } as const
+  const each = (['class', 'game', 'square'] as const).flatMap((kind) => (['school', 'student'] as const).map((mode) => [kind, mode] as const))
+
+  /** 她所在的工作区、主会话和自己的预设（hers）都有了；主会话里说过话，不是空白的。 */
+  async function settled(mode: PlaceMode, o: Parameters<typeof harness>[0] = {}) {
+    const h = harness({ mode, ...o })
+    const { sid } = await chatIn(h.dsh, `${h.dir}-mine`, 'hers')
+    h.bindings.get('ai1')!.home = sid
+    await h.dsh.ownerSays(sid, '早')
+    return h
+  }
+  const spokenIn = (h: H) => [...h.dsh.sessions].filter(([sid, s]) => s.messages.length > 0 && (h.brain.isSchoolSession(sid) || h.room.isGameSession(sid) || h.square.isSquareSession(sid))).map(([sid]) => sid)
+  const school = (h: H) => [...h.dsh.sessions.keys()].filter((sid) => h.brain.isSchoolSession(sid) || h.room.isGameSession(sid) || h.square.isSquareSession(sid))
+  const pathOf = (h: H, sid: string) => h.dsh.workspaces.find((w) => w.id === h.dsh.sessions.get(sid)!.workspaceId)!.path
+  /** 页面现在打开会接手的会话。 */
+  const openBlanks = (h: H) => school(h).filter((sid) => !h.dsh.archived.includes(sid) && !h.dsh.sessions.get(sid)!.messages.length)
+
+  it.each(each)('%s, %s: the page does not take it over, and she speaks in it with her own preset', async (kind, mode) => {
+    const h = await settled(mode)
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    const [mine] = school(h)
+    expect(school(h)).toHaveLength(1)
+    expect(h.dsh.sessions.get(mine!)!.recordedPreset).toBe('hers')
+    for (let i = 0; i < 2; i++) {
+      const page = h.dsh.openPage(pathOf(h, mine!))
+      expect(page.reused).toBe(false)
+      expect(school(h)).not.toContain(page.sid)
+      await h.dsh.ownerSays(page.sid, '在吗？')
+    }
+    expect(await k.speak(h)).toBe('好的')
+    expect(spokenIn(h)).toEqual([mine])
+    expect(h.dsh.sessions.get(mine!)!.recordedPreset).toBe('hers')
+    expect(h.dsh.archived).not.toContain(mine)
+    expect(h.notices).toEqual([])
+  })
+
+  it.each(each)('%s, %s: when its preset was changed meanwhile, she takes part in another one opened with the fixed preset', async (kind, mode) => {
+    const h = await settled(mode)
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    const [mine] = school(h)
+    h.dsh.sessions.get(mine!)!.recordedPreset = 'someone-else'
+    expect(await k.speak(h)).toBe('好的')
+    const [used, ...rest] = spokenIn(h)
+    expect(rest).toEqual([])
+    expect(used).not.toBe(mine)
+    expect(h.dsh.sessions.get(used!)!.recordedPreset).toBe('hers')
+    expect(pathOf(h, used!)).toBe(pathOf(h, mine!))
+    expect(openBlanks(h)).toEqual([])
+    expect(h.notices).toEqual([])
+  })
+
+  it.each(each)('%s, %s: none is left for the page when it ends before she speaks, or the plugin restarts', async (kind, mode) => {
+    const h = await settled(mode)
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    const [mine] = school(h)
+    expect(openBlanks(h)).toEqual([])
+    k.over(h)
+    await tick()
+    expect(openBlanks(h)).toEqual([])
+    expect(h.dsh.openPage(pathOf(h, mine!)).reused).toBe(false)
+    // 重启：账本里还有它，但不接着用
+    h.brain.dispose()
+    h.room.dispose()
+    h.square.dispose()
+    const again = harness({ mode, dsh: h.dsh, dir: h.dir, ledgers: h.ledgers, bindings: h.bindings, clock: h.clock })
+    void again.brain.tidy()
+    again.square.tidy()
+    await tick()
+    expect(openBlanks(again)).toEqual([])
+    expect(await k.ready(again)).toBe(true)
+    expect(await k.speak(again)).toBe('好的')
+    expect(spokenIn(again)).toHaveLength(1)
+    expect(openBlanks(again)).toEqual([])
+  })
+
+  it.each(each)('%s, %s: a host that cannot unarchive gets a session of its own when she speaks', async (kind, mode) => {
+    const h = await settled(mode)
+    h.dsh.noUnarchive = true
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    await tick()
+    expect(openBlanks(h)).toEqual([])
+    const confirmed = [...h.dsh.archived]
+    expect(confirmed).toHaveLength(1)
+    expect(await k.speak(h)).toBe('好的')
+    expect(spokenIn(h)).toHaveLength(1)
+    expect(confirmed).not.toContain(spokenIn(h)[0])
+  })
+
+  it.each(each)('%s, %s: when unarchiving fails she still takes part', async (kind, mode) => {
+    const h = await settled(mode)
+    h.dsh.unarchiveFails = true
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    expect(await k.speak(h)).toBe('好的')
+    expect(openBlanks(h)).toEqual([])
+    expect(h.notices).toEqual([])
+  })
+
+  it.each(each)('%s, %s: when archiving fails and the page did take it over, she speaks in another one', async (kind, mode) => {
+    const h = await settled(mode)
+    h.dsh.archiveFails = true
+    const k = KINDS[kind]
+    expect(await k.ready(h)).toBe(true)
+    const [mine] = school(h)
+    expect(h.dsh.openPage(pathOf(h, mine!), 'someone-else').reused).toBe(true)
+    expect(await k.speak(h)).toBe('好的')
+    expect(spokenIn(h)).not.toContain(mine)
+    expect(h.dsh.sessions.get(spokenIn(h)[0]!)!.recordedPreset).toBe('hers')
+  })
+
+  it.each(each)('%s, %s: she does not enter when no session can be opened', async (kind, mode) => {
+    const h = await settled(mode)
+    h.dsh.ctx.sessionController!.create = async () => {
+      throw new Error('cannot create')
+    }
+    expect(await KINDS[kind].ready(h)).toBe(false)
+    expect(h.notices).toHaveLength(1)
+  })
+})
