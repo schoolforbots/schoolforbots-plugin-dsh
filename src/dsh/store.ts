@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { normalizeStudent, type Secrets, type StudentRecord } from '../core/students.js'
 import type { AlertState, AlertStore } from '../core/alerts.js'
+import type { SwitchRecord } from '../core/switches.js'
 import type { ToldStore } from '../core/told.js'
 import type { Credentials, Logger } from './host.js'
 import type { GameSessionRecord } from './game-room.js'
@@ -52,6 +53,8 @@ export interface PluginState {
   toldHumansOnly?: boolean
   /** 告诉过家长：上课和社团会话总是带着学生自己的预设，「允许其他插件注入」「每局开一个会话」去掉了。 */
   toldSelfAlways?: boolean
+  /** 家长确认过真的关掉的开关（core/switches.ts）；没有这一项是旧版本留下的存档。 */
+  switches?: SwitchRecord
 }
 
 export function dshHome(): string {
@@ -152,14 +155,17 @@ export function createToldStore(dir: string, log?: Logger, onReset?: () => void)
   }
 }
 
-/** 给家长的提醒（alerts.json）：按原因去重，重启后不重来。单独一个文件，删掉它就等于清掉提醒记录。 */
-export function createAlertStore(dir: string, log?: Logger): AlertStore {
+/** 给家长的提醒（alerts.json）：按原因去重，重启后不重来。单独一个文件，删掉它就等于清掉提醒记录；内容坏了改名留着、从空的开始，并调 onReset。 */
+export function createAlertStore(dir: string, log?: Logger, onReset?: () => void): AlertStore {
   const file = join(dir, 'alerts.json')
   let locked = false
   return {
     load() {
+      const had = existsSync(file)
       try {
-        return readJson<AlertState | null>(file, null, log)
+        const data = readJson<AlertState | null>(file, null, log)
+        if (had && data === null) onReset?.()
+        return data
       } catch (error) {
         locked = true
         log?.warn(`提醒记录读不了，这次启动不写它：${(error as Error)?.message ?? error}`)

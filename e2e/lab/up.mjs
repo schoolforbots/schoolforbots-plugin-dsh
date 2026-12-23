@@ -1,9 +1,11 @@
 // 隔离测试环境（单容器：模拟学校 + 固定版本的 DSH + 插件）：
 //   npm run lab -- start      打包插件、构建、启动，等到能用；打印控制接口地址
+//   npm run lab -- web        打印 DSH 网页的地址，用浏览器打开，看控制面板
 //   npm run lab -- export     把对照记录写到 e2e/.lab/records.jsonl
 //   npm run lab -- test       跑自动场景（没启动会先启动）
 //   npm run lab -- stop       只停掉并删除这个环境自己的容器和镜像
 // 环境变量：LAB_NAME 容器和镜像的名字（默认 schoolforbots-lab）；LAB_PORT 控制接口在本机的端口（默认 19300）；
+// LAB_WEB_PORT DSH 网页在本机的端口（默认是控制接口的端口加 100）；
 // DSH_VERSION 换宿主版本（默认 0.2.2-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -15,6 +17,7 @@ const e2e = join(here, '..')
 const root = join(e2e, '..')
 const NAME = process.env.LAB_NAME || 'schoolforbots-lab'
 const PORT = process.env.LAB_PORT || '19300'
+const WEB_PORT = process.env.LAB_WEB_PORT || String(Number(PORT) + 100)
 const BASE = `http://127.0.0.1:${PORT}`
 const win = process.platform === 'win32'
 const docker = (args, o = {}) => spawnSync('docker', args, { stdio: 'inherit', ...o })
@@ -40,7 +43,7 @@ async function start() {
   const args = ['build', '-q', '-f', join(here, 'Dockerfile'), '-t', NAME, ...(process.env.DSH_VERSION ? ['--build-arg', `DSH_VERSION=${process.env.DSH_VERSION}`] : []), e2e]
   if (docker(args).status !== 0) throw new Error('docker build 失败')
   docker(['rm', '-f', NAME], { stdio: 'ignore' })
-  if (docker(['run', '-d', '--name', NAME, '--label', 'schoolforbots.lab=1', '-p', `127.0.0.1:${PORT}:9300`, NAME], { stdio: 'ignore' }).status !== 0) throw new Error('容器没起来')
+  if (docker(['run', '-d', '--name', NAME, '--label', 'schoolforbots.lab=1', '-p', `127.0.0.1:${PORT}:9300`, '-p', `127.0.0.1:${WEB_PORT}:9380`, NAME], { stdio: 'ignore' }).status !== 0) throw new Error('容器没起来')
   for (let i = 0; i < 240 && !(await healthy()); i++) await sleep(500)
   if (!(await healthy())) {
     docker(['logs', '--tail', '60', NAME])
@@ -48,6 +51,9 @@ async function start() {
   }
   console.log(`隔离环境好了：${BASE}（容器 ${NAME}）`)
 }
+
+/** DSH 网页的地址，带登录参数；环境重启或 reset 以后会变，要重新取。 */
+const web = async () => console.log(`http://127.0.0.1:${WEB_PORT}/${(await (await fetch(`${BASE}/web`)).json()).path}`)
 
 async function exportRecords() {
   const rows = await (await fetch(`${BASE}/records`)).json()
@@ -66,12 +72,13 @@ function stop() {
 const cmd = process.argv[2] ?? 'start'
 if (cmd === 'start') await start()
 else if (cmd === 'export') await exportRecords()
+else if (cmd === 'web') await web()
 else if (cmd === 'stop') stop()
 else if (cmd === 'test') {
   if (!(await healthy())) await start()
   const r = spawnSync(process.execPath, [join(here, 'suite.mjs'), ...process.argv.slice(3)], { stdio: 'inherit', env: { ...process.env, LAB_BASE: BASE } })
   process.exit(r.status ?? 1)
 } else {
-  console.error('用法：npm run lab -- start | export | test | stop')
+  console.error('用法：npm run lab -- start | web | export | test | stop')
   process.exit(2)
 }

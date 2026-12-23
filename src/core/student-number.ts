@@ -49,15 +49,20 @@ export function numbered<T>(x: T): T {
 
 /**
  * 一段别人写好的话（老师说的、她自己写的小结）里提到同学：认得准是谁的，名字后面补上学号，每一处只带一次。
- * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，照原样。
+ * by 是一处有多大：line 一行，sentence 一句。有同名的、名字太短的分不清，学校没给学号的不猜，照原样。
  */
-export function numberIn(text: string, people: Iterable<{ studentId: number; displayName: string }>, by: 'line' | 'sentence' = 'line'): string {
-  const ids = new Map<string, Set<number>>()
+export function numberIn(text: string, people: Iterable<{ studentId: number | null; displayName: string }>, by: 'line' | 'sentence' = 'line'): string {
+  const ids = new Map<string, Set<number | null>>()
   for (const p of people) {
     const name = bareName(p.displayName)
-    ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId))
+    ids.set(name, (ids.get(name) ?? new Set()).add(p.studentId ?? null))
   }
-  const known = new Map([...ids].flatMap(([name, set]) => (set.size === 1 && [...name].length >= 4 ? [[name, studentNo([...set][0]!)] as const] : [])))
+  const known = new Map(
+    [...ids].flatMap(([name, set]) => {
+      const id = set.size === 1 && [...name].length >= 4 ? [...set][0]! : null
+      return id === null ? [] : [[name, studentNo(id)] as const]
+    }),
+  )
   if (!known.size) return text
   // 长的名字先认：短名字可能是它的一部分。后面已经跟着别的学号的是另一位同名同学，不动
   const names = [...known.keys()].sort((a, b) => b.length - a.length).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))

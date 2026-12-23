@@ -1,6 +1,7 @@
 // 设置的说明：面板（src/client/index.ts）和 DSH 的配置说明（src/dsh/index.ts）用同一段文字；
 // 通用的设置不提具体社团、不用某个玩法的词；重要的设置有标记，名字里也写着“（重要）”。
 import { readFileSync } from 'node:fs'
+import { SWITCH_TEXT } from '../src/core/switches.js'
 import Module from 'node:module'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
@@ -60,6 +61,14 @@ describe('setting descriptions', () => {
     for (const key of ['classOpenPrompt', 'classOpenTools', 'clubOpenPrompt', 'clubOpenTools', 'userSource', 'statusNote', 'memoryAccess']) {
       const line = body.split('\n').find((l) => l.includes(`key: '${key}'`))
       expect(line, key).toMatch(/offConfirm: '.+确定要关吗？'/)
+    }
+  })
+
+  it('asks the same on the panel as /school switch does', () => {
+    for (const [key, t] of Object.entries(SWITCH_TEXT)) {
+      const line = client.split('\n').find((l) => l.includes(`key: '${key}'`))
+      expect(line, key).toContain(`offConfirm: '${t.ask}'`)
+      expect(line, key).toContain(`label: '${t.label}`)
     }
   })
 

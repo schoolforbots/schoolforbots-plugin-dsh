@@ -57,6 +57,14 @@ describe('the panel API', () => {
     expect(stories).toEqual([[{ what: 'game', which: 'last' }, '小鱼']])
   })
 
+  it('takes 「确定关掉」 for a switch of all students, and says why when it was not confirmed', async () => {
+    const asked: string[] = []
+    const school = { confirmSwitch: async (key: string) => (asked.push(key), key === 'statusNote' ? { ok: true, text: '关掉了' } : { ok: false, text: '不认识这个开关。' }) } as unknown as School
+    expect(await call(school, 'POST', '/schoolforbots/api/action', { action: 'switchOff', args: { key: 'statusNote' } })).toMatchObject({ status: 200, body: { ok: true } })
+    expect(await call({ ...school, panelOverview: () => ({ students: [] }) } as never, 'POST', '/schoolforbots/api/action', { action: 'switchOff', args: { key: 'enabled' } })).toMatchObject({ status: 400, body: { ok: false } })
+    expect(asked).toEqual(['statusNote', 'enabled'])
+  })
+
   it('runs only the listed actions, as the owner typing /school for that student', async () => {
     const { school, commands } = fakeSchool()
     expect((await call(school, 'POST', '/schoolforbots/api/action', { student: 'ai-1', action: 'rest' })).body).toEqual({ ok: true, text: '好：@小鱼 club rest' })

@@ -1,8 +1,9 @@
 // 上课、社团用哪个模型：设置里填的模型先在 DSH 的模型列表里查一下，查不到就用 DSH 的默认模型；
 // 调用时出错：
-// - 限流、服务端出错、超时、连接断了这类临时的问题（isTransient）：只是这一步换 DSH 的默认模型再试，不停用、不告诉家长；
-// - 别的错（key 没配、余额不够、模型下线……）：换 DSH 的默认模型再试一次，之后一段时间这个学生不再用它（只停这个学生的，
+// - 限流、服务端出错、超时、连接断了这类临时的问题（isTransient）：只记日志，不停用、不告诉家长；
+// - 别的错（key 没配、余额不够、模型下线……）：之后一段时间这个学生不再用它，用 DSH 的默认模型（只停这个学生的，
 //   一台 DSH 上的别的学生照用），并告诉家长（同一个模型同一个学生 6 小时内只说一次）。
+// 出错的这一步：上课时换默认模型再试一次；社团和广场不重试（时间有限），下一步起换。
 //
 // DSH 的模型列表只是"参考"（适配器也可能接受列表里没有的模型），所以：
 // - 没有这个 provider：一定用不了；
@@ -159,17 +160,17 @@ export function createModels(o: ModelsOptions) {
       return { sel: defaultModel(), custom: false, what: '' }
     },
     /**
-     * 设置里填的模型调用出错。临时的问题（限流、超时……）：只记日志，不停用、不告诉家长，返回 false（这一步换默认模型再试由调用方做）。
+     * 设置里填的模型调用出错。临时的问题（限流、超时……）：只记日志，不停用、不告诉家长，返回 false（上课这一步换默认模型再试一次由调用方做；社团和广场同一步不重试）。
      * 别的错：这个学生半小时内不再用它，告诉家长，返回 true。
      */
     failed(student: string, sel: ModelSelection, what: string, code: string): boolean {
       if (isTransient(code)) {
-        o.log.info(`${what}「${modelLabel(sel)}」这一步出错（${code}），是临时的问题，这一步换 DSH 的默认模型，之后照用`)
+        o.log.info(`${what}「${modelLabel(sel)}」这一步出错（${code}），是临时的问题，不停用`)
         return false
       }
       const why = `调用出错${code ? `：${code}` : ''}`
       benched.set(benchKey(student, sel), { until: now() + BENCH_MS, why })
-      tell(student, modelLabel(sel), `${what}「${modelLabel(sel)}」${why}，这一步换 DSH 的默认模型再试，之后半小时都用默认模型。看看这个模型的 key 和余额。`)
+      tell(student, modelLabel(sel), `${what}「${modelLabel(sel)}」${why}，之后半小时用 DSH 的默认模型。看看这个模型的 key 和余额。`)
       return true
     },
   }

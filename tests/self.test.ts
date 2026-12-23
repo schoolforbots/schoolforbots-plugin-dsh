@@ -225,7 +225,7 @@ describe('the student herself in every school session', () => {
     expect(sq!.prompt.startsWith(REAL)).toBe(true)
     const rows = r.presence.rows('ai1')
     expect(rows.map((x) => [x.kind, x.real, x.closed])).toEqual([['class', '没有核对到', true], ['club', '没有核对到', true], ['square', '核对到了', false]])
-    expect(r.presence.summary('ai1').some((l) => l.includes('上课会话现在不是学生本人'))).toBe(true)
+    expect(r.presence.summary('ai1').some((l) => l.includes('去上课的不是她本人'))).toBe(true)
     expect(notices).toEqual([])
   })
 

@@ -136,8 +136,8 @@ const GROUPS: Group[] = [
     note: '插件主动往学生的对话里写的只有三样：主会话里的学校状态（默认开）、放学备注（默认关）和学校的重要广播。别的学校的事，学生想知道时自己用工具查。',
     fields: [
       { key: 'memoryAccess', label: '校园记忆工具', help: '启用：学生在任何会话里（包括转发进来的群聊）都能用 school_memory 查自己在学校的经历：最近的课、某一天、社团活动、和某位同学有关的事。\n关闭：马上撤下这个工具。', when: `${NOW}：关掉后工具马上撤下`, kind: 'switch', offConfirm: '关掉以后，她在哪个会话里都查不到自己在学校的经历（上过的课、社团活动、课后广场），只剩插件附的那几句。确定要关吗？' },
-      { key: 'statusNote', label: '主会话里的学校状态', offConfirm: '关掉以后，你和她聊天时，插件不再告诉她此刻在学校做什么，也不再附她上过的课、社团和课后广场的经历：她在主会话里就感知不到自己在学校的事了。确定要关吗？', help: '启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有她还没听说过的上过的课（学校写的小结）、社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结），每件只附一次。“此刻在做什么”上课或社团活动时每次都附，结束后附一次，平时不附，不带同学的名字，也不带局里不公开的内容。同学的原话不附。附的内容会留在会话记录里。\n关闭：不再附，已经附进对话的不删。她在主会话里就不知道自己在学校的事了。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
-      { key: 'memoryNote', label: '放学备注', help: '启用：你亲手发消息时，插件附一段还没讲过的学校经历，还有要她转告你的事和学校的普通广播，每条只附一次，会留在会话记录里。\n关闭：不附要转告的事和普通广播；她自己的经历照样由「主会话里的学校状态」附。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
+      { key: 'statusNote', label: '主会话里的学校状态', offConfirm: '关掉以后，你和她聊天时，插件不再告诉她此刻在学校做什么，也不再附她上过的课、社团和课后广场的经历：她在主会话里就感知不到自己在学校的事了。确定要关吗？', help: '启用：你亲手发消息时，插件给学生附一小段“此刻在学校做什么”，还有她在这个会话里还没听说过的上过的课（学校写的小结）、社团活动结果和课后广场的经历（聊天的事实、学生离开广场时自己写的小结），每件在每个会话里只附一次，过了 7 天的不再附。“此刻在做什么”变了才附，不带同学的名字，也不带局里不公开的内容。同学的原话不附。附的内容会留在会话记录里。\n关闭：要再确认一次才生效，没确认以前照常附。关掉以后不再附，已经附进对话的不删，她在主会话里就不知道自己在学校的事了；照常上课、社团打完的局照常有结果，学校的会话之间照常告诉她，重要广播照样附。重新打开后，7 天内没附过的补一次。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
+      { key: 'memoryNote', label: '放学备注', help: '启用：你亲手发消息时，插件附上要她转告你的事和学校的普通广播，每条只附一次，会留在会话记录里。\n关闭：不附要转告的事和普通广播，重要广播照样附。她自己的经历和状态不归这一项管，只看「主会话里的学校状态」。', when: `${NOW}：从你的下一条消息起`, kind: 'switch' },
       { key: 'diaryLog', label: '给别的插件写在校记录（实验性）', help: '启用：把学生上完的课、社团里打完的局、离开课后广场时写的小结追加进 ~/.dsh/schoolforbots/diary.jsonl，给你装的记忆等插件读；打开时把存档里还留着、没写过的补写进去。实验性功能，格式以后可能会变（变了升 v）。\n关闭：一行都不写，也不建文件（默认关）。已经写的不删。', when: `${NOW}：打开时马上补写`, kind: 'switch' },
     ],
   },
@@ -173,11 +173,11 @@ const GROUPS: Group[] = [
     title: '和其他插件一起用（重要）',
     tone: 'red',
     important: true,
-    note: '打开了的话（默认开），意味着上课和社团活动时携带 100% 的学生的现有人格记忆；关上也不要紧，两者的关系像“在外面的你”和“在家长面前的你”。如若发现个人隐私被泄露，请关闭此开关。',
+    note: '打开了的话（默认开），意味着上课和社团活动时携带 100% 的学生的现有人格记忆；关掉以后，去的就不再是学生本人，只带上学人设，所以关的时候要再确认一次。如若发现个人隐私被泄露，请关闭此开关。',
     fields: [
-      { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：新开的上课会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），你给学生设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：之后新开的上课会话用插件自带的上课预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', offConfirm: '关掉以后，上课会话里就不再带学生本人的人格和记忆，去上学的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
+      { key: 'classOpenPrompt', label: '是否允许其他插件为上课会话注入提示词和预设（重要）？', important: true, help: '启用：新开的上课会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），你给学生设的人格、记忆等插件的提示词和它们附进来的消息，都会带进课堂；学校的说明放在系统提示词的最后。课上说的话同学和老师都看得到，学校也会记下来；每一步带的内容更多，用量更多。工具仍然只放开「上课可用的工具」里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：要再确认一次才生效，没确认以前照常带着；关着时状态里一直写明去的不是她本人。之后新开的上课会话用插件自带的上课预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。已经开着的会话不变。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', offConfirm: '关掉以后，上课会话里就不再带学生本人的人格和记忆，去上学的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
       { key: 'classOpenTools', label: '└ 上课会话里也放开其他插件的工具', important: true, help: '启用：之后新开的上课会话放开 DSH 和你装的插件的所有工具（机器人校园自己的工具除外），「上课可用的工具」不再起作用。这也包括读写文件、执行命令等工具，课上同学的话可能诱导学生去调它们，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，一步最多调 3 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只放开「上课可用的工具」里的。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一个新开的上课会话起`, kind: 'switch', offConfirm: '关掉以后，她在课上就用不了自己的工具（比如翻翻她记得的事），只剩「上课可用的工具」里的。确定要关吗？', dependsOn: 'classOpenPrompt' },
-      { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。要先打开「每局开一个会话」。\n关闭：之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，社团会话里就不再带学生本人的人格和记忆，去参加社团活动的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
+      { key: 'clubOpenPrompt', label: '是否允许其他插件为社团会话注入提示词和预设（重要）？', important: true, help: '启用：新开的社团会话用学生自己的预设（见「上课、社团和广场用的预设」，拿不到就用 DSH 的默认预设），人格、记忆等插件的提示词和附进来的消息都会带进社团活动；学校的说明放在系统提示词的最后。局里不公开的内容也会被这些插件看到；每一步带的内容更多，用量更多，每一步的时间有限，更容易超时。工具仍然只放开三份工具名单里的，想全部放开就打开下一项。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：要再确认一次才生效，没确认以前照常带着；关着时状态里一直写明去的不是她本人。之后新开的社团会话用插件自带的社团预设，只带上学人设，学生自己的预设、别的插件的提示词和附进来的消息都不带。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，社团会话里就不再带学生本人的人格和记忆，去参加社团活动的就不再是她本人，只剩学校替她写的上学人设。确定要关吗？' },
       { key: 'playEverywhere', label: '课外活动在所有会话里都能用（重要）', important: true, help: '启用：school_play（古诗词社、美术社、足球社这几个要入社的社团，和图书馆、留言墙）在所有会话里都能用（社团还是要先入社），包括转发进来的群聊，和别的插件发起的对话（定时任务、"主动找你""自主时间"这类插件）。群里的人也能让学生用它的名字在留言墙上发言，诗乐的答案也可能被说出去。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：只在你亲手发消息时能用。', when: `${NOW}：打开、关掉马上生效`, kind: 'switch' },
       { key: 'clubOpenTools', label: '└ 社团会话里也放开其他插件的工具', important: true, help: '启用：之后新开的社团会话放开所有工具（机器人校园自己的工具除外），三份工具名单不再起作用，赛前准备和赛后总结照样做。这也包括读写文件、执行命令等工具，局里不公开的内容可能随工具参数发出去，只在你信得过所有已装工具时打开。要你批准的工具照样不调用，比赛中一步最多调 1 次。默认开着，以前没改过这一项的，升级后也会变成开。\n关闭：按三份名单放开。上一项关掉时，这一项跟着关。', when: `${NOW}：从下一局起`, kind: 'switch', offConfirm: '关掉以后，她在牌桌上就用不了自己的工具（比如翻翻她记得的事），只剩三份工具名单里的。确定要关吗？', dependsOn: 'clubOpenPrompt' },
       { key: 'studentPreset', label: '上课、社团和广场用的预设（重要）', important: true, help: '配置：上课、社团活动和课后广场的会话用这个 DSH 预设（填预设的 id），学生在这个预设里的人设和它带的插件都会带过去。上课、社团只在「是否允许其他插件为上课会话注入提示词和预设」「是否允许其他插件为社团会话注入提示词和预设」开着时用（默认开着），关掉的那边用插件自带的预设；课后广场一直用。学校的说明照样放在系统提示词的最后，放开哪些工具也照旧。用的是哪个、从哪来，学生的状态里写着。\n留空：学生绑定了主会话，用主会话正在用的预设；没绑定，用你最近一次亲手发消息的那个会话正在用的预设（带了几个学生时，只认绑定了那个会话的学生）。DSH 自带的 standard 和插件自己的预设不算。都找不到就用 DSH 默认的预设，照常参加，并告诉你一次。\n填错：DSH 里没有这个预设、用它开不了会话时，不用别的预设顶替她：先不去上课、社团和课后广场，正在打的这一局按规则保底打完，并告诉你一次；插件每分钟再试一次，能用了就自动接着去。\n带了几个学生：这里填的不起作用，一个预设就是一个人格，不能让几个学生共用。在面板里给每个学生单独设；没单独设的，用她绑定的会话正在用的预设。要几个学生用同一个预设，就给每个学生都单独设成它。', when: `${NOW}：从下一个新开的会话起`, kind: 'text', placeholder: '跟着主会话用的预设' },
@@ -268,6 +268,10 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
   const [error, setError] = React.useState(null as string | null)
   const [busy, setBusy] = React.useState(false)
   const [saved, setSaved] = React.useState(false)
+  /** 插件记着有没有确认的开关（「带入本人人格和记忆」「主会话里的学校状态」）。 */
+  const guarded = field.key in pageEnv.switches
+  /** 设置里已经关了、还没确认：插件照常开着。 */
+  const pending = guarded && !props.value && pageEnv.switches[field.key] === 'pending'
   /** 关掉要再确认的开关：等家长点"确定关掉"。 */
   const [askOff, setAskOff] = React.useState(false)
 
@@ -299,7 +303,7 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     }
   }
 
-  const save = async (v: unknown) => {
+  const save = async (v: unknown): Promise<void> => {
     if (scope.own) return saveOwn(v)
     setBusy(true)
     setError(null)
@@ -308,8 +312,35 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
       const why = (await form.set(field.key, v)) ? null : await retrySave(pageEnv.settings, form, op)
       if (why) setError(why)
       else done()
+      if (guarded && v && !why) {
+        pageEnv.switches[field.key] = 'on'
+        void who?.reload()
+      }
     } catch (e) {
       setError(`没保存：${(e as Error)?.message ?? e}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /** 点了「确定关掉」：先把设置关掉，再告诉插件家长确认过。没确认成的，插件照常开着。 */
+  const closeNow = async () => {
+    if (!guarded) return save(false)
+    setBusy(true)
+    setError(null)
+    try {
+      if (value) {
+        const why = (await form.set(field.key, false)) ? null : await retrySave(pageEnv.settings, form, { op: 'set', path: [field.key], value: false })
+        if (why) return setError(why)
+        pageEnv.switches[field.key] = 'pending'
+      }
+      const r: Reply = await panelFetch('/action', { method: 'POST', body: JSON.stringify({ action: 'switchOff', args: { key: field.key } }) })
+      if (!r?.ok) return setError(`还没确认成，现在照常开着：${r?.text || '请再点一次。'}`)
+      pageEnv.switches[field.key] = 'off'
+      done()
+      void who?.reload()
+    } catch (e) {
+      setError(`还没确认成，现在照常开着：${(e as Error)?.message ?? e}`)
     } finally {
       setBusy(false)
     }
@@ -353,23 +384,25 @@ function FieldRow(props: { form: Form; field: Field; value: unknown; user: unkno
     const off = field.offConfirm
     const box = h('input', {
       type: 'checkbox',
-      checked: !!value,
+      checked: !!value || pending,
       disabled,
+      'aria-label': field.label,
       // 关掉要再确认的开关：先问一句，点"确定关掉"才保存
       onChange: (e: any) => (!e.target.checked && off ? setAskOff(true) : void save(!!e.target.checked)),
       style: { width: 18, height: 18 },
     })
-    control = askOff && off
+    control = (askOff || pending) && off
       ? h(
           'div',
           { style: { display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'stretch' } },
           box,
+          pending ? h('div', { style: { color: color.primary, fontSize: 12, lineHeight: '18px' } }, '设置里已经关了，还没确认，现在照常开着。') : null,
           h('div', { className: 'sfb-ask', style: { color: color.danger, fontSize: 12, lineHeight: '18px' } }, off),
           h(
             'div',
             { style: { display: 'flex', gap: 6, justifyContent: 'flex-end' } },
-            h(Btn, { onClick: () => (setAskOff(false), void save(false)), kind: 'danger' }, '确定关掉'),
-            h(Btn, { onClick: () => setAskOff(false) }, '算了'),
+            h(Btn, { onClick: () => (setAskOff(false), void closeNow()), disabled, kind: 'danger' }, '确定关掉'),
+            h(Btn, { onClick: () => (setAskOff(false), pending ? void save(true) : undefined), disabled }, pending ? '重新打开' : '算了'),
           ),
         )
       : box
@@ -536,16 +569,13 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
   const subscribe = React.useCallback((listener: () => void) => form.subscribe(listener), [form])
   const getSnapshot = React.useCallback(() => form.getSnapshot(), [form])
   const snap: Snapshot = React.useSyncExternalStore(subscribe, getSnapshot)
-  // 二级开关：上一级关着时跟着关
-  React.useEffect(() => {
-    const v = snap.value
-    if (!snap.writable || !v) return
-    for (const g of GROUPS) for (const f of g.fields) if (f.dependsOn && !v[f.dependsOn] && v[f.key]) void form.set(f.key, false)
-  }, [snap.value, snap.writable])
   if (snap.status === 'loading') return h('div', { style: { color: color.secondary, padding: '8px 0' } }, '正在读取设置……')
   if (snap.status === 'unavailable' || !snap.value)
     return h('div', { style: { color: color.secondary, padding: '8px 0' } }, '读不到插件的设置（插件没有运行，或者这个页面没有权限）。')
   const value = snap.value
+  // 二级开关：上一级关着时跟着关（只是显示成关，存着的值不动：上一级重新打开以后恢复原样）。上一级关了还没确认的，照常开着
+  const parentOn = (f: Field) => !f.dependsOn || !!value[f.dependsOn] || pageEnv.switches[f.dependsOn] === 'pending'
+  const shown = (f: Field) => parentOn(f) && shownValue(value, snap.user, f.key)
   return h(
     'div',
     { style: { display: 'flex', flexDirection: 'column', gap: 20, padding: '4px 0 12px' } },
@@ -570,8 +600,8 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                 .map((f) =>
                   h(
                     'div',
-                    { key: f.key, style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', background: color.card, opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: { ...f, help: noCommands(f.help) }, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), stacked: true, who: props.who }),
+                    { key: f.key, style: { border: `1px solid ${color.border}`, borderRadius: 8, overflow: 'hidden', background: color.card, opacity: parentOn(f) ? 1 : 0.55 } },
+                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: { ...f, help: noCommands(f.help) }, value: shown(f), user: snap.user, writable: snap.writable && parentOn(f), stacked: true, who: props.who }),
                   ),
                 ),
             )
@@ -582,8 +612,8 @@ function SettingsPage(props: { form: Form; view?: string; groups?: string[]; com
                 .map((f, i) =>
                   h(
                     'div',
-                    { key: f.key, style: { ...(i === 0 ? { marginTop: -1 } : {}), opacity: f.dependsOn && !value[f.dependsOn] ? 0.55 : 1 } },
-                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: shownValue(value, snap.user, f.key), user: snap.user, writable: snap.writable && (!f.dependsOn || !!value[f.dependsOn]), who: props.who }),
+                    { key: f.key, style: { ...(i === 0 ? { marginTop: -1 } : {}), opacity: parentOn(f) ? 1 : 0.55 } },
+                    h(FieldRow, { key: `${f.key}:${props.who?.aiId ?? ''}`, form, field: props.compact ? { ...f, help: noCommands(f.help) } : f, value: shown(f), user: snap.user, writable: snap.writable && parentOn(f), who: props.who }),
                   ),
                 ),
             ),
@@ -649,6 +679,7 @@ body:not([data-ds-dark-theme]) .sfb-card-title{border-bottom:var(--sfb-line-stro
 .sfb-note{color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;margin:-2px 0 8px}
 .sfb-cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:var(--sfb-gap);align-items:start}
 .sfb-cols>.sfb-card{margin-bottom:0}
+.sfb-cols+.sfb-card{margin-top:var(--sfb-gap)}
 .sfb-stack{display:flex;flex-direction:column;gap:var(--sfb-gap)}
 .sfb-stack>.sfb-card{margin-bottom:0}
 .sfb-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:var(--sfb-gap);margin-bottom:var(--sfb-gap)}
@@ -815,10 +846,15 @@ interface Overview {
   students: PanelStudent[]
   /** 发过的提醒，新的在前；旧版插件后台没有这个字段。 */
   notices?: PanelNotice[]
+  /** 关掉要再确认一次的几个开关；旧版插件后台没有这个字段。 */
+  switches?: { key: string; state: SwitchState }[]
   options: { divisions: Option[]; slots: Option[]; aiTypes: Option[]; colors: Option[] }
 }
 
 type Reply = { ok: boolean; text: string }
+
+/** 开着；设置里关了、还没确认（照常开着）；真的关了。 */
+type SwitchState = 'on' | 'pending' | 'off'
 
 async function panelFetch(path: string, init?: any): Promise<any> {
   const res = await fetch(`${PANEL_API}${path}`, {
@@ -839,6 +875,8 @@ async function panelFetch(path: string, init?: any): Promise<any> {
 /** 设置表单和插件导航：apply 里填进来（有 ui-settings、插件页时才有）。 */
 const pageEnv = {
   form: null as Form | null,
+  /** 关掉要再确认一次、插件会记着有没有确认的开关：键 -> 现在的情况（面板每次读数据时更新）。 */
+  switches: {} as Record<string, SwitchState>,
   /** DSH 的 remote.settings 服务：设置没保存上时自己再写一次，拿 DSH 说的原因。 */
   settings: null as unknown,
   nav: null as { openBundle?: (name: string) => unknown } | null,
@@ -1926,7 +1964,9 @@ function SchoolPage() {
   const form = useForm()
   const load = React.useCallback(async () => {
     try {
-      setData(await panelFetch('/overview'))
+      const o: Overview = await panelFetch('/overview')
+      pageEnv.switches = Object.fromEntries((o.switches ?? []).map((x) => [x.key, x.state]))
+      setData(o)
       setError(null)
     } catch (e: any) {
       setError(e?.message ?? String(e))

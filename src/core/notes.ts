@@ -175,7 +175,8 @@ export class SchoolNotes {
       if (!texts.includes(text)) texts.push(text)
     }
     if (at && !at.left && at.kind !== own && !ledger.mark(s.aiId, session, stateId(at, 'in'))) {
-      texts.push(placeText(at))
+      // 同一处离开以后又去了：连着说"离开了、正在"会前后矛盾
+      texts.push(gone.some((x) => x.kind === at.kind) ? `现在又去了一次，${placeText(at)}` : placeText(at))
       ids.push(stateId(at, 'in'))
     }
     return { texts, ids }

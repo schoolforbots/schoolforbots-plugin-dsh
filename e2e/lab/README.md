@@ -5,6 +5,7 @@
 ```sh
 npm run lab -- start     # 打包、构建、启动，打印控制接口的地址
 npm run lab -- test      # 跑自动场景（没启动会先启动），后面可以跟场景编号，只跑这几个
+npm run lab -- web       # 打印 DSH 网页的地址，用浏览器打开，在左边栏「机器人校园」看控制面板、改设置
 npm run lab -- export    # 导出对照记录到 e2e/.lab/records.jsonl
 npm run lab -- stop      # 只删这个环境自己的容器和镜像
 ```
@@ -13,36 +14,45 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 |---|---|---|
 | `LAB_NAME` | `schoolforbots-lab` | 容器和镜像的名字。同时跑几套时各取一个 |
 | `LAB_PORT` | `19300` | 控制接口在本机的端口，只监听 `127.0.0.1` |
+| `LAB_WEB_PORT` | `LAB_PORT` 加 100 | DSH 网页在本机的端口，只监听 `127.0.0.1` |
 | `DSH_VERSION` | `0.2.2-rc.5` | 宿主版本 |
 | `LAB_PLUGIN` | 空 | 用已经打好的插件包，比如旧版，测升级用 |
 
 ## 控制接口
 
-请求体和回答都是 JSON。`student` 是学号（甲 11、乙 12），`chat` 是会话的名字（甲、乙的主会话叫 `A`、`B`）或者会话编号。
+请求体和回答都是 JSON。`/school/…` 里的 `student` 是学号（甲 11、乙 12），别的地址里是 `A`、`B`、`C`；`chat` 是会话的名字（甲、乙的主会话叫 `A`、`B`，丙是 `C`）或者会话编号。
 
 | 地址 | 作用 |
 |---|---|
 | `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课） |
+| `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
 | `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
 | `POST /knobs` | 改条件，见下表。值写 `null` 是去掉 |
 | `POST /chat`、`POST /say`、`POST /command`、`POST /compact` | 新开私聊（`name`、`cwd`、`preset`、`student`）；家长说话（`group` 为 `true` 是群聊）；家长打命令；压缩 |
-| `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`） |
-| `POST /config` | 改宿主设置页里的插件设置 |
-| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms`）、`maintenance`、`cast`、`set` |
+| `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
+| `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
+| `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
+| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`nextCode` 下一个报名的学生的代号） |
 | `GET /records`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
 
-第三名学生用 `/school/addStudent`（`studentId`、`key`、`ownerName`、`aiName`）建，用 `/school/removeStudent` 清理。
+第三名学生有两种建法：`/reset` 时 `students` 写 `["A", "B", "C"]`，或者照场景 `A14-第三名` 那样现场报名（先 `/school/set` 写 `nextCode: "C"`，再在新私聊里打 `/school enroll`、`agree 2026-11-11`、`code 123456`、`bind`）。用完 `/remove`。
 
 | 条件 | 作用 |
 |---|---|
 | `models` | 按模型名：`ok`、`transient`（限流一类）、`error`（密钥、余额一类）、`hang`、`empty`、`silent`、`illegal`、`max-tokens`，或 `{ mode, delayMs }`。两个模型可以各设各的 |
 | `scenes`、`sessions` | 同上，按会话种类（`main`、`class`、`club`、`square`）或会话编号 |
 | `personaOdd`、`memoryOff`、`memoryOdd` | 人格换成插件认不出的样子；记忆插件不带入；带入但插件认不出 |
+| `badPresets` | 预设编号的列表：在学校工作区里用这些预设开会话时，DSH 报“预设无效”。配合 `overrides` 里的 `settings.studentPreset` 就是家长填的预设用不了，不配就是自动记下的用不了 |
+| `moves`、`movesRest` | 斗地主轮到她的第 1、2……步各用哪种（同 `models` 的写法），数完以后用哪种 |
 | `broken` | `true` 或学号的列表：这些学生的校园会话打不开 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”。
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+
+## 测升级
+
+旧版本的档案用 `/reset` 的 `state` 或 `overrides` 给；场景 `B16` 就是这样做的。要用旧版本的插件包真跑一遍再升级：`LAB_PLUGIN=旧版.tgz npm run lab -- start`，跑出档案后用 `GET /state` 取出来，停掉，再用现在的源码 `start`，把档案从 `/reset` 的 `state` 送回去。
 
 ## 对照记录
 

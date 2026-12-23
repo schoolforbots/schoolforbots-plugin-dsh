@@ -371,6 +371,12 @@ export async function handlePanel(school: School, req: IncomingMessage, res: Ser
   }
   if (req.method === 'POST' && path === `${PANEL_API}/action`) {
     const body = await readJson(req)
+    // 「确定关掉」：所有学生共用的开关，不用说是哪个学生
+    if (body?.action === 'switchOff') {
+      const args = body.args && typeof body.args === 'object' ? (body.args as Record<string, unknown>) : {}
+      const out = await school.confirmSwitch(String(args.key ?? ''))
+      return send(res, out.ok ? 200 : 400, out)
+    }
     const s = studentOf(body?.student)
     if (!s || !body) return send(res, 400, { ok: false, text: '不认识这个学生。' })
     const action = String(body.action ?? '')

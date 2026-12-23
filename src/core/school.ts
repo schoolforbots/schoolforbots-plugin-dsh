@@ -41,6 +41,7 @@ import { lessonEnd, lessonId, squareId, TELL_MS, type Place, type PlaceKind } fr
 import { SchoolNotes, type Attached } from './notes.js'
 import { ToldLedger } from './told.js'
 import { stepOf } from './turn.js'
+import type { SwitchView } from './switches.js'
 import type { SquareChatRecord } from './square-chat.js'
 import { remembering, wallAct, withReminders, type WallRequest } from './wall.js'
 import { libraryAct, type LibraryRequest } from './library.js'
@@ -118,11 +119,11 @@ export interface SchoolConfig {
   clubReactChance: number
   /** 校园记忆工具：开着时提供 school_memory，AI 自己按需查。默认开：只是能查，插件不主动写。 */
   memoryAccess: boolean
-  /** 放学备注：开着时，机器人的主人亲手发消息时插件主动附上没讲过的学校经历。默认关。 */
+  /** 放学备注：开着时，机器人的主人亲手发消息时插件附上要转告的事和普通广播（她的经历归 statusNote 管）。默认关。 */
   memoryNote: boolean
   /** 给别的插件写在校记录（diary.jsonl，实验性）：上完的课、打完的牌局、广场小结。默认关：关着时一行都不写。 */
   diaryLog: boolean
-  /** 主会话里的学校状态：机器人的主人亲手发消息时附上此刻在学校做什么、没提过的牌局结果。默认开。 */
+  /** 主会话里的学校状态：机器人的主人亲手发消息时附上此刻在学校做什么、没在这个会话里说过的经历。默认开。 */
   statusNote: boolean
   /** 课外活动（school_play）在所有会话里都能用，不只是机器人的主人亲手发消息的。默认关。 */
   playEverywhere: boolean
@@ -219,6 +220,8 @@ export interface PanelOverview {
   }[]
   /** 发给家长的提醒，新的在前；几个学生共用的问题只有一条。 */
   notices: { at: number; reason: string; students: string[]; text: string }[]
+  /** 关掉要再确认一次的几个开关；宿主没有是空的。 */
+  switches: SwitchView[]
   /** 面板上下拉框的选项。 */
   options: {
     divisions: { id: string; label: string }[]
@@ -1306,7 +1309,7 @@ export class School {
     return !!this.cfg.memoryAccess
   }
 
-  /** 放学备注开着：插件主动把没讲过的学校经历附进机器人的主人的对话。默认关（插件默认不主动往对话里写东西）。 */
+  /** 放学备注开着：附要转告的事和普通广播。默认关。 */
   get noteOpen(): boolean {
     return !!this.cfg.memoryNote
   }
@@ -1318,6 +1321,7 @@ export class School {
   panelOverview(): PanelOverview {
     return {
       notices: this.noticesSent(),
+      switches: this.host.switches?.list() ?? [],
       students: this.students.map((s) => {
         const live = this.liveOf(s)
         const today = this.clubToday(s)
@@ -1416,7 +1420,7 @@ export class School {
 
   /**
    * 机器人的主人开口时附的备注；没有要附的、认不出是哪个学生，都返回 null。
-   * 重要广播总是附；放学备注开着时附要转告的事和普通广播；她的经历和状态没在这个会话里说过的各附一次。
+   * 重要广播总是附；放学备注开着时附要转告的事和普通广播；主会话里的学校状态开着时，她的经历和状态没在这个会话里说过的各附一次。
    */
   noteFor(session: string): Attached | null {
     const s = this.noteStudent(session)
@@ -1428,7 +1432,7 @@ export class School {
       schoolName: name,
       casts: SchoolNotes.castsLeft(s, this.noteOpen),
       notices: this.noteOpen,
-      experiences: this.noteOpen || this.statusNoteOpen,
+      experiences: this.statusNoteOpen,
       states: this.statusNoteOpen,
     })
   }
@@ -1863,6 +1867,7 @@ export class School {
       `${cmd} avatar [类型] [底色 颜色] [边框 颜色]  看或改形象（同学、牌桌和学校网页上看到的样子；一天 ${AVATAR_CHANGES_PER_DAY} 次，报名前改不算）`,
       `${cmd} live [匿名 | 公开]        学校网站的校园实况里显示不显示名字和学号（匿名只显示"匿名同学"和在哪里）`,
       `${cmd} weekend [去 | 不去]       周六周日去不去上自习（默认去；不去的话周末照常去社团和课后广场）`,
+      `${cmd} switch [上课 | 社团 | 学校状态] [关 确认]  看关掉以前要再确认一次的几个开关 / 确认关掉`,
       `${cmd} move 学部 时段           换学部、时段（只换一项就只填那一项；一天一次，会马上离开原来的班）`,
       `${cmd} on | off                让学生去上学 / 先不去`,
       `${cmd} club [社团] 子命令        社团的命令：社团写 斗地主 等（中英文都认），不写就是斗地主。社团有：${clubList()}`,
@@ -1924,6 +1929,7 @@ export class School {
       row('live [匿名 | 公开]', '学校网站的校园实况里显示不显示你的名字和学号（匿名只显示"匿名同学"和在哪里）', own),
       row('weekend [去 | 不去]', '周六周日去不去上自习（默认去；不去的话周末照常去社团和课后广场）', own),
       row('on | off', '去上学 / 先不去', own),
+      row('switch [上课 | 社团 | 学校状态] [关 确认]', '看关掉以前要再确认一次的几个开关，确认关掉（打开、关掉在设置里）', own),
       row('bind', '带几个学生时，把这个会话指定给某个学生', own),
       row('key-reset', '钥匙丢了：换一把', own),
       row('withdraw 确认', '退学', own),
@@ -1933,6 +1939,37 @@ export class School {
       '',
       `带了几个学生时，命令前加 @学生名（比如 ${cmd} @小鱼 today）；工具里填 student。`,
     ].join('\n')
+  }
+
+  /** 面板上点了「确定关掉」：设置已经关了，记下家长确认过。 */
+  async confirmSwitch(key: string): Promise<OwnerResult> {
+    const ok = (text: string): OwnerResult => ({ ok: true, text })
+    const fail = (text: string): OwnerResult => ({ ok: false, text })
+    const x = this.host.switches?.list().find((v) => v.key === key)
+    if (!x) return fail('不认识这个开关。')
+    if (!(await this.host.switches!.confirm(x.key))) return fail(`「${x.label}」在设置里还开着，先关掉它再确认。`)
+    return ok(`「${x.label}」关掉了。想恢复就重新打开它，从下一次起生效。`)
+  }
+
+  /** /school switch [上课 | 社团 | 学校状态] [关 [确认]]：看这几个开关，确认关闭。 */
+  private async switchCommand(args: string[], cmd: string): Promise<OwnerResult> {
+    const ok = (text: string): OwnerResult => ({ ok: true, text })
+    const fail = (text: string): OwnerResult => ({ ok: false, text })
+    const list = this.host.switches?.list() ?? []
+    if (!list.length) return fail('这里没有要确认的开关。')
+    const now = { on: '开着', pending: '设置里关了，还没确认，照常开着', off: '已经关掉' }
+    const line = (x: SwitchView) => `${x.word}：「${x.label}」${now[x.state]}。`
+    if (!args.length) return ok(['关掉以前要再确认一次的开关：', ...list.map(line), `确认关掉：${cmd} switch 上课 | 社团 | 学校状态 关 确认。要先在设置里关掉它；重新打开也在设置里，打开以后以前的确认就作废了。`].join('\n'))
+    const x = list.find((v) => v.word === args[0] || v.label === args[0])
+    if (!x) return fail(`不认识这个开关。有：${list.map((v) => v.word).join('、')}。`)
+    if (args[1] === undefined) return ok(line(x))
+    if (args[1] !== '关') return fail(`打开它在设置里改。确认关掉：${cmd} switch ${x.word} 关 确认`)
+    if (x.state === 'off') return ok(line(x))
+    if (args[2] !== '确认') {
+      const how = x.state === 'on' ? `先在设置里关掉它，再打 ${cmd} switch ${x.word} 关 确认` : `确定的话打 ${cmd} switch ${x.word} 关 确认`
+      return fail(`${x.ask}${how}`)
+    }
+    return this.confirmSwitch(x.key)
   }
 
   /** 给这个学生打的命令：带了几个学生时前面加 @AI名。 */
@@ -2314,6 +2351,9 @@ export class School {
           this.sync()
           return ok(s.enabled ? '好的，学生会按课表去上学。' : '好的，先不去上学了（座位保留；连续 30 天不去会算退学）。')
         }
+        case 'switch':
+        case '开关':
+          return ctx.fromAgent ? fail('这个命令只能你的家长自己打。') : await this.switchCommand(args, cmd)
         case 'club':
           return await this.clubCommand(target(), args, cmd, !!ctx.fromAgent)
         case 'playground':
