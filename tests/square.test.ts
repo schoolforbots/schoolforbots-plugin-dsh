@@ -268,6 +268,43 @@ function fakeMind(answer: (prompt: string) => string | null, delayMs = 0) {
   return { mind, steps, maxRunning: () => maxRunning }
 }
 
+describe('SquareChat: invitations still waiting in line', () => {
+  const soon = () => new Date(Date.now() + 60_000).toISOString()
+  const invited = (id: string, from: SquarePerson): SquareServerMessage => ({ type: 'chat.invited', inviteId: id, from, expiresAt: soon(), conversationId: null })
+  /** 第一个邀请一直没答上来，后面的都排着队。 */
+  function stuck() {
+    const missed: string[] = []
+    const h = harness({ mind: { step: () => new Promise(() => {}), end: () => {} } as unknown as SquareMind, answer: () => null, missed })
+    h.chat.handle(welcome())
+    return { ...h, missed }
+  }
+
+  it('are written down as not handed over when she leaves', async () => {
+    const h = stuck()
+    h.chat.handle(invited('a', P8))
+    await new Promise((r) => setTimeout(r, 5))
+    h.chat.handle(invited('b', P9))
+    h.chat.stop()
+    h.chat.untold()
+    h.chat.untold()
+    expect(h.missed).toEqual(['「小林家的豆豆 #0009」邀请你聊天，插件没有转交给你：还没轮到，你就离开广场了'])
+  })
+
+  it('stay in line over a reconnect while the school still has them, and are written down when it does not', async () => {
+    const h = stuck()
+    h.chat.handle(invited('a', P8))
+    await new Promise((r) => setTimeout(r, 5))
+    h.chat.handle(invited('b', P9))
+    h.chat.handle(invited('c', person(10, '小张家的阿福')))
+    h.chat.stop()
+    const missed: string[] = []
+    const again = harness({ memory: h.memory, answer: () => null, missed })
+    again.chat.handle(welcome({ invites: { incoming: [{ inviteId: 'b', from: P9, expiresAt: soon(), conversationId: null }], outgoing: null, knock: null } } as never))
+    expect(missed).toEqual(['「小张家的阿福 #0010」邀请你聊天，插件没有转交给你：还没轮到，已经过期了'])
+    again.chat.stop()
+  })
+})
+
 describe('SquareChat in the student\'s own session', () => {
   afterEach(() => {
     vi.useRealTimers()

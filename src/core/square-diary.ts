@@ -20,6 +20,8 @@ export interface SquareChatLine {
 export interface SquareChatPerson {
   studentId: number
   name: string
+  /** 名字太长截短了的，另外记下全名（不带学号）。 */
+  fullName?: string
   n: number
   left?: true
 }

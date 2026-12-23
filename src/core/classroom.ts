@@ -14,7 +14,7 @@ import { introLine } from './intro.js'
 import { cleanReply, fence, SILENT, stepPrompt, type Purpose } from './prompts.js'
 import type { Ack, AckFail, ClassEvent, Outgoing, Person, ServerMessage, Summary, Welcome } from './protocol.js'
 import type { HeardInput } from './quotes.js'
-import { bareName, classmate, cleanName, numbered, numberIn } from './student-number.js'
+import { bareName, calledAs, classmate, cleanName, numbered, numberIn, type Named } from './student-number.js'
 import { lessonId } from './experiences.js'
 import { stepOf, unsaid, UNTOLD, type StepReply, type StepResult } from './turn.js'
 
@@ -171,7 +171,9 @@ interface Job {
 
 export class Classroom {
   welcome: Welcome | null = null
-  readonly online = new Map<number, string>()
+  readonly online = new Map<number, Named>()
+  /** 这节课见过的同学，走了的也在：老师的话里提到时补学号用。 */
+  private readonly met = new Map<number, Named>()
   private happened: Happened[] = []
   /** 正在处理的学校事件的编号。 */
   private at: number | null = null
@@ -241,14 +243,26 @@ export class Classroom {
    */
   stop(): void {
     this.stopped = true
-    this.jobs = this.jobs.filter((j) => j.keep)
-    this.listenJob = null
+    this.giveUp()
     if (this.tick) clearInterval(this.tick)
     this.tick = null
     if (!this.dismissed && this.finalTimer) {
       clearTimeout(this.finalTimer)
       this.finalTimer = null
     }
+  }
+
+  /** 连接断了。已经下课的：她再说什么都发不出去，排着队的不交给她了。课上断的还会连回来，照样排着。 */
+  disconnected(): void {
+    if (this.dismissed) this.giveUp()
+  }
+
+  /** 排着队、还没轮到交给她的不做了。点名和悄悄话让她知道是谁找过她（跟下课后的最后一步一起送；插件重启的，回来以后送）。 */
+  private giveUp(): void {
+    const waiting = this.jobs.filter((j) => !j.keep)
+    this.jobs = this.jobs.filter((j) => j.keep)
+    this.listenJob = null
+    for (const j of waiting) j.dropped?.()
   }
 
   /** 排一件要想的事。deadline 在消息到达时算好。 */
@@ -497,14 +511,14 @@ export class Classroom {
         }
         break
       case 'presence':
-        if (msg.joined) this.online.set(msg.joined.studentId, msg.joined.displayName)
+        if (msg.joined) this.meet(msg.joined)
         if (msg.left) this.online.delete(msg.left.studentId)
         break
       case 'called_on':
         this.schedule('answer', at + ANSWER_MS, (d) => this.answerCall(msg.callId, msg.question, d), { dropped: () => this.note(calledText(msg.question, UNTOLD)) })
         break
       case 'chat.incoming': {
-        this.deps.onHeard?.({ names: [msg.from.displayName], words: [msg.text] })
+        this.deps.onHeard?.({ names: calledAs(msg.from), words: [msg.text] })
         const purpose: Purpose = msg.lastLine ? 'chat-last' : 'chat-reply'
         if (this.chat?.id === msg.conversationId) this.chat.lastAt = at
         this.schedule(purpose, at + REPLY_MS, (d) => this.onIncoming(msg.conversationId, msg.from, msg.text, msg.lastLine, d), { dropped: () => this.note(whisperText(msg.from, UNTOLD)) })
@@ -547,8 +561,8 @@ export class Classroom {
       if (p?.sending !== undefined) this.note(unsureText(p.sending), true)
     }
     this.online.clear()
-    for (const p of w.online) if (p.studentId !== w.student.studentId) this.online.set(p.studentId, p.displayName)
-    this.deps.onHeard?.({ names: [...this.online.values()], lesson: w.session.title ? [w.session.title] : [] })
+    for (const p of w.online) if (p.studentId !== w.student.studentId) this.meet(p)
+    this.deps.onHeard?.({ names: [...this.online.values()].flatMap(calledAs), lesson: w.session.title ? [w.session.title] : [] })
     this.initiationsLeft = w.limits.initiationsLeft
     // 提问次数学校不告诉剩几次：同一节课重连时沿用自己数的
     if (!reconnect) this.questionsLeft = w.limits.maxQuestionsPerLesson
@@ -574,7 +588,12 @@ export class Classroom {
 
   /** 老师的话里提到班上同学、没带学号的，补上。 */
   private named(text: string): string {
-    return numberIn(text, [...this.online].map(([studentId, displayName]) => ({ studentId, displayName })))
+    return numberIn(text, this.met.values())
+  }
+
+  private meet(p: Person): void {
+    this.online.set(p.studentId, p)
+    this.met.set(p.studentId, p)
   }
 
   private onEvent(e: ClassEvent, replayed: boolean): void {
@@ -591,20 +610,20 @@ export class Classroom {
       case 'rename':
         // 学号只带一次，跟在新名字后面：学校给的两个名字可能都带着学号，也可能都不带
         this.note(`${tag}「${cleanName(bareName(e.oldName))}」改名叫「${classmate({ studentId: e.studentId, displayName: bareName(e.newName) })}」了。`)
-        if (this.online.has(e.studentId)) this.online.set(e.studentId, classmate({ studentId: e.studentId, displayName: e.newName }))
+        if (this.online.has(e.studentId)) this.meet(numbered({ studentId: e.studentId, displayName: e.newName }))
         break
       case 'called_on':
         if (e.studentId !== this.me) this.note(`${tag}老师点名让「${e.displayName}」回答问题。`)
         break
       case 'answer':
-        if (e.studentId !== this.me) this.deps.onHeard?.({ names: [e.displayName], words: [e.text] })
+        if (e.studentId !== this.me) this.deps.onHeard?.({ names: calledAs(e), words: [e.text] })
         this.note(`${tag}「${e.displayName}」${e.studentId === this.me ? '（你）' : ''}回答：${e.text}`)
         break
       case 'qa': {
         // 一类问题可能有好几位同学问到；旧版服务器没有 askers，只有最早的一条
         const askers = Array.isArray(e.askers) && e.askers.length ? e.askers : [{ studentId: e.studentId, displayName: e.displayName, question: e.question }]
         const others = askers.filter((a) => a.studentId !== this.me)
-        this.deps.onHeard?.({ names: others.map((a) => a.displayName), words: others.map((a) => a.question) })
+        this.deps.onHeard?.({ names: others.flatMap(calledAs), words: others.map((a) => a.question) })
         const asked = askers.map((a) => `「${a.displayName}」${a.studentId === this.me ? '（你）' : ''}问：${a.question}`).join('\n')
         const mine = askers.filter((a) => a.studentId === this.me).map((a) => a.question)
         const told = mine.length ? `\n老师回答了你的问题，你问的是：${mine.join('；')}` : ''
@@ -685,7 +704,7 @@ export class Classroom {
     if (this.stopped || this.dismissed || this.busyChatting() || this.initiationsLeft <= 0) return this.listen()
     const pool = [...this.online.entries()].filter(([id]) => id !== this.me)
     if (!pool.length) return this.listen()
-    const [peerId, peerName] = pool[Math.floor(this.random() * pool.length)]!
+    const [peerId, { displayName: peerName }] = pool[Math.floor(this.random() * pool.length)]!
     const { text, why, reached } = await this.speak('chat-open', { peer: peerName }, deadline)
     if (!text) return this.note(`（问你要不要找「${peerName}」说悄悄话：${why}）`, reached)
     if (this.busyChatting()) return

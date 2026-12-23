@@ -135,8 +135,12 @@ describe('what the model is given names each classmate with the number once', ()
       expect(said).toBe('「小林家的豆豆」改名叫「小林家的大豆 #0009」了。')
       expect(count(said, 9)).toBe(1)
       // 之后找她聊天时用的名字也带着学号
-      const online = (room as unknown as { online: Map<number, string> }).online
-      expect(online.get(9)).toBe('小林家的大豆 #0009')
+      expect(room.online.get(9)?.displayName).toBe('小林家的大豆 #0009')
+      // 她走了以后老师提到她，也带着学号
+      room.handle({ type: 'presence', left: { studentId: 9, displayName: mate('小林家的大豆') } } as never)
+      room.handle({ type: 'class.event', seq: 2, replayed: false, at: '', event: { kind: 'teacher', text: '小林家的大豆先走了。' } } as never)
+      expect(room.online.size).toBe(0)
+      expect(lines.at(-1)).toBe('老师说：小林家的大豆 #0009先走了。')
       room.stop()
     }
   })

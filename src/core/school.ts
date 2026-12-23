@@ -31,7 +31,7 @@ import { KEEP_LESSON_JOURNALS, lessonLine, newLesson, renderClubGame, renderLess
 import { addClubGame, addJournal, addLessonJournal, renderSummary, addNotice, addParentNotice, addSummary, clubDigest, clubGamesOn, dayIndexIn, endLesson, enterLesson, memoryQuery, type MemoryQuery, schoolReport, parentNotices, untoldNotices } from './diary.js'
 import type { SchoolHost } from './host.js'
 import { cleanSummary, forget, hear, keepHeard, withoutQuotes } from './quotes.js'
-import { bareName, classmate, numberIn } from './student-number.js'
+import { bareName, calledAs, classmate, numberIn } from './student-number.js'
 import { diaryItems, pruneLogged, workspaceOf } from './diary-log.js'
 import type { LeaderboardEntry } from './club-protocol.js'
 import { createSchoolHttp, SchoolError, type SchoolHttp } from './http.js'
@@ -426,10 +426,13 @@ export class School {
         let lesson: number | null = null
         return {
           onLine: (line, seq) => {
-            const j = this.lessonNow.get(s.aiId)
+            const now = this.lessonNow.get(s.aiId)
+            // 下课时已经存进日记了：之后才知道的（她最后说的话、没来得及转交的悄悄话）接着记在同一份里
+            const j = now ?? s.diary.lessonJournals?.find((x) => x.over && x.startedAt === win.startsAt)
             if (!j) return
             lessonLine(j, line, seq)
-            if (j.over) this.keepLesson(s)
+            if (!now) this.save()
+            else if (j.over) this.keepLesson(s)
           },
           loadPosition: (id) => (s.lesson?.sessionId === id ? s.lesson : null),
           savePosition: (p) => {
@@ -934,11 +937,12 @@ export class School {
     const people = r.with.map((w) => ({
       studentId: w.studentId,
       name: classmate(w),
+      ...(w.fullName ? { fullName: w.fullName } : {}),
       n: r.lines.filter((l) => l.from !== 'me' && (l.studentId === undefined ? l.name === w.displayName : l.studentId === w.studentId)).length,
       ...(r.left?.includes(w.displayName) ? { left: true as const } : {}),
     }))
     const visit = openVisit(s.diary) ?? s.diary.squareVisits?.[0]
-    if (visit) hear((s.heard ??= []), squareId(visit.at), { names: r.with.map((w) => w.displayName), words: r.lines.filter((l) => l.from !== 'me').map((l) => l.text) })
+    if (visit) hear((s.heard ??= []), squareId(visit.at), { names: r.with.flatMap(calledAs), words: r.lines.filter((l) => l.from !== 'me').map((l) => l.text) })
     addSquareChat(s.diary, {
       conversationId: r.conversationId,
       date: new Date(r.startedAt + 8 * 3_600_000).toISOString().slice(0, 10),
@@ -982,7 +986,7 @@ export class School {
     const kept = chats.every((c) => c.lines) ? { words: chats.flatMap((c) => c.lines!.filter((l) => l.from !== 'me').map((l) => l.text)), names: chats.flatMap((c) => c.with.map(bareName)), done: undefined } : undefined
     const heard = s.heard?.find((h) => h.id === id) ?? kept
     const lesson = (s.heard ?? []).flatMap((h) => h.lesson)
-    const people = chats.flatMap((c) => c.people ?? []).map((p) => ({ studentId: p.studentId, displayName: p.name }))
+    const people = chats.flatMap((c) => c.people ?? []).map((p) => ({ studentId: p.studentId, displayName: p.name, ...(p.fullName ? { fullName: p.fullName } : {}) }))
     const summary = heard && !heard.done ? numberIn(withoutQuotes([...wrote].slice(0, SQUARE_SUMMARY_MAX).join(''), { ...heard, lesson }), people, 'sentence') : ''
     forget((s.heard ??= []), id)
     if (!summary) {
