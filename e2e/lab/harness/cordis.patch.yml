@@ -42,6 +42,19 @@
             name: '@deepseek-ai/dsh-persona'
             config:
               prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+    - id: preset-lab-a-complete
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-complete
+        name: 甲的预设（系统提示词只用这一份人格，写的是 DSH 自带的那一句）
+        description: 只在隔离测试环境里用。
+        order: 98
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "You are a coding agent powered by the {{model}} model."
+              complete: true
     - id: preset-lab-b
       name: '@deepseek-ai/dsh-agent-preset'
       config:

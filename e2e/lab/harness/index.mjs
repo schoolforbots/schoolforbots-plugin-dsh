@@ -6,7 +6,7 @@
 // - 把整个 DSH 进程的时间往后拨（knobs.offset），插件和宿主一起变；
 // - 每次模型请求的原始内容写进 /lab/raw.jsonl，由 run.mjs 换成代号和计数后导出。
 // 条件都写在 /lab/knobs.json 里，每次用时现读，改了马上生效。
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { appendFileSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
@@ -43,6 +43,10 @@ const textOf = (m) =>
   (Array.isArray(m?.content) ? m.content : [])
     .map((b) => (typeof b?.text === 'string' ? b.text : Array.isArray(b?.content) ? b.content.map((x) => x?.text ?? '').join('\n') : ''))
     .join('\n')
+
+/** 一个工具完整定义（名字、说明、参数……）的指纹：键的先后不算。 */
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v)
+const printOf = (tool) => createHash('sha256').update(JSON.stringify(sorted(tool))).digest('hex').slice(0, 16)
 
 function systemOf(o) {
   if (typeof o.system === 'string') return o.system
@@ -117,6 +121,11 @@ class LabAdapter extends LlmAdapter {
     return Promise.resolve({ provider, id: model, name: model, context: { contextWindow: 200_000 } })
   }
 
+  /** 能在网页上选的几个：换模型时 DSH 只收列出来的。 */
+  listModels(provider) {
+    return Promise.resolve(['default', 'm1', 'm2'].map((id) => ({ provider, id, name: id })))
+  }
+
   async *stream(o) {
     const k = knobs()
     const messages = o.messages ?? []
@@ -130,7 +139,7 @@ class LabAdapter extends LlmAdapter {
     t.requests++
     turns.set(sid, t)
     const model = `${o.provider}/${o.model}`
-    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name) }
+    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name), toolPrints: (o.tools ?? []).map(printOf) }
     if (typeof o.system === 'string') row.messages.unshift({ role: 'system', content: [{ type: 'text', text: o.system }] })
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
     // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
@@ -161,7 +170,7 @@ class LabAdapter extends LlmAdapter {
     if (k.replies?.[scene] !== undefined) reply = { text: k.replies[scene] }
     if (k.summary !== undefined && input.includes('你刚离开课后广场')) reply = { text: k.summary }
     if (['empty', 'thinking', 'limit'].includes(mode)) reply = { text: '' }
-    if (mode === 'tool') reply = { tool: 'school_memory', args: {} }
+    if (mode === 'tool') reply = { tool: rule.tool ?? 'school_memory', args: rule.args ?? {} }
     if (mode === 'silent') reply = { text: '[沉默]' }
     if (mode === 'illegal') reply = { text: '99' }
     if (reply.tool) {
@@ -199,7 +208,7 @@ const MEMORY = { 'lab-a': '甲记得灯塔台阶有九十九级，暗号是蓝�
 const ownerOf = (preset) => /^lab-[abc]/.exec(String(preset ?? ''))?.[0] ?? null
 
 export const name = 'schoolforbots-lab-harness'
-export const inject = ['llm', 'agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'commands']
+export const inject = ['llm', 'systemPrompt', 'agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'commands']
 
 export function apply(ctx) {
   // 插件自己的日志：宿主不往屏幕上写，记到 /lab/plugin.log（GET /log 能看）
@@ -330,6 +339,11 @@ export function apply(ctx) {
       if (req.url === '/preset') {
         const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
         return send(200, { preset: await ctx.agentPresets.select(agent, b.preset) })
+      }
+      // 不带会话、不带预设组装一次：DSH 自带的系统级内容
+      if (req.url === '/system') {
+        const a = await ctx.systemPrompt.assemble({})
+        return send(200, { sections: a.sections.map(({ name, text }) => ({ name, text })), contexts: a.contexts.map(({ name, text }) => ({ name, text })) })
       }
       if (req.url === '/compact') return send(200, await ctx.commands.execute(get(b.session), '/compact', [], new AbortController().signal))
       send(404, { error: 'not found' })

@@ -7,7 +7,7 @@ WORKDIR /e2e
 RUN npm install --prefix /e2e --no-fund --no-audit --no-save ws@8
 COPY lab/harness /e2e/harness
 RUN dsh plugin --profile web add file:/e2e/harness
-COPY .build/plugin.tgz /e2e/plugin.tgz
+COPY .build/*.tgz /e2e/
 RUN dsh plugin --profile web add /e2e/plugin.tgz
-COPY lab/run.mjs lab/school.mjs lab/record.mjs /e2e/
+COPY lab/run.mjs lab/school.mjs lab/record.mjs lab/host.mjs /e2e/
 CMD ["node", "/e2e/run.mjs"]
