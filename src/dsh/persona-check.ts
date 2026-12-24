@@ -17,19 +17,19 @@
 // - 查不出（不提醒，原因写给家长）：不知道她的人设长什么样（没有她的预设、预设没写人设、开头和 DSH 自带的一样）；读不到。
 // 会话用的是哪个预设不决定结果：她的人格也可能是别的插件注入的。
 // 找不到她的预设、这次用 DSH 默认预设的，不能拿默认预设和它自己比：里面的人设是不是她的，插件分不出来，只能写查不出。
-import { service, type Agent, type DshContext } from './host.js'
+import { service, type Agent, type DshContext, type Session } from './host.js'
 import { DSH_STANDARD_PRESET, SCHOOL_FRAME_SECTION } from './student-preset.js'
 
 /** dsh-persona 的人设那一段（PERSONA_PREFIX_SECTION）。 */
 export const PERSONA_SECTION = 'deployment:persona-prefix'
 
-interface Part {
+export interface Part {
   name?: string
   text?: string
   interpolate?: boolean
 }
 
-interface Assembly {
+export interface Assembly {
   sections?: Part[]
   contexts?: Part[]
   variables?: Record<string, string | undefined>
@@ -49,7 +49,7 @@ const assembler = (ctx: DshContext): Assemble | null => {
 }
 
 /** 一段的文字（代入变量；没有的变量原样留着）。 */
-function sectionText(s: Part, vars: Record<string, string | undefined>): string {
+export function sectionText(s: Part, vars: Record<string, string | undefined>): string {
   const text = String(s.text ?? '')
   if (s.interpolate === false) return text
   return text.replace(/\{\{([A-Za-z_][\w.-]*)\}\}/g, (all, name: string) => vars[name] ?? all)
@@ -76,6 +76,31 @@ function renderContexts(a: Assembly): string {
 
 /** 面板上接在系统提示词后面的那一行。 */
 export const CONTEXTS_HEADING = '——下面是 DSH 每一步附进会话的运行时上下文（不在系统提示词里）——'
+
+/**
+ * 最近一次请求真正用的系统提示词，从会话记录里取；还没发过请求、读不到是 null。
+ * 换了提示词时 DSH 可能把新的接在后面、也可能换掉第一条再把后面的清空，所以取还算数的里面最后一条不空的。
+ */
+export function sentPrompt(session: Session | undefined): string | null {
+  const nodes = session?.surface?.nodes
+  if (!nodes || typeof session.eventAt !== 'function') return null
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const e = session.eventAt(nodes[i]!)
+    if (e?.type !== 'system/message') continue
+    const content = (e.data as { message?: { content?: unknown } } | undefined)?.message?.content
+    const text = Array.isArray(content) ? content.map((b: { text?: unknown } | null) => (typeof b?.text === 'string' ? b.text : '')).join('') : ''
+    if (text) return text
+  }
+  return null
+}
+
+/** 面板上给家长看的那一份：发过请求的，系统提示词换成真正发出去的，后面接的运行时上下文不变。 */
+export function shownPrompt(assembled: string | null, session: Session | undefined): string | null {
+  const sent = sentPrompt(session)
+  if (sent === null) return assembled
+  const at = assembled?.lastIndexOf(`\n\n${CONTEXTS_HEADING}\n\n`) ?? -1
+  return at < 0 ? sent : sent + assembled!.slice(at)
+}
 
 const personaPart = (a: Assembly): Part | undefined => (a.sections ?? []).find((x) => x?.name === PERSONA_SECTION)
 
@@ -169,6 +194,8 @@ export interface PresenceInput {
   fallback?: boolean
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
   studentPreset?: string | null
+  /** 人设那一段是 DSH 自带的那一句、被插件去掉了（identity.ts）：那一句的原文。 */
+  removedPersona?: () => string | null
 }
 
 /** 找学生人设时用的特征：她人设开头写死的一小段（不含 {{变量}}），至少这么长才拿来找，最多取这么长。 */
@@ -185,12 +212,12 @@ export function featureOf(persona: string): string | null {
 }
 
 /** 找不到她的人设时，是哪种情况（给家长反馈、给我们排查）。 */
-function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null): string {
+function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null, removed: string | null): string {
   if (!preset) return '会话没有记下用的预设，系统提示词里也没有她的人设'
   if (preset === DSH_STANDARD_PRESET) return `会话用的是 DSH 默认的预设「${preset}」，不是学生的预设「${ref}」（可能是旧版插件用她的预设建会话失败时退回了默认预设），也没有别的插件把她的人设放进来`
   if (own.includes(preset)) return `会话用的是插件自带的预设「${preset}」，不是学生的预设「${ref}」，也没有别的插件把她的人设放进来`
   if (preset !== ref) return `会话用的是预设「${preset}」，不是学生的预设「${ref}」，系统提示词里没有她的人设`
-  const raw = personaRaw(session)
+  const raw = personaRaw(session) ?? removed
   if (raw === null) return `会话用的是学生的预设「${ref}」，但系统提示词里人设那一段不见了（可能被别的插件去掉了）`
   if (base !== null && normalize(raw) === normalize(base)) return `会话用的是学生的预设「${ref}」，但人设那一段被换成了 DSH 自带的人设`
   return `会话用的是学生的预设「${ref}」，但人设那一段被改成了别的内容（可能被别的插件改过）`
@@ -264,7 +291,7 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
       real = 'yes'
     } else {
       real = 'no'
-      why.push(`${notFoundWhy(preset, ref, own, session, base)}（找的是她的预设「${ref}」里人设开头的「${feature}」）`)
+      why.push(`${notFoundWhy(preset, ref, own, session, base, i.removedPersona?.() ?? null)}（找的是她的预设「${ref}」里人设开头的「${feature}」）`)
     }
   }
 

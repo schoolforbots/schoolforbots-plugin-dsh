@@ -16,7 +16,7 @@ import { createBrain, roomDirOf } from './brain.js'
 import { createGameRoom, DEFAULT_KEEP_GAMES, MAX_KEEP_GAMES } from './game-room.js'
 import { createSquareLog, createSquareRoom } from './square-room.js'
 import { join as joinPath } from 'node:path'
-import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type ToolDef, type ToolRegistrationOptions } from './host.js'
+import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type Session, type ToolDef, type ToolRegistrationOptions } from './host.js'
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
@@ -29,6 +29,7 @@ import { createWatch, type Watch } from './watch.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from './student-preset.js'
 import { createSchoolPlaces, schoolDirOf, sessionTitle } from './school-place.js'
 import { createPresence, type SessionKind } from './presence.js'
+import { createIdentity } from './identity.js'
 import { displayNameOf } from '../core/students.js'
 import { presetSettingOf, studentSettingOf, type StudentSettingKey, type StudentSettingValues } from '../core/student-settings.js'
 
@@ -312,6 +313,9 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const classFrameOf = (student: string) => app?.school.classPromptFor(student, [...classTools.allowed(student), CLASS_TIMETABLE_TOOL]) ?? ''
   const clubFrameOf = (student: string) => app?.school.clubPromptFor(student) ?? ''
   const squareFrameOf = (student: string) => app?.school.squareSessionPrompt(student) ?? ''
+  // 学校会话里去掉 DSH 自带的“写代码的助手”身份；普通会话不动
+  const identity = createIdentity({ ctx, log, state: () => store.state })
+  identity.attach(ctx)
   // 学生本人在不在：每开一个会话核对一次（学校说明那一段在不在、本人人格、记忆、上学人设），面板和 /school 状态里看得到
   const presence = createPresence({
     ctx,
@@ -322,6 +326,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     ownPresets: () => PLUGIN_PRESETS,
     // 看记下的：拿她自己预设里的人设去找，这次实际用的是默认预设也照样拿她的找
     studentPreset: (student) => presets.resolve(student)?.preset ?? null,
+    removedPersona: identity.removedPersona,
     notify: tellParent,
     alerts,
     nameOf: (student) => nameFor(student)?.display ?? student,
@@ -553,6 +558,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   )
 
   ctx.on('session/event', (session: { id?: string }, event: never) => {
+    identity.onSessionEvent(session as Session, event)
     presence.onSessionEvent(session, event)
     brain.onSessionEvent(session, event)
     gameRoom.onSessionEvent(session, event)

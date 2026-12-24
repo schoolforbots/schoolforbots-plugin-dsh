@@ -310,8 +310,16 @@ export function createFakeDsh(): FakeDsh {
           const persona = { name: 'deployment:persona-prefix', text: (preset && fake.personas[preset]) || fake.personas[DSH_PERSONA_KEY]! }
           const vars = Object.fromEntries([...variables].map(([k, fn]) => [k, fn(c)]))
           const contexts = c.agent ? fake.contexts.map((x) => ({ ...x })) : []
-          const hooked = (a: Parameters<FakeDsh['assembleHooks'][number]>[0]) => fake.assembleHooks.reduce((x, h) => h(x, c), a)
-          if (preset && fake.completePresets.includes(preset)) return hooked({ sections: [persona], contexts, variables: vars })
+          type Assembled = Parameters<FakeDsh['assembleHooks'][number]>[0]
+          // 照真 DSH：ctx.on('system-prompt/assemble') 的监听包在外面，prepend 的最外层；assembleHooks 是里面的别的插件
+          const hooked = async (a: Assembled): Promise<Assembled> => {
+            const list = [...(listeners.get('system-prompt/assemble') ?? [])]
+            const chain = [...list.filter((l) => l.prepend).reverse(), ...list.filter((l) => !l.prepend)]
+            const run = (i: number): Promise<Assembled> => (i >= chain.length ? Promise.resolve(fake.assembleHooks.reduce((x, h) => h(x, c), a)) : (chain[i]!.fn(a, c, () => run(i + 1)) as Promise<Assembled>))
+            return run(0)
+          }
+          // 照真 DSH：complete 的那一段在所有监听之后放回去，别的段都不要；运行时上下文用监听之后的
+          if (preset && fake.completePresets.includes(preset)) return { ...(await hooked({ sections: [persona], contexts, variables: vars })), sections: fake.assembleHooks.reduce((x, h) => h(x, c), { sections: [persona], contexts, variables: vars } as Assembled).sections }
           const list = [...sections].sort((a, b) => a[1].order - b[1].order)
           return hooked({
             sections: [persona, ...fake.pluginSections, ...list.map(([name, d]) => ({ name, text: typeof d.text === 'function' ? d.text({ agent: c.agent, session: c.agent?.session }) : d.text, interpolate: false }))],
