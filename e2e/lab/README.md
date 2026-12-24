@@ -56,7 +56,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 家长在会话里说 `工具 名字 {参数}`，假模型就调那个工具。说 `步骤 [[["名字", {参数}], …], …]` 是一轮里分几次回答：每一项是一次回答，里面的几个工具在同一次回答里一起调。
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。`lab-a-tools` 能开子智能体（工具 `subagent`，任务里也能写 `步骤`）；`lab-a-ptc` 和 DSH 自带的 `ptc` 预设一样用代码调工具（工具 `run_code`）。
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。`lab-a-tools` 能开子智能体（工具 `subagent`，任务里也能写 `步骤`）；`lab-a-ptc` 和 DSH 自带的 `ptc` 预设一样用代码调工具（工具 `run_code`）。`lab-a-compact` 能用 `POST /compact` 压缩，压缩后前面的内容都不留；别的 `lab-` 预设没装压缩，`/compact` 回 `null`，什么都不做。
 
 ## 连测试学校
 
@@ -66,7 +66,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 export LAB_SCHOOL=http://localhost:8120
 export LAB_OLD_PLUGIN=旧版.tgz        # 可以不写，不写就不跑 L10
 npm run lab -- start
-npm run lab -- test                   # 这时跑的是 L01 到 L12
+npm run lab -- test                   # 这时跑的是 L01 到 L14
 ```
 
 - **时间：** 宿主和插件跟着测试学校走，学校停住它们也停住。用 `POST /time` 拨，或者直接在测试学校那边拨，都行。时间只能往后，`/reset` 回到开头。

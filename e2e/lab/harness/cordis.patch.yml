@@ -73,6 +73,30 @@
               prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
           - id: tool-executor-ptc
             name: '@deepseek-ai/dsh-tool-executor-ptc'
+    - id: preset-lab-a-compact
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: lab-a-compact
+        name: 甲的预设（能压缩，和自带的 standard 预设一样装，只是一条都不多留）
+        description: 只在隔离测试环境里用。
+        order: 100
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: "我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。"
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+                config:
+                  retainTokens: 1
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
     - id: preset-lab-b
       name: '@deepseek-ai/dsh-agent-preset'
       config:

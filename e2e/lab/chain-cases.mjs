@@ -307,7 +307,8 @@ export const chainCases = [
       for (const x of ['', 'status', 'today', 'records', 'club', 'club 古诗词', 'club 美术', 'club 足球', 'playground', 'playground results', 'art', 'art mine', 'broadcasts', 'commands', 'help', 'settings', 'persona']) await k.command('A', x)
       await c.get('/panel')
       for (const action of ['poetry', 'poems', 'art', 'playground', 'library', 'wall']) await c.post('/panel', { student: 'A', action, args: {} })
-      await c.say('A', `工具 school_play ${JSON.stringify(WALLS[1])}`, { group: true })
+      await k.chat('Q', 'A')
+      await c.say('Q', `工具 school_play ${JSON.stringify(WALLS[1])}`, { group: true })
       c.ok((await k.calls(CLAIM)).length === 0, '家长查看、群聊里用，都没领')
       const did = [
         [WALLS, '《秋夜》'],
@@ -424,7 +425,10 @@ export const chainCases = [
     async run(c) {
       const k = await kit(c).open('A')
       await k.chat('G', 'A')
+      // 这个会话从头到尾都没带过她的人格和记忆
+      await c.post('/knobs', { memoryOff: ['lab-a'] })
       await k.chat('N', 'A', { preset: 'lab-a-bare' })
+      await c.post('/knobs', { memoryOff: null })
       const sent = async () => (await c.get('/records')).filter((r) => r.type === 'notice' && r.text.includes('补写了一句往日的接龙诗'))
       const checks = async () => JSON.stringify((await c.get('/records')).filter((r) => r.type === 'check').map(({ sessionKind, persona, memory }) => [sessionKind, persona, memory]))
       const main = await checks()
@@ -448,6 +452,58 @@ export const chainCases = [
       const need = /下一句是第 (\d+) 句.*?要 (\d+) 个字/.exec(read)
       const [again] = await k.does('N', [WRITE(Number(need?.[1]), '月照松间雪满山'.slice(0, Number(need?.[2])), p.id)])
       c.ok(again.includes('补写好了') && (await sent()).length === 1, '重启以后又这样：不再提醒', [again, await sent()])
+    },
+  },
+  {
+    id: 'L13',
+    title: '别人说过话的群聊里家长亲自说话：不领补写提醒，压缩、重启以后也不领；回到私聊仍能领到一次',
+    async run(c) {
+      const k = await kit(c).open('A')
+      await k.chat('G', 'A', { preset: 'lab-a-compact' })
+      await k.chat('P', 'A')
+      await c.say('G', '大家好', { group: true })
+      const quiet = async (what) => {
+        const [text] = await k.does('G', [WALLS])
+        c.ok(text.includes('留言墙') && !text.includes(REMINDED) && !(await k.calls(CLAIM)).length, `${what}：看到留言墙，没有提醒，也没有去领`, text.slice(-300))
+      }
+      await quiet('家长在群里说话')
+      const r = await c.post('/compact', { chat: 'G' })
+      c.ok(/Compacted \d+/.test(JSON.stringify(r)), '压缩成了', r)
+      const last = async () => (await c.get('/raw')).filter((x) => x.type === 'raw' && x.session === k.sid('G')).at(-1)
+      await quiet('压缩以后')
+      c.ok(!JSON.stringify((await last()).messages).includes('群友：大家好'), '群友说的话已经不在上下文里')
+      await c.post('/restart')
+      await quiet('重启以后')
+      // 同一个群新开的会话：家长先说话时认不出是群聊（已知限制），有别人说过话以后才认得出
+      await k.chat('G2', 'A')
+      await c.say('G2', '新群里大家好', { group: true })
+      const [again] = await k.does('G2', [WALLS])
+      c.ok(!again.includes(REMINDED) && !(await k.calls(CLAIM)).length, '新开的群聊会话，别人说过话以后家长再说话：也没有')
+      const [mine] = await k.does('P', [WALLS])
+      c.ok(count(mine, REMINDED) === 1 && (await k.calls(CLAIM)).length === 1, '回到私聊：领到一次', mine.slice(-300))
+      const [more] = await k.does('P', [WALLS])
+      c.ok(!more.includes(REMINDED), '只有一次')
+    },
+  },
+  {
+    id: 'L14',
+    title: '记忆只在前几轮附过：还在上下文里就不提醒家长，压缩掉以后补写才提醒',
+    async run(c) {
+      const k = await kit(c).open('A')
+      await k.chat('M', 'A', { preset: 'lab-a-compact' })
+      await c.post('/knobs', { memoryOff: ['lab-a'] })
+      const sent = async () => (await c.get('/records')).filter((r) => r.type === 'notice' && r.text.includes('补写了一句往日的接龙诗'))
+      const seen = async () => JSON.stringify((await c.get('/raw')).filter((x) => x.type === 'raw' && x.session === k.sid('M')).at(-1).messages).includes('【记忆】')
+      const [, first] = await k.does('M', [READ(24)], [WRITE(4, S1, 24)])
+      c.ok(first.includes('补写好了') && line(await k.poem(24), 4)?.text === S1 && (await seen()), '记忆是第一轮附的，还在上下文里：补写成了', first)
+      c.ok(!(await sent()).length, '不提醒家长', await sent())
+      const r = await c.post('/compact', { chat: 'M' })
+      c.ok(/Compacted \d+/.test(JSON.stringify(r)), '压缩成了', r)
+      await c.post('/time', { days: 1 })
+      const [, second] = await k.does('M', [READ(25)], [WRITE(5, F1, 25)])
+      c.ok(second.includes('补写好了') && line(await k.poem(25), 5)?.text === F1 && !(await seen()), '记忆已经压缩掉：照样补写成了', second)
+      const all = await sent()
+      c.ok(all.length === 1 && all[0].text.includes('她本人的记忆') && !all[0].text.includes('她本人的人格'), '提醒家长一次，只写记忆', all)
     },
   },
 ]
