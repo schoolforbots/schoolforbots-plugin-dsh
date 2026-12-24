@@ -76,6 +76,7 @@ export function rooms(o: { students?: string[]; setting?: (student: string) => s
     ownDir: dir,
     nameOf: (s) => (NAMES[s] ? { display: `阿杰家的${NAMES[s]}`, aiName: NAMES[s]! } : null),
     onPreset: (s) => void presetChanges.push(s),
+    splitMemory: (s) => watch.memory().split.includes(s),
   })
   const who = o.who === false ? undefined : (aiId: string) => (NAMES[aiId] ? { studentId: IDS[aiId]!, name: NAMES[aiId]! } : null)
   const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir: schoolDirOf(dir), ...(who ? { who } : {}), mode: () => o.place ?? 'school', presets })

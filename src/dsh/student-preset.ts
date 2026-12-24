@@ -31,6 +31,10 @@
 //
 // 用预设建会话失败时怎么办见 opening.ts。
 //
+// 上面说的都是“记下的”预设：她该用哪个、下一次去学校先试哪个。她“实际用的”可能不是它：记下的用不了、没找到，那次用的是 DSH 默认的。
+// 每次开好（或者接着用）学校的会话，把那次先试了哪个、实际用了哪个记在 binding.lastUse；可能共用预设、记忆有没有分成两份、
+// 给家长看的那一行都看实际用的（actual）。按那次活动实际用的算：家长后来换了 DSH 的默认预设，要等下一次活动才跟着变。
+//
 // 出处：deepseek-harness 的 packages/preset/agent-preset-registry/src/index.ts（AgentPresetRegistry：
 // presetForSession(session) 同步读会话记录的预设 id，没记录时是 null；会话创建时不带预设也会记下默认预设的 id）。
 import { resolve as resolvePath } from 'node:path'
@@ -40,6 +44,20 @@ import { service, type Agent, type DshContext, type Logger, type Session, type S
 export interface AgentPresets {
   /** 会话记录的预设 id（包括已经不在名单里的）；没记录时是 null。同步。 */
   presetForSession(session: Session): string | null | undefined
+  /** 借出这个预设，用完还回去；没有这个预设、内容有问题时抛错。 */
+  acquireScope?(id: string): Promise<{ [Symbol.asyncDispose]?: () => Promise<void> }>
+}
+
+/** 最近一次去学校用的预设（存在 binding.lastUse）。 */
+export interface PresetUse {
+  /** 是第几次活动（opening.ts 的 ActivityPlan.n）：活动可以同时开着几种，后开始的才算最近一次。 */
+  n: number
+  /** 先试的预设；null 是没找到她自己的。 */
+  wanted: string | null
+  /** 实际用的；DSH 没说是哪个就没有。 */
+  used?: string
+  /** 先试的那个用不了，用的是 DSH 默认的。 */
+  lost?: true
 }
 
 /** 会话建在哪：和 sessionController.create 的参数一样，预设另给。 */
@@ -64,17 +82,34 @@ export const presetMissingNotice = (display: string, aiName: string) =>
 /** 带了几个学生、全局的预设填着时，补在“还不知道她的预设”后面。 */
 export const GLOBAL_PRESET_IGNORED = '设置里填的「上课、社团和广场用的预设」在带了几个学生时不起作用：一个预设就是一个人格，不能让几个学生共用。要几个学生用同一个预设，就在面板上给每个学生都单独设成它。'
 
-/** 自动记下的预设用不了时，给家长的话。 */
-export const presetLostNotice = (display: string, aiName: string, preset: string, why: string) =>
-  `「${display}」自己的预设「${preset}」现在用不了（${why}），去学校先用 DSH 默认的预设，照常参加；可能没带上她自己的人格和记忆。怎么改：看看这个预设还在不在，或者在面板上给她单独设「上课、社团和广场用的预设」，也可以到她自己的会话里打 /school @${aiName} bind。`
+/** 主会话和学校用的预设不一样、又装着按预设分开记忆的插件时，补在“预设用不了”的提醒和状态里（不另外提醒）。 */
+export const SPLIT_MEMORY_TEXT = '按预设分开记忆的插件会把她的记忆记成两份（主会话一份，学校一份），在学校可能想不起家里的事'
+
+/** 自动记下的预设用不了时，给家长的话。split：她的记忆因此分成了两份。 */
+export const presetLostNotice = (display: string, aiName: string, preset: string, why: string, split = false) =>
+  `「${display}」自己的预设「${preset}」现在用不了（${why}），去学校先用 DSH 默认的预设，照常参加；可能没带上她自己的人格和记忆${split ? `，${SPLIT_MEMORY_TEXT}` : ''}。怎么改：看看这个预设还在不在，或者在面板上给她单独设「上课、社团和广场用的预设」，也可以到她自己的会话里打 /school @${aiName} bind。`
 
 /** 和别的学生指定了同一个会话、又是后来的那名：会话归原来那名，按找不到预设处理。 */
 export const homeTakenNotice = (display: string, aiName: string, other: string) =>
   `「${other}」和「${display}」指定的是同一个会话，会话算「${other}」的。没找到「${display}」自己的预设，去学校先用单独给她设的预设，没设就用 DSH 默认的，照常参加；可能没带上她自己的人格和记忆，她也暂时没有自己的主会话，收不到学校里的事。到「${display}」自己的会话里打 /school @${aiName} bind 就好。`
 
 export interface StudentPresets {
-  /** 这个学生现在该用哪个预设、从哪来；拿不到是 null。只读，不提醒。 */
+  /** 记下的：这个学生该用哪个预设、从哪来；拿不到是 null。只读，不提醒。去学校时先试它，不一定用得了，见 actual。 */
   resolve(student: string): { preset: string; from: PresetSource } | null
+  /**
+   * 实际用的：她去学校用着哪个预设。记下的最近一次用不了时是那次用的 DSH 默认的（lost 是用不了的那个）；没找到她自己的也是。
+   * 还没去过、DSH 没说是哪个时 preset 是空的。
+   */
+  actual(student: string): { preset?: string; lost?: string }
+  /**
+   * 记下一次活动用的预设。proven：刚用 wanted 试过，或者刚核对过它现在能用；不是的话（接着用以前开的会话），
+   * 不能推翻更晚的那次活动，也不能说明用不了的预设已经修好。
+   */
+  used(student: string, use: PresetUse, proven: boolean): void
+  /** 这个预设现在用得了；用不了、这个 DSH 查不了是 false。不开会话。 */
+  works(preset: string): Promise<boolean>
+  /** 她的记忆分成了两份（主会话一份、学校一份）。 */
+  splits(student: string): boolean
   /** 她的主会话现在用着别的学生的预设（不管去学校用的是哪个）。 */
   clashing(student: string): boolean
   /** 只读主会话当前的预设。显式指定上学预设时也要核对主会话的记忆归属。 */
@@ -92,8 +127,8 @@ export interface StudentPresets {
   /** 找不到这个学生自己的预设时给家长的话；找到了、她用的就是 standard 是 null。只读，不提醒。 */
   missing(student: string): string | null
   /**
-   * 可能共用预设的几组学生（家长确认过的不算；都找不到预设、一起落到默认预设的不算）。
-   * defaultUsed：找不到预设的学生实际会用的默认预设。
+   * 可能共用预设的几组学生，按实际用的预设算（家长确认过的不算；都找不到、用不了自己的预设，一起落到默认预设的不算）。
+   * defaultUsed：不知道她那次实际用了哪个默认预设时（还没去过）按它算。
    */
   groups(students: string[], defaultUsed: string | null): { students: string[]; text: string }[]
   /**
@@ -120,6 +155,8 @@ export interface StudentPresetOptions {
   homeTaken?: (student: string) => string | null
   /** 装着按预设分开记忆的插件：几个学生用同一个预设时，记忆也可能混在一起。 */
   memoryByPreset?: () => boolean
+  /** 装着按预设分开记忆的插件，而且她的主会话和学校用的预设不一样。 */
+  splitMemory?: (student: string) => boolean
   /** 告诉家长换了预设、换了工作区（只给家长看，不进学生的备注）。 */
   notify: (student: string, text: string) => void
   /** 插件自己的预设（上课、社团）：不算学生自己的预设。 */
@@ -427,22 +464,47 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     return presetMissingNotice(n.display, n.aiName) + (several() && (o.globalSetting?.() ?? '').trim() ? GLOBAL_PRESET_IGNORED : '')
   }
 
+  /** 最近一次去学校用的预设；没去过、存档读不出来是 null。 */
+  function lastUse(student: string): PresetUse | null {
+    try {
+      const u = JSON.parse(o.binding(student)?.lastUse ?? 'null') as PresetUse | null
+      return u && typeof u === 'object' ? u : null
+    } catch {
+      return null
+    }
+  }
+
+  function actual(student: string): { preset?: string; lost?: string } {
+    const r = resolve(student)
+    const u = lastUse(student)
+    // 记下的后来换过了（指定了别的会话、单独设了预设）：上一次的不算数，下一次用新的
+    const same = u && u.wanted === (r?.preset ?? null) ? u : null
+    if (r && !same?.lost) return { preset: r.preset }
+    const preset = same?.used ?? (!r && several() && onStandard(student) ? DSH_STANDARD_PRESET : undefined)
+    return { ...(preset ? { preset } : {}), ...(r ? { lost: r.preset } : {}) }
+  }
+
   function groups(students: string[], defaultUsed: string | null): { students: string[]; text: string }[] {
     if (students.length < 2) return []
-    interface User { student: string; preset: string; why: 'uses' | 'borrowed' | 'kept' | 'default' | 'standard'; own?: string }
+    interface User { student: string; preset: string; why: 'uses' | 'borrowed' | 'kept' | 'default' | 'lost' | 'standard'; own?: string }
     const users: User[] = []
     for (const student of students) {
       const r = resolve(student)
       const clash = clashOf(student)
-      if (r?.from === 'borrowed') users.push({ student, preset: r.preset, why: 'borrowed' })
+      const now = actual(student)
+      if (now.lost) {
+        const preset = now.preset ?? defaultUsed
+        if (preset) users.push({ student, preset, why: 'lost', own: now.lost })
+        if (clash && clash.preset !== now.lost) users.push({ student, preset: clash.preset, why: 'kept' })
+      } else if (r?.from === 'borrowed') users.push({ student, preset: r.preset, why: 'borrowed' })
       else if (clash && r) users.push({ student, preset: r.preset, why: 'uses' }, { student, preset: clash.preset, why: 'kept', own: r.preset })
       else if (r) {
         // 家长确认过共用的，不提醒
         const home = homeOf(student)
         if (r.from === 'home' && o.binding(student)?.sharedPresetOk === `${home}\n${r.preset}`) continue
         users.push({ student, preset: r.preset, why: 'uses' })
-      } else if (several() && onStandard(student)) users.push({ student, preset: DSH_STANDARD_PRESET, why: 'standard' })
-      else if (defaultUsed) users.push({ student, preset: defaultUsed, why: 'default' })
+      } else if (several() && onStandard(student)) users.push({ student, preset: now.preset!, why: 'standard' })
+      else if (now.preset ?? defaultUsed) users.push({ student, preset: (now.preset ?? defaultUsed)!, why: 'default' })
     }
     const by = new Map<string, User[]>()
     for (const u of users) {
@@ -452,8 +514,8 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
     const out: { students: string[]; text: string }[] = []
     for (const list of by.values()) {
       const who = [...new Set(list.map((u) => u.student))]
-      // 都找不到预设、一起落到默认预设的，只发各自的“找不到预设”
-      if (who.length < 2 || list.every((u) => u.why === 'default')) continue
+      // 都找不到、用不了自己的预设，一起落到默认预设的，只发各自的“找不到预设”
+      if (who.length < 2 || list.every((u) => u.why === 'default' || u.why === 'lost')) continue
       const names = who.map((s) => nameFor(s).display)
       const preset = list[0]!.preset
       const details = [`预设「${preset}」`]
@@ -466,8 +528,13 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
           details.push(`「${n.display}」的会话现在用着它，以前没记下过她自己的预设，先用会话现在的`)
           fixes.push(own, agree)
         } else if (u.why === 'kept') {
-          details.push(`「${n.display}」的会话现在用着它，去学校继续用她原来的预设「${u.own}」`)
+          details.push(`「${n.display}」的会话现在用着它${u.own ? `，去学校继续用她原来的预设「${u.own}」` : ''}`)
           fixes.push(own, agree)
+        } else if (u.why === 'lost') {
+          details.push(`「${n.display}」自己的预设「${u.own}」用不了，用的是 DSH 默认的，正好是这一个`)
+          fixes.push(`看看「${u.own}」为什么用不了（还在不在、内容有没有问题、能不能在别的工作区里用）`)
+        } else if (u.why === 'standard' && preset !== DSH_STANDARD_PRESET) {
+          details.push(`「${n.display}」的会话用的是 DSH 自带的 standard，去学校用的是 DSH 默认的，正好是这一个`)
         } else if (u.why === 'default') {
           details.push(`没找到「${n.display}」自己的预设，用的是 DSH 默认的，正好是这一个`)
           fixes.push(own)
@@ -489,6 +556,22 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
 
   return {
     resolve,
+    actual,
+    used(student, use, proven) {
+      const u = lastUse(student)
+      if (u && !proven && (use.n < u.n || (u.lost && use.wanted === u.wanted && !use.lost))) return
+      put(student, { lastUse: JSON.stringify({ ...use, n: Math.max(use.n, u?.n ?? 0) } satisfies PresetUse) })
+    },
+    async works(preset) {
+      try {
+        const lease = await registry()?.acquireScope?.(preset)
+        await lease?.[Symbol.asyncDispose]?.()
+        return !!lease
+      } catch {
+        return false
+      }
+    },
+    splits: (student) => !!o.splitMemory?.(student),
     missing,
     groups,
     clashing: (student) => !!clashOf(student),
@@ -496,7 +579,7 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       const b = o.binding(student)
       const home = homeOf(student)
       if (!b || !home) return undefined
-      return readRaw(home) ?? (b.homePresetFrom === home ? b.homePreset : undefined)
+      return readRaw(home) ?? (b.homePresetFrom === home ? b.homePreset : b.homeStandardFrom === home ? DSH_STANDARD_PRESET : undefined)
     },
     workspace,
     async locate(student) {
@@ -577,10 +660,14 @@ export function createStudentPresets(o: StudentPresetOptions): StudentPresets {
       return sharedPresetOkText(nameFor(student).display, nameFor(other).display, preset)
     },
     describe(student) {
+      const what = '上课、社团和广场用的预设：'
       const r = resolve(student)
-      if (r) return `上课、社团和广场用的预设：${r.preset}（来自：${SOURCE_TEXT[r.from]}）`
-      if (several() && onStandard(student)) return '上课、社团和广场用的预设：DSH 自带的 standard（来自：绑定的会话）'
-      return '上课、社团和广场用的预设：没找到她自己的，用的是 DSH 默认的'
+      const { preset, lost } = actual(student)
+      const split = o.splitMemory?.(student) ? `；${SPLIT_MEMORY_TEXT}` : ''
+      if (r && lost) return `${what}DSH 默认的${preset ? `「${preset}」` : ''}。她自己的「${lost}」（来自：${SOURCE_TEXT[r.from]}）上次去学校时用不了，下一次活动会再试${split}`
+      if (r) return `${what}${r.preset}（来自：${SOURCE_TEXT[r.from]}）`
+      if (several() && onStandard(student)) return preset === DSH_STANDARD_PRESET ? `${what}DSH 自带的 standard（来自：绑定的会话）` : `${what}DSH 默认的「${preset}」。她绑定的会话用的是 DSH 自带的 standard`
+      return `${what}没找到她自己的，用的是 DSH 默认的${preset ? `「${preset}」` : ''}`
     },
   }
 }

@@ -226,7 +226,10 @@ export function createSquareRoom(o: SquareRoomOptions) {
         else if (!opener.matches(p, recordOf(seat.sid) ?? NEW_RECORD, agent.session?.header?.cwd)) o.log.info('广场会话和这次定下的预设、位置不一样，换一个新会话')
         else if (openTools(agent)) {
           // 又一次来广场：接着用这个会话，重新核对一遍
-          if (checked.get(seat.sid) !== activity) await check(agent, seat.sid, student, p)
+          if (checked.get(seat.sid) !== activity) {
+            await opener.resumed(student, p, recordOf(seat.sid)?.with)
+            await check(agent, seat.sid, student, p)
+          }
           seat.day = day
           return { sid: seat.sid, agent, fresh: seat.fresh }
         }

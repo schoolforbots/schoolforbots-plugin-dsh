@@ -8,16 +8,19 @@
 import { createAlerts, type Alerts } from '../core/alerts.js'
 import { service, type DshContext, type Logger, type SessionController } from './host.js'
 import { samePath, workspaceMissingNotice, type Place, type SchoolPlaces } from './school-place.js'
-import { presetLostNotice, type StudentPresets } from './student-preset.js'
+import { presetLostNotice, SPLIT_MEMORY_TEXT, type StudentPresets } from './student-preset.js'
 
 export type OpenKind = 'class' | 'club' | 'square'
 
 const KIND_TEXT: Record<OpenKind, string> = { class: '上课', club: '斗地主', square: '课后广场' }
+const KINDS = Object.keys(KIND_TEXT) as OpenKind[]
 
 /** 一次活动定下的预设和位置。 */
 export interface ActivityPlan {
   /** 是哪一次活动。 */
   activity: string
+  /** 这个学生的第几次活动（三种一起数）。 */
+  n?: number
   /** 建会话时指定的预设；null 是不指定（DSH 的默认预设）。 */
   preset: string | null
   /** 预设是家长在设置里填的。 */
@@ -117,6 +120,7 @@ export function createOpener(o: OpenerOptions) {
     const r = fixed === undefined ? o.presets?.resolve(student) ?? null : null
     const next: ActivityPlan = {
       activity,
+      n: 1 + Math.max(0, ...KINDS.map((k) => plans[keyOf(k, student)]?.n ?? 0)),
       preset: fixed ?? r?.preset ?? null,
       path: place.path,
       ...(r?.from === 'setting' ? { chosen: true as const } : {}),
@@ -158,17 +162,21 @@ export function createOpener(o: OpenerOptions) {
 
   const missingOf = (student: string, p: ActivityPlan) => (p.preset === null && !p.lost && !p.closed ? o.presets?.missing(student) ?? null : null)
 
-  /** 会话开好了：该提醒的提醒，恢复了的清掉。 */
-  function settle(student: string, p: ActivityPlan): void {
+  /** 会话开好了：记下她实际用的预设，该提醒的提醒，恢复了的清掉。proven 见 StudentPresets.used。 */
+  function settle(student: string, p: ActivityPlan, proven: boolean): void {
     const n = nameOf(student)
+    o.presets?.used(student, { n: p.n ?? 0, wanted: p.lost ?? p.preset, ...(p.used ? { used: p.used } : {}), ...(p.lost ? { lost: true as const } : {}) }, proven)
+    // 看她最近一次实际用的，不只看这次：这次可能是接着上一节没上完的课，别的活动已经说明那个预设修好了
+    const lost = o.presets?.actual(student).lost
+    const split = !!lost && !!o.presets?.splits(student)
     const missing = missingOf(student, p)
     // 工作区和预设都没找到：合成一条
-    if (p.moved && !o.places.found(student)) alerts.raiseTogether(['workspace', ...(p.lost || missing ? ['preset' as const] : [])], student, workspaceMissingNotice(n.display, n.aiName, p.lost) + (missing ?? ''))
+    if (p.moved && !o.places.found(student)) alerts.raiseTogether(['workspace', ...(lost || missing ? ['preset' as const] : [])], student, workspaceMissingNotice(n.display, n.aiName, lost, split ? SPLIT_MEMORY_TEXT : undefined) + (missing ?? ''))
     else {
       if (o.places.found(student)) alerts.clear('workspace', student)
-      if (p.lost) alerts.raise('preset', student, presetLostNotice(n.display, n.aiName, p.lost, '在 DSH 里找不到，或者内容有问题'))
+      if (lost) alerts.raise('preset', student, presetLostNotice(n.display, n.aiName, lost, '在 DSH 里找不到，或者内容有问题', split))
       else if (missing) alerts.raise('preset', student, missing)
-      else if (o.presets) alerts.clear('preset', student)
+      else if (o.presets && !o.presets.missing(student)) alerts.clear('preset', student)
     }
   }
 
@@ -182,9 +190,21 @@ export function createOpener(o: OpenerOptions) {
     /** 按定下的开一个新会话。返回会话编号、实际用的计划。开不了抛 CannotOpen。 */
     async open(kind: OpenKind, student: string, activity: string, fixed?: string): Promise<{ sid: string; plan: ActivityPlan; place: Place; with: OpenedWith }> {
       const { plan: p, place } = await plan(kind, student, activity, fixed)
+      const tried = p.preset !== null
       const { sid, used } = await create(student, p, place)
-      if (!p.closed) settle(student, p)
+      if (!p.closed) settle(student, p, tried)
       return { sid, plan: p, place, with: { preset: p.preset, path: p.path, ...(used ? { used } : {}) } }
+    },
+    /** 这次活动接着用以前开的会话（matches 过了的，had 是它的记录）：和新开的一样记下实际用的预设，该提醒的提醒，恢复了的清掉。 */
+    async resumed(student: string, p: ActivityPlan, had: OpenedWith | undefined): Promise<void> {
+      if (p.closed) return
+      const used = had?.used ?? p.preset
+      if (used && p.used !== used) {
+        p.used = used
+        save()
+      }
+      // 会话是以前开的，不说明这个预设现在还能用：另外核对
+      settle(student, p, p.preset !== null && !!(await o.presets?.works(p.preset)))
     },
     /** 以前开的会话能不能给这次活动接着用：预设和位置都和这次定下的一样。旧记录没写用了什么预设，只看位置。 */
     matches(p: ActivityPlan, rec: { with?: OpenedWith }, cwd: string | undefined): boolean {
@@ -205,8 +225,6 @@ export function createOpener(o: OpenerOptions) {
     },
     /** 这次活动现在的计划（面板、核对用）。 */
     current: (kind: OpenKind, student: string): ActivityPlan | null => plans[keyOf(kind, student)] ?? null,
-    /** 这个学生最近一次用不了的预设。 */
-    lostOf: (student: string): string | null => (['class', 'club', 'square'] as OpenKind[]).map((k) => plans[keyOf(k, student)]?.lost).find((x) => x) ?? null,
     /** 打开会话：没开成提醒家长一次，开成了清掉。 */
     async guard<T>(kind: OpenKind, student: string, fn: () => Promise<T>): Promise<T> {
       try {

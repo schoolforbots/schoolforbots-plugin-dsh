@@ -25,9 +25,9 @@ export type PlaceMode = 'school' | 'student'
 export const PLACE_TEXT: Record<PlaceMode, string> = { school: '学校自己的工作区', student: '学生所在的工作区' }
 
 /** 找不到学生所在的工作区时给家长的话。lostPreset：因此在学校的工作区里也用不了的预设。 */
-export const workspaceMissingNotice = (display: string, aiName: string, lostPreset?: string) =>
+export const workspaceMissingNotice = (display: string, aiName: string, lostPreset?: string, split?: string) =>
   `设置「学校会话开在哪」选的是「学生所在的工作区」，可没找到「${display}」在哪个工作区，先开在学校自己的工作区里她单独的位置，照常参加。`
-  + (lostPreset ? `她的预设「${lostPreset}」在那里也用不了，先用 DSH 默认的预设，可能没带上她自己的人格和记忆。` : '按工作区设置的人格和记忆可能没带上。')
+  + (lostPreset ? `她的预设「${lostPreset}」在那里也用不了，先用 DSH 默认的预设，可能没带上她自己的人格和记忆${split ? `，${split}` : ''}。` : '按工作区设置的人格和记忆可能没带上。')
   + `怎么改：在她的会话里亲手说一句话，或者在那个会话里打 /school @${aiName} bind${lostPreset ? '；也可以把这个预设登记成各个工作区都能用' : ''}。找到以后，从下一次活动起改回她的工作区。`
 
 /**
