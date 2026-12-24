@@ -48,11 +48,14 @@ const chats = new Map()
 let dsh = null
 let api = null
 
+/** DSH 默认的预设是哪个：家长在 DSH 设置里改的，下次启动照它。 */
+let defaultPreset = 'lab-default'
+
 /** config 不给：照上次的设置起（包括在网页上改过的）。 */
 function startDsh(config) {
   const rows = [
     { id: 'agent-default-model', config: { provider: 'lab', model: 'default' } },
-    { id: 'agent-preset-registry', config: { default: 'lab-default' } },
+    { id: 'agent-preset-registry', config: { default: defaultPreset } },
     { id: 'session-title', disabled: true },
     { id: 'session-title-llm', disabled: true },
   ]
@@ -195,11 +198,12 @@ const student = (k, over = {}) => ({
 
 /**
  * 从头来过：停 DSH，清掉插件的档案和对照记录，按 students（默认甲、乙）写好档案再起。
- * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' } }
+ * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' }, defaultPreset: 'DSH 默认的预设' }
  * 会话建好、指定好以后才让学生去上学（config.enabled），免得抢在前面
  */
-async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null } = {}) {
+async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
   await stopDsh(true)
+  defaultPreset = preset
   rmSync(PLUGIN_DIR, { recursive: true, force: true })
   // 会话和工作区名单都清掉：以前留下的空白会话会被页面接手
   for (const d of ['sessions', 'storages/session_projcache', 'storages/workspace.json']) rmSync(`${HOME}/${d}`, { recursive: true, force: true })
@@ -230,8 +234,9 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   return { chats: Object.fromEntries(chats) }
 }
 
-async function restart({ kill = false, config, minutes = 0 } = {}) {
+async function restart({ kill = false, config, minutes = 0, defaultPreset: preset = defaultPreset } = {}) {
   const old = dsh?.config
+  defaultPreset = preset
   await stopDsh(kill)
   // 停着的时候过了这么久
   knobs.offset = (knobs.offset ?? 0) + minutes * 60_000
