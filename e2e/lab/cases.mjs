@@ -155,6 +155,52 @@ async function speaksAsHerself(c, activity, what) {
   return rows
 }
 
+/** 甲去一次某种活动，在里面说过话：返回她说话的那个会话用的预设。广场平时关着、斗地主平时一局不打（reset 时这样设），要去的时候才开。 */
+function visitor(c) {
+  const s = steps(c)
+  let [lessons, games] = [0, 0]
+  return async (activity) => {
+    const spoke = async () => (await c.get('/records')).filter((r) => r.type === 'model_request' && r.student === 'A' && r.sessionKind === activity)
+    const before = (await spoke()).length
+    if (activity === 'club') {
+      // 今天多打一局；重载插件，让它马上看到新的日子
+      await c.post('/config', { clubGamesPerDay: ++games })
+      await c.post('/reload', {})
+      await s.games(games, 60_000)
+    } else {
+      const came = async () => (await s.actions(activity, 'enter')).filter((x) => x.student === 'A').length
+      const n = await came()
+      if (activity === 'square') {
+        await c.post('/config', { square: true })
+        await c.post('/reload', {})
+      }
+      if (activity === 'class') await c.post('/school/lesson', { title: `第${++lessons}课` })
+      await c.until(`甲去${FIRST[activity].text}`, async () => (await came()) > n, 60_000)
+      if (activity === 'class') await s.lesson(lessons)
+      for (let i = 0; i < 6 && activity === 'square' && (await spoke()).length === before; i++) {
+        await c.until('在广场上', async () => (await c.get('/school')).connected.square.includes(11), 60_000)
+        await c.post('/school/invite', { to: 11, from: MATES[0] })
+        await c.sleep(2_500)
+      }
+      // 离开广场：下一次再来是新的一次
+      if (activity === 'square') {
+        for (const x of (await c.get('/school')).conversations) await c.post('/school/end', { conversationId: x.conversationId })
+        await c.post('/config', { square: false })
+      }
+    }
+    const last = (await c.until('她说过话', async () => {
+      const all = await spoke()
+      return all.length > before && all
+    }, 30_000)).at(-1)
+    return (await c.get('/records')).find((r) => r.type === 'session' && r.session === last.session).preset
+  }
+}
+/** 甲在学校的每次请求：没带着别人的、默认预设的人格。 */
+const notOthers = async (c, what, from = 0) => {
+  const asked = (await c.get('/records')).filter((r) => r.type === 'model_request' && r.student === 'A' && r.sessionKind !== 'main').slice(from)
+  c.ok(asked.length > 0 && asked.every((r) => r.markers.length === 0), `${what}：她在学校的 ${asked.length} 次请求里都没有乙的、默认预设的人格`, asked.map((r) => [r.sessionKind, r.markers]))
+}
+
 /** 她进了场、还没说话时，家长打开 DSH 页面、说一句话、点「新会话」：两边互不影响。 */
 const beforeFirstWord = (activity) => ({
   id: `A01-页面-${activity}`,
@@ -906,43 +952,7 @@ export const cases = [
       const s = steps(c)
       const other = kind === 'class' ? 'square' : 'class'
       await c.reset({ students: ['A', 'B'], presets: { B: 'lab-default' }, config: { square: false, clubGamesPerDay: 0 }, overrides: kind === 'club' ? { A: CLUB } : {}, knobs: { badPresets: ['lab-a'] } })
-      // 甲去一次，在新开的会话里说过话：返回这个会话用的预设
-      let [lessons, games] = [0, 0]
-      const go = async (activity) => {
-        const spoke = async () => presetsOf(await c.get('/records'), activity)
-        const before = (await spoke()).length
-        if (activity === 'club') {
-          // 今天多打一局；重载插件，让它马上看到新的日子
-          await c.post('/config', { clubGamesPerDay: ++games })
-          await c.post('/reload', {})
-          await s.games(games, 60_000)
-        } else {
-          const came = async () => (await s.actions(activity, 'enter')).filter((x) => x.student === 'A').length
-          const n = await came()
-          // 广场平时关着，要去的时候才开
-          if (activity === 'square') {
-            await c.post('/config', { square: true })
-            await c.post('/reload', {})
-          }
-          if (activity === 'class') await c.post('/school/lesson', { title: `第${++lessons}课` })
-          await c.until(`甲去${FIRST[activity].text}`, async () => (await came()) > n, 60_000)
-          if (activity === 'class') await s.lesson(lessons)
-          for (let i = 0; i < 6 && activity === 'square' && (await spoke()).length === before; i++) {
-            await c.until('在广场上', async () => (await c.get('/school')).connected.square.includes(11), 60_000)
-            await c.post('/school/invite', { to: 11, from: MATES[0] })
-            await c.sleep(2_500)
-          }
-          // 离开广场：下一次再来是新的一次
-          if (activity === 'square') {
-            for (const x of (await c.get('/school')).conversations) await c.post('/school/end', { conversationId: x.conversationId })
-            await c.post('/config', { square: false })
-          }
-        }
-        return (await c.until('她在新的会话里说过话', async () => {
-          const all = await spoke()
-          return all.length > before && all
-        }, 30_000)).at(-1)
-      }
+      const go = visitor(c)
       const sent = async (times, what) => {
         // 乙自己的预设就是 DSH 默认的，测试环境没给它记忆：只有她一个人的提醒和这里无关
         const list = notices(await c.get('/records'), REASONS).filter((x) => String(x.students) !== 'B')
@@ -973,6 +983,137 @@ export const cases = [
       unseen(c, await c.get('/records'))
     },
   })),
+  ...['class', 'club', 'square'].map((kind) => ({
+    id: `A13-standard-${FIRST[kind].text}`,
+    title: `${FIRST[kind].text}：甲的主会话用 DSH 自带的 standard，默认的预设是乙的：她去学校也用 standard，不和乙共用；重启、换默认预设都不变`,
+    async run(c) {
+      await c.reset({ students: ['A', 'B'], presets: { A: 'standard' }, defaultPreset: 'lab-b', config: { square: false, clubGamesPerDay: 0 }, overrides: kind === 'club' ? { A: CLUB } : {} })
+      const go = visitor(c)
+      const check = async (what) => {
+        await notOthers(c, what)
+        const sent = notices(await c.get('/records'), REASONS)
+        c.ok(sent.length === 1 && ['persona', 'memory'].includes(sent[0].reason) && String(sent[0].students) === 'A' && sent[0].text.includes('不是专门给她写的'), `${what}：没有共用、找不到预设的提醒，只有没核对到本人的 1 条`, sent)
+        const status = await command(c, '@小甲 status')
+        c.ok(/DSH 自带的 standard（来自：绑定的会话）/.test(status) && !/可能共用预设|没找到/.test(status), `${what}：状态写实际用的`, status)
+      }
+      c.ok((await go(kind)) === 'standard', '甲用的是 standard')
+      await c.sleep(1_500)
+      await check('第一次')
+      await c.post('/restart', { kill: true, defaultPreset: 'lab-default' })
+      await c.post('/time', { days: 1 })
+      c.ok((await go(kind)) === 'standard', '换了默认预设，第二天还是 standard')
+      await c.sleep(1_500)
+      await check('第二天')
+      unseen(c, await c.get('/records'))
+    },
+  })),
+  {
+    id: 'A13-standard-两名',
+    title: '甲、乙都用 standard，默认的是没人用的；两人第一次去学校隔 1 分钟以上：合计提醒共用 1 次，重启不重复',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], presets: { A: 'standard', B: 'standard' }, config: { square: false }, overrides: { B: { enabled: false } } })
+      const shared = async (what) => {
+        const sent = notices(await c.get('/records'), ['shared-preset', 'preset'])
+        c.ok(sent.length === 1 && sent[0].reason === 'shared-preset' && sent[0].students.length === 2 && sent[0].text.includes('standard'), `${what}：共用合计 1 次，写明两个人`, sent)
+      }
+      const go = visitor(c)
+      c.ok((await go('class')) === 'standard', '甲先去，用 standard')
+      c.ok(!presetsOf(await c.get('/records'), 'class', 'B').length, '乙还没去过')
+      await c.post('/time', { minutes: 3 })
+      await c.sleep(1_500)
+      await command(c, '@小乙 on')
+      await c.post('/time', { minutes: 40 })
+      await go('class')
+      await s.entered('class', 3)
+      await c.sleep(1_500)
+      const rows = await c.get('/records')
+      for (const who of ['A', 'B']) c.ok(presetsOf(rows, 'class', who).length > 0 && presetsOf(rows, 'class', who).every((p) => p === 'standard'), `${who}：用的都是 standard`, presetsOf(rows, 'class', who))
+      await shared('两人都去过')
+      await c.post('/time', { minutes: 3 })
+      await c.post('/restart', { kill: true })
+      await c.sleep(3_000)
+      await shared('重启以后')
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'A13-换默认预设',
+    title: '甲没有自己的预设，用着默认的（乙的）；上课途中换默认预设并重启：这节课不换，下一次活动换新会话、用新的，共用清掉；告诉过的经历不重复，没告诉过的不漏',
+    async run(c) {
+      const s = steps(c)
+      await c.reset({ students: ['A', 'B'], binds: ['B'], defaultPreset: 'lab-b', config: { square: false, clubGamesPerDay: 0 } })
+      const go = visitor(c)
+      const sent = async (what) => {
+        const list = notices(await c.get('/records'), REASONS)
+        c.ok(list.length === 2 && ['preset', 'shared-preset'].every((r) => list.filter((x) => x.reason === r).length === 1), `${what}：「找不到预设」「可能共用预设」各 1 次`, list)
+      }
+      c.ok((await go('square')) === 'lab-b', '甲先用默认的，正好是乙的')
+      const old = kinds((await c.get('/records')).filter((r) => r.student === 'A'), 'square')
+      await c.sleep(1_500)
+      await sent('第一次')
+      // 上课上到一半换默认的
+      const answers = async () => (await s.actions('class', 'answer')).filter((x) => x.student === 'A').length
+      await c.post('/school/lesson', { title: '换预设的课' })
+      await s.entered('class', 2)
+      await c.post('/school/segment', { index: 0, text: '灯塔立在海边，夜里给船指路。' })
+      await c.post('/school/call', { to: 11, question: '灯塔有什么用？' })
+      await c.until('回答', async () => (await answers()) === 1, 60_000)
+      await c.post('/restart', { kill: true, defaultPreset: 'lab-default' })
+      await s.entered('class', 4, 60_000)
+      await c.post('/school/call', { to: 11, question: '船怎么认路？' })
+      await c.until('重启以后回答', async () => (await answers()) === 2, 60_000)
+      let rows = await c.get('/records')
+      c.ok(presetsOf(rows, 'class').length > 0 && presetsOf(rows, 'class').every((p) => p === 'lab-b'), '这节课一直用原来的默认预设', presetsOf(rows, 'class'))
+      await c.post('/school/dismiss', {})
+      await c.until('小结', async () => (await c.get('/state')).students[0].diary.summaries?.length >= 1, 60_000)
+      await c.until('学校断开', async () => {
+        const school = await c.get('/school')
+        return !school.lesson && !school.connected.class.length
+      })
+      // 同一天又去广场：换新会话，那节课在里面告诉她 1 次
+      await c.post('/time', { minutes: 60 })
+      c.ok((await go('square')) === 'lab-default', '下一次活动用新的默认预设')
+      rows = (await c.get('/records')).filter((r) => r.student === 'A')
+      const next = kinds(rows, 'square').filter((sid) => !old.includes(sid))
+      c.ok(next.length === 1, '换了新会话', kinds(rows, 'square'))
+      c.ok(told(rows, next[0], 'experiences', LESSON) === 1, '这节课在新会话里告诉她 1 次', rows.filter((r) => r.session === next[0]).map((r) => r.experiences))
+      c.ok(told(rows, next[0], 'experiences', SQUARE) === 0, '广场上的事不当成别处的经历再说一遍')
+      await c.post('/time', { minutes: 2 })
+      await c.until('共用清掉', async () => !/可能共用预设/.test(await command(c, '@小甲 status', 'B')), 30_000)
+      const status = await command(c, '@小甲 status', 'B')
+      c.ok(/没找到她自己的，用的是 DSH 默认的「lab-default」/.test(status), '状态写新的默认预设', status)
+      await sent('换了以后')
+      unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'A13-同意共用',
+    title: '乙的会话用着甲的预设，家长 bind 确认同意：不提醒，两人的状态都写明和谁共用、家长已同意，重启以后还在',
+    async run(c) {
+      await c.reset({ students: ['A', 'B'], presets: { B: 'lab-a' }, config: { square: false } })
+      await command(c, '@小乙 bind 确认', 'B')
+      const before = notices(await c.get('/records'), REASONS).length
+      const go = visitor(c)
+      const check = async (what) => {
+        for (const [me, other] of [['小甲', '乙家长家的小乙'], ['小乙', '甲家长家的小甲']]) {
+          const status = await command(c, `@${me} status`)
+          c.ok(status.includes(`lab-a（来自：绑定的会话），和「${other}」共用，家长已同意`), `${what}：${me}的状态写明了`, status)
+        }
+      }
+      await check('还没去学校')
+      await go('class')
+      await c.sleep(1_500)
+      const used = await c.get('/records')
+      for (const who of ['A', 'B']) c.ok(presetsOf(used, 'class', who).join() === 'lab-a', `${who}：照常去，用这个预设`, presetsOf(used, 'class', who))
+      await check('去过以后')
+      await c.post('/restart', { kill: true })
+      await c.sleep(3_000)
+      await check('重启以后')
+      c.ok(notices(await c.get('/records'), ['shared-preset']).length <= before, '同意以后没有再提醒共用', notices(await c.get('/records'), REASONS))
+      unseen(c, await c.get('/records'))
+    },
+  },
   {
     id: 'A14',
     title: '没核对出本人的会话里，查询和课外活动照常；没指定的会话先不执行',

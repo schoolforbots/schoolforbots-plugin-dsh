@@ -24,9 +24,9 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 地址 | 作用 |
 |---|---|
-| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次） |
+| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次） |
 | `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
-| `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久）；只重载插件 |
+| `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久，`defaultPreset` 换 DSH 默认的预设）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
 | `POST /page`、`GET /blanks` | 家长打开 DSH 页面或者点「新会话」：接手 `place`（`school` 学校自己的工作区、`student` 她主会话所在的）里没归档的空白会话，没有就新开，之后按 `name`（默认 `page`）用 `/say` 说话；列出现在能被接手的空白会话 |
 | `POST /preset` | 把还没说过话的会话（`chat`）换成别的预设（`preset`） |
@@ -51,7 +51,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `openMs` | 打开校园会话要多久（毫秒），留出中途重载插件的空档 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
 
 ## 测升级
 
