@@ -7,8 +7,9 @@
 // 环境变量：LAB_NAME 容器和镜像的名字（默认 schoolforbots-lab）；LAB_PORT 控制接口在本机的端口（默认 19300）；
 // LAB_WEB_PORT DSH 网页在本机的端口（默认是控制接口的端口加 100）；
 // DSH_VERSION 换宿主版本（默认 0.2.2-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
+// LAB_OLD_PLUGIN、LAB_RELEASED_PLUGIN 另外带上两个旧版插件包，场景里能原地换；LAB_PRIME=1 带上记忆插件 Prime Memory 0.36.7。
 import { execFileSync, spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -19,6 +20,8 @@ const NAME = process.env.LAB_NAME || 'schoolforbots-lab'
 const PORT = process.env.LAB_PORT || '19300'
 const WEB_PORT = process.env.LAB_WEB_PORT || String(Number(PORT) + 100)
 const BASE = `http://127.0.0.1:${PORT}`
+/** 对照用的记忆插件，版本固定。 */
+const PRIME = 'dsh-prime-memory@0.36.7'
 const win = process.platform === 'win32'
 const docker = (args, o = {}) => spawnSync('docker', args, { stdio: 'inherit', ...o })
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -39,6 +42,12 @@ async function start() {
   else {
     execFileSync(win ? 'npm.cmd' : 'npm', ['pack', '--pack-destination', build], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], shell: win })
     copyFileSync(join(build, readdirSync(build).find((f) => f.endsWith('.tgz'))), join(build, 'plugin.tgz'))
+  }
+  if (process.env.LAB_OLD_PLUGIN) copyFileSync(process.env.LAB_OLD_PLUGIN, join(build, 'old.tgz'))
+  if (process.env.LAB_RELEASED_PLUGIN) copyFileSync(process.env.LAB_RELEASED_PLUGIN, join(build, 'released.tgz'))
+  if (process.env.LAB_PRIME) {
+    execFileSync(win ? 'npm.cmd' : 'npm', ['pack', PRIME, '--pack-destination', build], { cwd: build, stdio: ['ignore', 'ignore', 'inherit'], shell: win })
+    renameSync(join(build, readdirSync(build).find((f) => f.startsWith('dsh-prime-memory'))), join(build, 'prime.tgz'))
   }
   const args = ['build', '-q', '-f', join(here, 'Dockerfile'), '-t', NAME, ...(process.env.DSH_VERSION ? ['--build-arg', `DSH_VERSION=${process.env.DSH_VERSION}`] : []), e2e]
   if (docker(args).status !== 0) throw new Error('docker build 失败')

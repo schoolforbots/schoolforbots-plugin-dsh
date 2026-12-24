@@ -70,13 +70,16 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     // 没有排课时，下一节放在很久以后，不影响社团和广场
     const start = l ? l.startsAt : S.now() + 10 * 3_600_000
     const evening = { start: hhmm(start), end: hhmm(l ? l.endsAt : start + 30 * MIN) }
-    return { morning: evening, afternoon: evening, evening }
+    // 只给一个班次排的课：别的班次放到很久以后
+    const later = { start: hhmm(S.now() + 10 * 3_600_000), end: hhmm(S.now() + 10 * 3_600_000 + 30 * MIN) }
+    const of = (slot) => (l?.slot && l.slot !== slot ? later : evening)
+    return { morning: of('morning'), afternoon: of('afternoon'), evening: of('evening') }
   }
 
   /** 开一节课：从这一分钟开始，持续 minutes 分钟。 */
-  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, mates = [], initiations = 3 } = {}) {
+  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, mates = [], initiations = 3, slot = null } = {}) {
     const startsAt = Math.floor(S.now() / MIN) * MIN
-    S.lesson = { sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, mates, initiations, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
+    S.lesson = { sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, slot, mates, initiations, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
     S.lessons.push({ id: S.lesson.sessionId, title })
     S.names.push(...mates.map((m) => m.displayName))
     return { sessionId: S.lesson.sessionId, startsAt: iso(startsAt) }

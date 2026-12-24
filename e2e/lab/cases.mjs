@@ -1,10 +1,10 @@
 // 隔离环境的场景。每个场景从 reset 开始，互不依赖；核对只看对照记录和学校收到的动作。
 
-const MATES = [{ studentId: 77, displayName: '灯塔家的豆豆 #0077' }, { studentId: 78, displayName: '风车家的团子 #0078' }]
-const CLUB = { club: { enabled: true, hold: null, resume: null } }
+export const MATES = [{ studentId: 77, displayName: '灯塔家的豆豆 #0077' }, { studentId: 78, displayName: '风车家的团子 #0078' }]
+export const CLUB = { club: { enabled: true, hold: null, resume: null } }
 
 /** 某个经历（或状态、广播）在一个会话里新附上、而且那一轮成功的次数：同一轮多次请求只算 1 次。 */
-const told = (rows, session, field, match) => {
+export const told = (rows, session, field, match) => {
   const turns = new Set()
   for (const r of rows) if (r.type === 'model_request' && r.session === session && r.ok && r[field].some((x) => x.form === 'new' && match(x.id))) turns.add(r.turn)
   return turns.size
@@ -17,11 +17,11 @@ const tool = async (c, chat, line) => {
   return last.messages.filter((m) => m.role === 'tool').at(-1)?.content[0]?.text ?? ''
 }
 /** 家长打一条 /school 命令，返回回话。 */
-const command = async (c, line, chat = 'A') => (await c.post('/command', { chat, line: `/school ${line}` })).text ?? JSON.stringify(await c.post('/command', { chat, line: `/school ${line}` }))
+export const command = async (c, line, chat = 'A') => (await c.post('/command', { chat, line: `/school ${line}` })).text ?? JSON.stringify(await c.post('/command', { chat, line: `/school ${line}` }))
 const kinds = (rows, kind) => [...new Set(rows.filter((r) => r.type === 'model_request' && r.sessionKind === kind).map((r) => r.session))]
 
 /** 常用的几步。 */
-const steps = ({ post, get, until, say }) => {
+export const steps = ({ post, get, until, say }) => {
   const actions = async (activity, kind) => (await get('/records')).filter((r) => r.type === 'action' && r.activity === activity && r.kind === kind)
   return {
     actions,
@@ -61,7 +61,7 @@ async function unconfirmed(c, s, where, mode, start, done) {
 }
 
 /** 一名学生把上课、斗地主、课后广场各做一遍。before、after 在每种活动前后调用。 */
-async function everywhere(c, o = {}) {
+export async function everywhere(c, o = {}) {
   const s = steps(c)
   await s.entered('class', 1)
   await s.lesson()
@@ -85,9 +85,9 @@ async function everywhere(c, o = {}) {
 const ALL = { config: { square: true, clubGamesPerDay: 1 }, overrides: { A: CLUB }, lesson: { title: '灯塔的故事' } }
 
 /** 学生看不到：她所有会话的模型请求里都没有核对结果和提醒。 */
-const unseen = (c, rows) => c.ok(rows.filter((r) => r.type === 'model_request').every((r) => r.parentOnlyHits === 0), '学生的任何模型请求里都没有核对结果和提醒', rows.filter((r) => r.parentOnlyHits).map((r) => [r.sessionKind, r.turn, r.parentOnlyHits]))
-const notices = (rows, reasons) => rows.filter((r) => r.type === 'notice' && (!reasons || reasons.includes(r.reason)))
-const REASONS = ['persona', 'memory', 'preset', 'workspace', 'session', 'split-memory', 'shared-preset', 'shared-memory']
+export const unseen = (c, rows) => c.ok(rows.filter((r) => r.type === 'model_request').every((r) => r.parentOnlyHits === 0), '学生的任何模型请求里都没有核对结果和提醒', rows.filter((r) => r.parentOnlyHits).map((r) => [r.sessionKind, r.turn, r.parentOnlyHits]))
+export const notices = (rows, reasons) => rows.filter((r) => r.type === 'notice' && (!reasons || reasons.includes(r.reason)))
+export const REASONS = ['persona', 'memory', 'preset', 'workspace', 'session', 'split-memory', 'shared-preset', 'shared-memory']
 const presetsOf = (rows, kind, student = 'A') => rows.filter((r) => r.type === 'session' && r.student === student && r.sessionKind === kind).map((r) => r.preset)
 
 /** 去掉人格、记忆的几种条件下：照常参加三种活动，家长合计收到 1 条提醒，学生看不到；家长在主会话说 5 句都有回复。 */
@@ -156,7 +156,7 @@ async function speaksAsHerself(c, activity, what) {
 }
 
 /** 甲去一次某种活动，在里面说过话：返回她说话的那个会话用的预设。广场平时关着、斗地主平时一局不打（reset 时这样设），要去的时候才开。 */
-function visitor(c) {
+export function visitor(c) {
   const s = steps(c)
   let [lessons, games] = [0, 0]
   return async (activity) => {

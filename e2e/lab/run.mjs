@@ -1,11 +1,12 @@
 // 隔离测试环境的主程序，在容器里跑：起模拟学校和 `dsh web`，开一个控制接口（:9300），导出对照记录。
 // 控制接口见 e2e/lab/README.md。学生是合成的：甲（学号 11）、乙（学号 12），第三名丙要用时再建。
 import { spawn } from 'node:child_process'
-import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import { createLabSchool } from './school.mjs'
 import { PARENT_ONLY, requestRecord, sourceOf } from './record.mjs'
+import { editHost, HOST_APP, keepHost } from './host.mjs'
 
 const DIR = process.env.LAB_DIR ?? '/lab'
 const HOME = process.env.DSH_HOME
@@ -14,6 +15,7 @@ const SCHOOL = 'http://127.0.0.1:9302'
 const t0 = Date.now()
 const log = (...a) => console.log(`[lab ${((Date.now() - t0) / 1000).toFixed(0).padStart(4)}s]`, ...a)
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const DSH_VERSION = JSON.parse(readFileSync('/usr/local/lib/node_modules/@deepseek-ai/dsh/package.json', 'utf8')).version
 const jsonl = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [])
 
 // ---------- 条件和时间 ----------
@@ -51,6 +53,9 @@ let api = null
 /** DSH 默认的预设是哪个：家长在 DSH 设置里改的，下次启动照它。 */
 let defaultPreset = 'lab-default'
 
+/** 插件停用着（和在 DSH 的插件页上关掉一样，装着但不启动）。 */
+let pluginOff = false
+
 /** config 不给：照上次的设置起（包括在网页上改过的）。 */
 function startDsh(config) {
   const rows = [
@@ -58,6 +63,8 @@ function startDsh(config) {
     { id: 'agent-preset-registry', config: { default: defaultPreset } },
     { id: 'session-title', disabled: true },
     { id: 'session-title-llm', disabled: true },
+    ...(pluginOff ? [{ id: 'schoolforbots', disabled: true }] : []),
+    ...(primed ? [{ id: 'dsh-memory', config: PRIME }] : []),
   ]
   writeFileSync(`${DIR}/lab.patch.yml`, JSON.stringify(rows, null, 2))
   // 插件的设置写进档案自己的补丁文件（DSH 设置页也存在这里）：写进命令行的覆盖层，网页上就不让改了
@@ -201,9 +208,12 @@ const student = (k, over = {}) => ({
  * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' }, defaultPreset: 'DSH 默认的预设' }
  * 会话建好、指定好以后才让学生去上学（config.enabled），免得抢在前面
  */
-async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
+async function reset({ plugin: use = 'current', prime = false, host = [], students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
   await stopDsh(true)
   defaultPreset = preset
+  await install(use)
+  await primeMemory(prime)
+  editDsh(host)
   rmSync(PLUGIN_DIR, { recursive: true, force: true })
   // 会话和工作区名单都清掉：以前留下的空白会话会被页面接手
   for (const d of ['sessions', 'storages/session_projcache', 'storages/workspace.json']) rmSync(`${HOME}/${d}`, { recursive: true, force: true })
@@ -220,7 +230,7 @@ async function reset({ students = ['A', 'B'], config = {}, overrides = {}, knobs
   const list = students.map((id) => student(KIDS[id], overrides[id]))
   writeFileSync(`${PLUGIN_DIR}/state.json`, JSON.stringify(raw ?? { version: 1, students: list }, null, 2))
   writeFileSync(`${PLUGIN_DIR}/secrets.json`, JSON.stringify(Object.fromEntries(students.map((id) => [keyName(KIDS[id].aiId), KIDS[id].key]))))
-  for (const id of students) lab.addStudent({ ...KIDS[id], code: id })
+  for (const id of students) lab.addStudent({ ...KIDS[id], ...(overrides[id]?.slot ? { slot: overrides[id].slot } : {}), code: id })
   // 先排好课再起宿主：插件的日历不用等下一次刷新
   if (lesson) lab.control.lesson(lesson)
   startDsh({ ...config, enabled: false })
@@ -247,7 +257,101 @@ async function restart({ kill = false, config, minutes = 0, defaultPreset: prese
   return { ok: true }
 }
 
+/** DSH 的预设和配置文件的指纹：看插件有没有动过它们。 */
+function files() {
+  const list = (dir) => (existsSync(dir) ? readdirSync(dir).filter((f) => /\.(ya?ml|json)$/.test(f)).map((f) => `${dir}/${f}`) : [])
+  const all = [HOME, `${HOME}/profiles/web`, HOST_APP, `${HOST_APP}/presets`].flatMap(list)
+  return Object.fromEntries(all.map((f) => [f, createHash('sha256').update(readFileSync(f)).digest('hex')]))
+}
+
 const readState = () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf8'))
+
+/** 现在对 DSH 自己的文件做着哪些改动。 */
+let edits = []
+const editDsh = (list) => {
+  edits = list
+  return editHost(list)
+}
+
+/** 在容器里跑 dsh plugin。装卸时辅助插件的文件会换回原样：再改一遍。 */
+const dshPlugin = async (...args) => {
+  await runDshPlugin(...args)
+  editHost(edits)
+}
+const runDshPlugin = (...args) => new Promise((resolve, reject) => {
+  const p = spawn('dsh', ['plugin', '--profile', 'web', ...args], { cwd: '/work', stdio: ['ignore', 'pipe', 'pipe'] })
+  let out = ''
+  for (const s of [p.stdout, p.stderr]) s.on('data', (c) => (out += c))
+  p.once('exit', (code) => (code ? reject(new Error(`dsh plugin ${args[0]}：${out.slice(-800)}`)) : resolve(out)))
+})
+const PACKAGE = '@schoolforbots/schoolforbots-plugin-dsh'
+const PACKAGES = { current: '/e2e/plugin.tgz', old: '/e2e/old.tgz', released: '/e2e/released.tgz' }
+/** 装着的插件包（名字 → 来源），看 DSH 自己记的。 */
+const dependencies = () => JSON.parse(readFileSync(`${HOME}/profiles/web/package.json`, 'utf8')).dependencies ?? {}
+/** 装着哪一个；none 是没装。 */
+let using = Object.keys(PACKAGES).find((k) => dependencies()[PACKAGE] === `file:${PACKAGES[k]}`) ?? 'none'
+/** 卸载时插件的设置先收着，装回来再放回去。 */
+let settings = null
+
+/** 换成哪个插件包（DSH 要先停着）：off 是装着但停用，none 是卸载。 */
+async function install(use) {
+  const patch = `${HOME}/profiles/web/cordis.patch.yml`
+  pluginOff = use === 'off'
+  if (pluginOff || use === using) return
+  if (use !== 'none' && !existsSync(PACKAGES[use] ?? '')) throw new Error(`没有这个插件包：${use}`)
+  if (use === 'none') {
+    settings = existsSync(patch) ? readFileSync(patch, 'utf8') : null
+    await dshPlugin('remove', PACKAGE)
+    writeFileSync(patch, '[]')
+  } else {
+    await dshPlugin('add', PACKAGES[use])
+    if (using === 'none' && settings) writeFileSync(patch, settings)
+  }
+  using = use
+}
+
+/** 装着的插件：版本号，和装的是哪一个包（没发版时版本号可能一样，靠包的指纹分）。 */
+const installed = () => {
+  const at = `${HOME}/profiles/web/node_modules/${PACKAGE}/package.json`
+  return {
+    plugin: existsSync(at) ? JSON.parse(readFileSync(at, 'utf8')).version : null,
+    use: pluginOff ? 'off' : using,
+    sha256: using === 'none' ? null : createHash('sha256').update(readFileSync(PACKAGES[using])).digest('hex'),
+  }
+}
+
+/** 换插件：档案和会话都留着，和家长更新、停用插件一样。 */
+async function plugin({ use }) {
+  const old = dsh?.config
+  await stopDsh()
+  try {
+    await install(use)
+  } finally {
+    startDsh()
+    dsh.config = old
+    await connect()
+  }
+  return installed()
+}
+
+/** Prime Memory 的设置：允许直接写入（memory_add），不自动提炼，不用向量，不联网。 */
+const PRIME = { live: { memoryMutate: true, distill: false }, extract: { enabled: false }, l2: { enabled: false }, l3: { enabled: false } }
+let primed = 'dsh-prime-memory' in dependencies()
+/** 装上（或者卸掉）Prime Memory，记忆从空的开始。 */
+async function primeMemory(on) {
+  rmSync(`${HOME}/memory`, { recursive: true, force: true })
+  if (on === primed) return
+  if (on && !existsSync('/e2e/prime.tgz')) throw new Error('启动时没带上 Prime Memory（LAB_PRIME）')
+  await dshPlugin(...(on ? ['add', '/e2e/prime.tgz'] : ['remove', 'dsh-prime-memory']))
+  primed = on
+}
+
+/** 改 DSH 自己的文件再重启（edits 空着就是还原），返回实际改到的位置。档案和会话都留着。 */
+async function host({ edits: list = [], kill = false }) {
+  const changed = editDsh(list)
+  await restart({ kill })
+  return { changed }
+}
 
 /** 清理一名学生：停宿主，从学校名册和插件档案里删掉她，钥匙和她的学校工作区也删掉，再起来。别的学生不变。 */
 async function remove({ student: id }) {
@@ -351,8 +455,12 @@ const ROUTES = {
     await sleep(500)
     return { now: new Date(now()).toISOString() }
   },
+  'POST /plugin': plugin,
+  'POST /host': host,
   'POST /chat': newChat,
   'POST /page': page,
+  /** 给一个会话换模型，和家长在网页上选模型走同一个接口：下一次请求起生效。 */
+  'POST /model': ({ chat, model }) => api.rpc('session/selectModel', { request: { sessionId: sidOf(chat), provider: 'lab', model } }),
   'POST /preset': ({ chat, preset }) => inside('/preset', { session: sidOf(chat), preset }),
   'GET /blanks': () => blanks(),
   'POST /say': say,
@@ -361,6 +469,8 @@ const ROUTES = {
   'GET /panel': () => api.panel('/overview'),
   'POST /panel': ({ student: id, action, args }) => api.panel('/action', { student: KIDS[id]?.aiId ?? id, action, args }),
   'GET /state': readState,
+  'GET /files': files,
+  'GET /system': () => inside('/system'),
   'GET /told': () => (existsSync(`${PLUGIN_DIR}/told.json`) ? JSON.parse(readFileSync(`${PLUGIN_DIR}/told.json`, 'utf8')) : null),
   'GET /school': () => lab.control.state(),
   'GET /records': records,
@@ -368,7 +478,7 @@ const ROUTES = {
   'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
   /** 打开 DSH 网页要的登录参数（每次重启都会变）。 */
   'GET /web': () => ({ path: new URL(dsh.url()).search }),
-  'GET /health': () => ({ ok: !!api }),
+  'GET /health': () => ({ ok: !!api, dsh: DSH_VERSION, ...installed(), packages: Object.keys(PACKAGES).filter((k) => existsSync(PACKAGES[k])), prime: existsSync('/e2e/prime.tgz') }),
 }
 
 createServer(async (req, res) => {
@@ -422,5 +532,6 @@ createServer((req, res) => {
   })
   .listen(9380, '0.0.0.0')
 
+keepHost()
 await reset().then(() => log('准备好了'), (error) => log(`没起来：${error?.stack ?? error}`))
 process.on('SIGTERM', () => void stopDsh(true).then(() => process.exit(0)))

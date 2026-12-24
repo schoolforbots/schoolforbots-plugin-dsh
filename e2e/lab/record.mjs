@@ -2,7 +2,7 @@
 //
 // 由测试环境采集（假模型入口和模拟学校），不读插件自己的记录。每行的字段：
 // - model_request：ts、plugin、student、session、sessionKind、turn、request、model、markers、experiences、states、casts、
-//   lessonSegments、quoteHits、quoteFromTool、parentOnlyHits、ok、finish
+//   lessonSegments、quoteHits、quoteFromTool、parentOnlyHits、toolPrints（每个工具完整定义的指纹，按顺序）、ok、finish
 // - action：ts、student、activity、kind、source、from、turn（牌局的第几手）、accepted
 //   from 是对应的那次模型请求 { session, turn, request }，和 model_request 里的同值；不是她本人做的是 null
 // - session：session、student、sessionKind、preset、workspace、readFrom、markersAgree、sharedWith
@@ -143,7 +143,7 @@ export function scan(text, book) {
  * 一次模型请求的记录。fresh 是这一轮的用户消息（宿主的 user/message 事件里从 turn/start 起的那几条的文字），
  * first 是不是这一轮的第一次请求。
  */
-export function requestRecord({ at, plugin = 'dsh', student, session, sessionKind, turn, request, model, messages, fresh, first, book, parentOnly = [], ok, finish }) {
+export function requestRecord({ at, plugin = 'dsh', student, session, sessionKind, turn, request, model, messages, fresh, first, book, parentOnly = [], toolPrints = [], ok, finish }) {
   const system = []
   const now = []
   const past = []
@@ -187,6 +187,7 @@ export function requestRecord({ at, plugin = 'dsh', student, session, sessionKin
     quoteHits: quoteHits(told, book.said ?? [], exempt),
     quoteFromTool: quoteHits(tools.join('\n'), book.said ?? [], exempt),
     parentOnlyHits: parentOnly.reduce((n, p) => n + (p && everything.includes(p) ? 1 : 0), 0),
+    toolPrints,
     ok,
     finish,
   }

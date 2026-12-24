@@ -17,6 +17,11 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `LAB_WEB_PORT` | `LAB_PORT` 加 100 | DSH 网页在本机的端口，只监听 `127.0.0.1` |
 | `DSH_VERSION` | `0.2.2-rc.5` | 宿主版本 |
 | `LAB_PLUGIN` | 空 | 用已经打好的插件包，比如旧版，测升级用 |
+| `LAB_OLD_PLUGIN` | 空 | 另外带上一个旧版插件包，叫 `old`：和现在的版本对比、测原地升级用，一般是改动之前的那一版 |
+| `LAB_RELEASED_PLUGIN` | 空 | 再带上一个已发布的旧版插件包，叫 `released` |
+| `LAB_PRIME` | 空 | 写 `1` 带上记忆插件 `dsh-prime-memory@0.36.7`（构建时从 npm 下载），`/reset` 时才决定装不装 |
+
+要用到旧版插件包、Prime Memory 或者某个 DSH 版本的场景，环境里没有就不跑，最后列出来；指名要跑的照跑，会失败。
 
 ## 控制接口
 
@@ -24,7 +29,12 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 地址 | 作用 |
 |---|---|
-| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次） |
+| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次、`slot` 只给这个班次排）、`plugin`（用哪个插件包，见 `/plugin`，默认 `current`）、`prime`（`true` 装上 Prime Memory，记忆从空的开始）、`host`（对 DSH 自己的文件做哪些改动，见「改 DSH 自己的文件」，默认都还原） |
+| `POST /plugin` | 换插件包，会话和档案都留着，DSH 正常停下再起来。`use`：`current`（现在的源码）、`old`、`released`、`off`（装着但停用）、`none`（卸载）。返回装着的版本号和安装包的 SHA-256 |
+| `POST /host` | 改 DSH 自己的文件再重启（`kill` 为 `true` 时强制结束），会话和档案都留着。`edits` 见「改 DSH 自己的文件」，空着就是还原。返回实际改到的文件、行号、改之前和之后的文字 |
+| `POST /model` | 给一个会话（`chat`）换模型（`model`：`default`、`m1`、`m2`），和在网页上选模型一样 |
+| `GET /system`、`GET /files` | 不带会话、不带预设时 DSH 自带的系统级内容（段名和文字）；DSH 的预设和配置文件的 SHA-256 |
+| `GET /health` | DSH 版本、装着的插件、能换的插件包、有没有带 Prime Memory |
 | `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
 | `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久，`defaultPreset` 换 DSH 默认的预设）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
@@ -42,7 +52,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 条件 | 作用 |
 |---|---|
-| `models` | 按模型名：`ok`、`transient`（限流一类）、`error`（密钥、余额一类）、`hang`、`empty`、`thinking`（只有思考过程）、`limit`（想到长度上限，一个字没写）、`silent`、`illegal`、`max-tokens`、`tool`（先调一次工具，再正常回答），或 `{ mode, delayMs }`。`tool+empty` 这样写的，是这一轮第一次请求调工具，后面的请求再用加号后面那种。两个模型可以各设各的 |
+| `models` | 按模型名：`ok`、`transient`（限流一类）、`error`（密钥、余额一类）、`hang`、`empty`、`thinking`（只有思考过程）、`limit`（想到长度上限，一个字没写）、`silent`、`illegal`、`max-tokens`、`tool`（先调一次工具，再正常回答），或 `{ mode, delayMs }`。`{ mode: "tool", tool, args }` 指定调哪个工具，不写是 `school_memory`。`tool+empty` 这样写的，是这一轮第一次请求调工具，后面的请求再用加号后面那种。两个模型可以各设各的 |
 | `scenes`、`sessions` | 同上，按会话种类（`main`、`class`、`club`、`square`）或会话编号 |
 | `personaOdd`、`memoryOff`、`memoryOdd` | 人格换成插件认不出的样子；记忆插件不带入；带入但插件认不出 |
 | `badPresets` | 预设编号的列表：在学校工作区里用这些预设开会话时，DSH 报“预设无效”。配合 `overrides` 里的 `settings.studentPreset` 就是家长填的预设用不了，不配就是自动记下的用不了 |
@@ -51,12 +61,58 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `openMs` | 打开校园会话要多久（毫秒），留出中途重载插件的空档 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-complete` 设了 `complete: true`，人格写的是 DSH 自带的那一句 `You are a coding agent powered by the {{model}} model.`；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+
+## 改 DSH 自己的文件
+
+DSH 在每个会话里写四段自带的身份说明。`/host` 和 `/reset` 的 `host` 能改掉它们，模拟 DSH 更新了文字或者家长改了预设。改的是容器里的文件，每次都从原文件开始改，不会叠加；容器启动时先还原。
+
+| 代号 | 段名 | 在哪 |
+|---|---|---|
+| `T1` | `harness:identity` | 系统提示词 |
+| `T2` | `deployment:persona-prefix` | 系统提示词。这一段也放预设里的人格 |
+| `T3` | `harness:source` | 系统提示词、运行时上下文各一处 |
+| `T4` | `app:web-surface` | 系统提示词、运行时上下文各一处 |
+
+`edits` 是一个列表，每一项是 `{ part, do, where, text, name }`：
+
+- `do` 是 `text`（换文字，段名不变，不写 `text` 就用一句现成的）、`rename`（改段名，不写 `name` 就在后面加 `-renamed`）、`drop`（整段没了）。
+- `where` 对 `T3`、`T4` 是 `system`（系统提示词）、`context`（运行时上下文）、`both`（默认）。对 `T2` 只在 `text` 时有用：`system` 是系统级那一句，`standard` 是预设 `standard` 里的，`both`（默认）两处都改，写预设编号（如 `lab-a`）是改那个预设里的人格。`T2` 改段名时系统级和预设一起改，`drop` 只去掉系统级那一句。
+- `{ "part": "check", "do": "throw" }` 让 `/system` 那种不带会话的组装报错，`"empty"` 让它什么都读不到；真实的会话不受影响。
+
+| 要模拟的情况 | 怎么写 |
+|---|---|
+| 家长改了自己预设里的人格 | `[{ "part": "T2", "do": "text", "where": "lab-a", "text": "……" }]` |
+| 系统级的 T2 变了，学生的预设没写人格 | `[{ "part": "T2", "do": "text", "where": "system" }]`，`presets` 用 `lab-a-bare`；用 `standard` 时 `where` 写 `both` |
+| 系统级的 T2 变了，学生的预设写有人格 | 同上，`presets` 用 `lab-a` |
+| 学生的预设写的是 T2 原句 | `[{ "part": "T2", "do": "text", "where": "lab-a", "text": "You are a coding agent powered by the {{model}} model." }]`；或者用 `standard`，只改 `system` |
+| 某一段改了段名、整段没了、只换了文字 | `do` 分别写 `rename`、`drop`、`text`，`part` 写是哪一段 |
+| 核对时报错、读不到系统级内容 | `[{ "part": "check", "do": "throw" }]`、`[{ "part": "check", "do": "empty" }]` |
+
+例子：
+
+```sh
+curl -X POST http://127.0.0.1:19300/host -d '{"edits":[{"part":"T3","do":"rename","where":"context"}]}'
+curl -X POST http://127.0.0.1:19300/host -d '{"edits":[]}'   # 还原
+```
+
+场景 `ID-…` 核对学校会话里去掉这几段、普通会话一字不变，要先带上旧版插件包：
+
+```sh
+LAB_OLD_PLUGIN=旧版.tgz LAB_RELEASED_PLUGIN=已发布版.tgz LAB_PRIME=1 npm run lab -- start
+npm run lab -- test ID-A01 ID-B01-默认预设-上课
+```
+
+最低支持的 DSH 用 `DSH_VERSION=0.2.1-rc.2` 另起一套，跑没写着“没跑”的那几个。
+
+## 记忆插件
+
+`/reset` 写 `prime: true` 装上 Prime Memory：开着允许模型写记忆的开关，不自动提炼，不用向量。让学生记一条：`/say` 说 `工具 memory_write {"action":"add","content":"……"}`；读用 `memory_search`，参数 `{"query":"……"}`。每次 `/reset` 记忆清空。
 
 ## 测升级
 
-旧版本的档案用 `/reset` 的 `state` 或 `overrides` 给；场景 `B16` 就是这样做的。要用旧版本的插件包真跑一遍再升级：`LAB_PLUGIN=旧版.tgz npm run lab -- start`，跑出档案后用 `GET /state` 取出来，停掉，再用现在的源码 `start`，把档案从 `/reset` 的 `state` 送回去。
+旧版本的档案用 `/reset` 的 `state` 或 `overrides` 给；场景 `B16` 就是这样做的。要用旧版本的插件包真跑一遍再升级：`LAB_PLUGIN=旧版.tgz npm run lab -- start`，跑出档案后用 `GET /state` 取出来，停掉，再用现在的源码 `start`，把档案从 `/reset` 的 `state` 送回去。会话也要留着的，用 `LAB_OLD_PLUGIN` 带上旧版：`/reset` 时 `plugin` 写 `old`，做到一半再 `POST /plugin` 换成 `current`（场景 `ID-A09-…`）。
 
 ## 对照记录
 
-每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`action` 的 `source` 按她自己会话里刚给的回答对：对得上是 `self`（带上会话编号），对不上是 `fallback`（插件按规则代出或回绝），学校代出是 `school`；进场、入座这些，还有学校没收到的一手（`lost`），写 `null`。`from` 是这个动作对应的那次模型请求 `{ session, turn, request }`，和 `model_request` 里的同值，不是她本人做的写 `null`；`action` 自己的 `turn` 是牌局的第几手。`model_request` 的 `ok`：这次请求有回应（写了字或者调了工具），而且这一轮最后是成的。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。
+每行一个 JSON，只写代号和计数，不含提示词全文。种类有 `model_request`、`action`、`session`、`check`、`notice`。经历按学校发的唯一课名、同学名认，合成一行的牌局用学校的战绩逐局对，都不看插件自己的记录。`action` 的 `source` 按她自己会话里刚给的回答对：对得上是 `self`（带上会话编号），对不上是 `fallback`（插件按规则代出或回绝），学校代出是 `school`；进场、入座这些，还有学校没收到的一手（`lost`），写 `null`。`from` 是这个动作对应的那次模型请求 `{ session, turn, request }`，和 `model_request` 里的同值，不是她本人做的写 `null`；`action` 自己的 `turn` 是牌局的第几手。`model_request` 的 `ok`：这次请求有回应（写了字或者调了工具），而且这一轮最后是成的。`toolPrints` 是这次请求里每个工具完整定义（名字、说明、参数）的指纹，按顺序。`form` 是 `new`（这一轮新附上）或 `history`（历史里带着的）。

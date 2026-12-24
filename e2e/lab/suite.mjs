@@ -1,5 +1,8 @@
 // 隔离环境的自动场景：npm run lab -- test [编号…]
-import { cases } from './cases.mjs'
+import { cases as school } from './cases.mjs'
+import { identityCases } from './identity-cases.mjs'
+
+const cases = [...school, ...identityCases]
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -39,9 +42,18 @@ if (unknown.length) {
   process.exit(2)
 }
 const results = []
+const health = await get('/health')
+/** 这个场景要的东西这套环境里没有：说明缺什么。指名要跑的不能跳过。 */
+const lacks = (c) => [...(c.packages ?? []).filter((p) => !health.packages.includes(p)).map((p) => ({ old: 'LAB_OLD_PLUGIN', released: 'LAB_RELEASED_PLUGIN' })[p]), ...(c.prime && !health.prime ? ['LAB_PRIME'] : []), ...(c.dsh && !c.dsh.test(health.dsh) ? [`DSH ${c.dsh.source}`] : [])]
+const missed = []
 for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)))) {
   const t = Date.now()
   checks.length = 0
+  if (lacks(c).length && !want.length) {
+    missed.push(c.id)
+    console.log(`没跑 ${c.id} ${c.title}：这套环境没有 ${lacks(c).join('、')}`)
+    continue
+  }
   try {
     await c.run({ post, get, until, sleep, ok, reset: (o) => post('/reset', o ?? {}), say: (chat, text = '今天过得怎么样？', o = {}) => post('/say', { chat, text, ...o }) })
     results.push({ id: c.id, ok: true })
@@ -52,5 +64,5 @@ for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)
   }
 }
 const bad = results.filter((r) => !r.ok)
-console.log(`\n${results.length - bad.length} 个通过，${bad.length} 个失败`)
+console.log(`\n${results.length - bad.length} 个通过，${bad.length} 个失败${missed.length ? `，${missed.length} 个没跑（${missed.join(' ')}）` : ''}`)
 process.exit(bad.length ? 1 : 0)
