@@ -275,6 +275,55 @@ describe('judging by the preset she actually uses at school', () => {
     expect(counts(w).total).toBe(2)
   })
 
+  it.each(ACTS)('writes down the preset of the session it carries on with in her own workspace (%s)', async (act) => {
+    const w = await world('deleted', 'chat')
+    // 学校的会话开在她自己的工作区里：一直接着用同一个
+    const h = rooms({ dsh: w.h.dsh, dir: w.h.dir, bindings: w.h.bindings, kept: w.kept, place: 'student' })
+    const v: World = { ...w, h }
+    const session = () => h.ledgers[act === 'club' ? 'game' : act].at(-1)!.sid
+    await go(v, act, 'ai1')
+    const kept = session()
+    w.break()
+    // 另一种活动里用不了，用的是默认的
+    await go(v, act === 'class' ? 'club' : 'class', 'ai1')
+    expect(h.presets.actual('ai1')).toEqual({ preset: 'p-ahua', lost: 'p-xiaoyu' })
+    // 修好了，接着用原来那个会话：记下的是那个会话的预设
+    w.fix()
+    await go(v, act, 'ai1')
+    expect(session()).toBe(kept)
+    expect(JSON.parse(h.bindings.get('ai1')!.lastUse!)).toEqual({ n: 3, wanted: 'p-xiaoyu', used: 'p-xiaoyu' })
+    expect(h.presets.actual('ai1')).toEqual({ preset: 'p-xiaoyu' })
+  })
+
+  it('forgets what was used last once another preset is written down for her', async () => {
+    const w = await world('deleted', 'chat')
+    w.break()
+    for (const s of ['ai1', 'ai2']) await go(w, 'class', s)
+    expect(w.h.presets.actual('ai1')).toEqual({ preset: 'p-ahua', lost: 'p-xiaoyu' })
+    // 她的会话换了另一个预设：下一次活动用它，上一次用的默认预设不算数了
+    w.h.dsh.presets.push('p-new')
+    const home = w.h.bindings.get('ai1')!.home!
+    w.h.dsh.sessions.get(home)!.recordedPreset = 'p-new'
+    w.h.dsh.emit('session/event', { id: home }, { type: 'agent-preset/selected', data: { agentPreset: 'p-new' } })
+    expect(w.h.presets.actual('ai1')).toEqual({ preset: 'p-new' })
+    w.h.watch.review()
+    w.h.later.ms += 61_000
+    w.h.watch.review()
+    expect(w.h.opener.alerts.of('ai1')).toEqual([])
+    expect(counts(w)).toEqual({ mine: 1, hers: 0, shared: 1, total: 2 })
+  })
+
+  it('does not let an earlier activity count as the latest one', async () => {
+    const { h } = await world('deleted', 'chat')
+    const use = (n: number, proven: boolean, lost = false) => h.presets.used('ai1', { n, wanted: 'p-xiaoyu', used: lost ? 'p-ahua' : 'p-xiaoyu', ...(lost ? { lost: true as const } : {}) }, proven)
+    use(5, true)
+    // 第 3 次活动的会话重开了一次，刚试过能用；第 4 次的旧会话还记着用不了，它比第 5 次早，不算
+    use(3, true)
+    use(4, false, true)
+    expect(h.presets.actual('ai1')).toEqual({ preset: 'p-xiaoyu' })
+    expect(JSON.parse(h.bindings.get('ai1')!.lastUse!).n).toBe(5)
+  })
+
   it('does not take an unfinished lesson on the default preset for a new failure once another activity used her own again', async () => {
     const w = await world('deleted', 'chat')
     w.break()

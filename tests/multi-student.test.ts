@@ -18,7 +18,7 @@ import { createModels, isTransient, type Models } from '../src/dsh/models.js'
 import { createReplays } from '../src/dsh/replays.js'
 import { createSchoolPlaces, schoolDirOf, SCHOOL_WORKSPACE_TITLE, studentSchoolDir, studentWorkspaceTitle } from '../src/dsh/school-place.js'
 import { createSecrets, createStore, forgetStores } from '../src/dsh/store.js'
-import { createStudentPresets, homeDriftNotice, homeTakenNotice, presetMissingNotice, sharedPresetOkText } from '../src/dsh/student-preset.js'
+import { createStudentPresets, homeDriftNotice, homeTakenNotice, presetMissingNotice, sharedPresetOkText, SPLIT_MEMORY_TEXT } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
 import { startMockSchool } from './mock-school.js'
 import { testOpener } from './openers.js'
@@ -473,6 +473,36 @@ describe('her own preset when there are several students', () => {
     expect(text).not.toContain('先不去')
     expect(text).toContain('学校会话开在：学校自己的工作区「机器人校园·插件自用（别在这里聊天）·阿花」')
     expect(text.split('\n\n')[0]).not.toContain('没找到她自己的')
+  })
+
+  it('says in /school status of the plugin that her memory is split in two when her own preset did not work at school', async () => {
+    const { apply } = await import('../src/dsh/index.js')
+    const home = mkdtempSync(join(tmpdir(), 'sfb-multi-apply-'))
+    const prev = process.env.DSH_HOME
+    process.env.DSH_HOME = home
+    const dsh = createFakeDsh()
+    cleanup.push(async () => {
+      await dsh.dispose()
+      forgetStores()
+      if (prev === undefined) delete process.env.DSH_HOME
+      else process.env.DSH_HOME = prev
+      rmSync(home, { recursive: true, force: true })
+    })
+    const { stateDir } = await import('../src/dsh/store.js')
+    const store = createStore(stateDir())
+    // 装着按预设分开记忆的插件
+    const entry = { options: { name: 'dsh-memento', config: { recall: { historyAgents: 'current' } } } }
+    dsh.ctx.get = (name: string) => (name === 'loader' ? { store: { memento: entry } } : name === 'memory' ? { query: () => ({ total: 0 }) } : undefined)
+    const one = await chatIn(dsh, join(home, 'chat-a'), 'p-xiaoyu')
+    const two = await chatIn(dsh, join(home, 'chat-b'), 'p-ahua')
+    const a = enrolled('小鱼', 7, one.sid)
+    a.binding.lastUse = JSON.stringify({ n: 1, wanted: 'p-xiaoyu', used: 'standard', lost: true })
+    store.state.students.push(a, enrolled('阿花', 8, two.sid))
+    apply(dsh.ctx, { enabled: false } as never)
+    const r = await dsh.commands.get('school')!.handler({ rawInput: '', agent: { id: 'x', session: { id: 'x' }, followup: () => {} } })
+    const [first, second] = (r.text ?? '').split('\n\n')
+    expect(first).toContain(SPLIT_MEMORY_TEXT)
+    expect(second).not.toContain(SPLIT_MEMORY_TEXT)
   })
 })
 
