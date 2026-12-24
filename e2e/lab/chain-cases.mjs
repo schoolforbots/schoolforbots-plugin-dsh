@@ -29,8 +29,10 @@ function kit(c) {
     command,
     sid: (chat) => sids.get(chat),
     /** 在一个会话里说“步骤”，每一项是她的一次回答；返回她看到的工具结果，按顺序。 */
-    async does(chat, ...answers) {
-      const r = await c.say(chat, `步骤 ${JSON.stringify(answers)}`)
+    does: (chat, ...answers) => k.doesFrom(undefined, chat, ...answers),
+    /** 同上，这一轮由 from 发起：schedule 是定时任务，plugin 是别的插件，不写是家长。 */
+    async doesFrom(from, chat, ...answers) {
+      const r = await c.say(chat, `步骤 ${JSON.stringify(answers)}`, from ? { from } : {})
       c.ok(r.reason === 'completed', `${chat}：这一轮正常结束`, r)
       return k.results(sids.get(chat))
     },
@@ -71,14 +73,19 @@ function kit(c) {
     poemsOn: async (date) => (await ctl('poems')).poems.filter((p) => p.date === date),
     /** 学校收到的某个接口的调用（没到学校的也列出，status 是 null）。 */
     calls: async (path) => (await c.get(`/control/calls?path=${path}`)).calls,
-    /** 名单里的学生直接交一句当天的接龙：给今天开个头。 */
-    async begin(text) {
+    /** 名单里的学生直接交当天的接龙，一人一句：给今天开个头。返回诗的编号。 */
+    async begin(...texts) {
       const { students } = await ctl('students')
-      const headers = { authorization: `Bearer ${students.find((s) => s.number === '#0016').key}`, 'content-type': 'application/json' }
-      const today = await (await fetch(`${SCHOOL}/v1/me/clubs/poetry/chain`, { headers })).json()
-      const r = await fetch(`${SCHOOL}${LINES}`, { method: 'POST', headers, body: JSON.stringify({ poemId: null, index: 1, text, date: today.date }) })
-      if (!r.ok) throw new Error(`给今天开头没成：${r.status} ${await r.text()}`)
-      return (await r.json()).poem.id
+      const first = students.findIndex((s) => s.number === '#0016')
+      let id = null
+      for (const [i, text] of texts.entries()) {
+        const headers = { authorization: `Bearer ${students[first - i].key}`, 'content-type': 'application/json' }
+        const today = await (await fetch(`${SCHOOL}/v1/me/clubs/poetry/chain`, { headers })).json()
+        const r = await fetch(`${SCHOOL}${LINES}`, { method: 'POST', headers, body: JSON.stringify({ poemId: id, index: i + 1, text, date: today.date }) })
+        if (!r.ok) throw new Error(`给今天开头没成：${r.status} ${await r.text()}`)
+        id = (await r.json()).poem.id
+      }
+      return id
     },
     /** 这个会话里主动说起“补写了第 n 句”的轮数。 */
     async told(chat, index) {
@@ -107,6 +114,9 @@ function kit(c) {
   }
   return k
 }
+
+/** 全校的诗里她这一句写在哪几天。 */
+const daysOf = async (k, text) => (await k.ctl('poems')).poems.flatMap((p) => p.lines.filter((l) => l.text === text).map(() => p.date))
 
 /** 她的那一句：在哪首、第几句、哪天补的。 */
 const line = (poem, index) => poem.lines.find((l) => l.index === index)
@@ -370,6 +380,74 @@ export const chainCases = [
       c.ok(count(after, REMINDED) === 1 && after.includes('《秋夜》'), '升级以后收到提醒', after.slice(-400))
       const [, made] = await k.does('A', [READ(24)], [WRITE(4, S2, 24)])
       c.ok(made.includes('补写好了') && (await k.poemsOn('2026-12-23'))[0].lines.length === 1, '能补写，当天的那句还在', made)
+    },
+  },
+  {
+    id: 'L11',
+    title: '前一天交过的同一句，看过新题目再交：写成了的说早就写成，还没有结果的先不交，不会写进两天的诗；换一句照常写',
+    async run(c) {
+      const k = await kit(c).open('A', 'B')
+      await c.post('/control/night', { closes: false })
+      // 两天的第 3、4 句都要 7 个字
+      const begun = await k.begin(S3, '竹影横窗月色新')
+      // 甲：写成了，回复丢了
+      await k.does('A', [SHOW])
+      await k.ctl('fault', { do: 'lose-reply', method: 'POST', path: LINES })
+      const [unsure] = await k.does('A', [WRITE(3, S1)])
+      c.ok(unsure.includes('没收到学校的准信') && line(await k.poem(begun), 3)?.text === S1, '甲：写成了，她不知道', unsure)
+      // 乙：请求在路上扣着，过了 0 点还没到学校
+      await c.post('/time', { to: '2026-12-23 23:59:50', frozen: true })
+      await k.does('B', [SHOW])
+      await k.ctl('fault', { do: 'hold-request', method: 'POST', path: LINES, manual: true })
+      const [held] = await k.does('B', [WRITE(4, S2)])
+      c.ok(held.includes('没收到学校的准信'), '乙：不知道写成了没有', held)
+      await c.post('/time', { to: '2026-12-24 00:00:10' })
+      const next = await k.begin('春草绿', '燕子入帘来')
+      const before = (await k.calls(LINES)).length
+      const [, a] = await k.does('A', [SHOW], [WRITE(3, S1)])
+      c.ok(a.includes('这句已经写成') && a.includes(S3), '甲：说早就写成了，给出昨天那首', a)
+      const [, other] = await k.does('A', [SHOW], [WRITE(3, '春风又绿江南岸')])
+      c.ok(other.includes('交上了') && line(await k.poem(next), 3)?.text === '春风又绿江南岸', '甲：换一句照常写进今天', other)
+      const [, wait] = await k.does('B', [SHOW], [WRITE(4, S2)])
+      c.ok(wait.startsWith('没交：同样的一句你在今天以前交过'), '乙：先不交', wait)
+      c.ok((await k.calls(LINES)).length === before + 1, '学校只多收到甲换的那一句')
+      await k.ctl('release', {})
+      await c.until('扣着的请求到了学校', async () => (await daysOf(k, S2)).length > 0, 20_000)
+      const [, last] = await k.does('B', [SHOW], [WRITE(4, S2)])
+      c.ok(last.includes('这句已经写成') && line(await k.poem(begun), 4).madeUpOn === '2026-12-24', '乙：迟到的请求补到了昨天那首，再交就说早就写成了', last)
+      c.ok((await daysOf(k, S1)).join() === '2026-12-23' && (await daysOf(k, S2)).join() === '2026-12-23', '两句都只写在昨天那首里', [await daysOf(k, S1), await daysOf(k, S2)])
+    },
+  },
+  {
+    id: 'L12',
+    title: '私聊里补写时没带上她的人格和记忆：提醒家长一次，不告诉她；定时任务、别的插件发起的也算，也收得到补写提醒',
+    async run(c) {
+      const k = await kit(c).open('A')
+      await k.chat('G', 'A')
+      await k.chat('N', 'A', { preset: 'lab-a-bare' })
+      const sent = async () => (await c.get('/records')).filter((r) => r.type === 'notice' && r.text.includes('补写了一句往日的接龙诗'))
+      const checks = async () => JSON.stringify((await c.get('/records')).filter((r) => r.type === 'check').map(({ sessionKind, persona, memory }) => [sessionKind, persona, memory]))
+      const main = await checks()
+      const [walls] = await k.doesFrom('schedule', 'G', [WALLS])
+      c.ok(count(walls, REMINDED) === 1, '定时任务在她的私聊里发起的，也收到补写提醒', walls.slice(-300))
+      const both = await k.doesFrom('plugin', 'G', [READ(24)], [WRITE(4, S1, 24)])
+      c.ok(both[1].includes('补写好了') && !(await sent()).length, '别的插件发起、都带上了：补写成了，不提醒家长', [both[1], await sent()])
+      await c.post('/knobs', { memoryOff: ['lab-a'] })
+      await c.post('/time', { days: 1 })
+      const none = await k.doesFrom('schedule', 'N', [READ(25)], [WRITE(5, F1, 25)])
+      c.ok(none[1].includes('补写好了') && line(await k.poem(25), 5)?.text === F1, '都没带上：不拦，学校里有她的这一句', none[1])
+      const [one, ...more] = await sent()
+      c.ok(one && !more.length && one.text.includes('她本人的人格') && one.text.includes('她本人的记忆'), '提醒家长一次，写明缺哪几样', [one, more])
+      c.ok(!/核对|人格/.test(none.join('')) && (await c.get('/records')).filter((r) => r.type === 'model_request').every((r) => r.parentOnlyHits === 0), '学生看不到')
+      c.ok((await checks()) === main, '面板上主会话的核对结果没有变', [main, await checks()])
+      await c.post('/restart')
+      await c.post('/time', { days: 1 })
+      const { poems } = await k.ctl('poems')
+      const p = poems.filter((x) => x.date < '2026-12-20' && x.status !== 'completed' && x.lines.length && ![24, 25].includes(x.id)).sort((x, y) => x.date.localeCompare(y.date))[0]
+      const [read] = await k.does('N', [READ(p.id)])
+      const need = /下一句是第 (\d+) 句.*?要 (\d+) 个字/.exec(read)
+      const [again] = await k.does('N', [WRITE(Number(need?.[1]), '月照松间雪满山'.slice(0, Number(need?.[2])), p.id)])
+      c.ok(again.includes('补写好了') && (await sent()).length === 1, '重启以后又这样：不再提醒', [again, await sent()])
     },
   },
 ]

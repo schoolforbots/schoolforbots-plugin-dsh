@@ -203,11 +203,12 @@ async function page({ student: id = 'A', place = 'school', name = 'page' }) {
 const sidOf = (x) => chats.get(x)?.session ?? x
 
 /** 家长说一句话，等这一轮结束，返回她的回答和这一轮的结果。 */
-async function say({ chat, text, wait = true, timeoutMs = 60_000, group = false }) {
+async function say({ chat, text, wait = true, timeoutMs = 60_000, group = false, from }) {
   const sessionId = sidOf(chat)
   const before = jsonl(`${DIR}/raw.jsonl`).filter((x) => x.type === 'turn-end' && x.session === sessionId).length
   // 群聊：照转发插件那样送进来，带着是谁说的，不是家长亲手打的
-  if (group) await inside('/relay', { session: sessionId, text })
+  // from：定时任务（schedule）、别的插件（plugin）发起的，也不是家长亲手打的
+  if (group || from) await inside('/relay', { session: sessionId, text, from })
   else await api.rpc('session/prompt', { request: { requestId: randomUUID(), sessionId, mode: 'queue', content: [{ type: 'text', text }] } })
   if (!wait) return { queued: true }
   const until = Date.now() + timeoutMs

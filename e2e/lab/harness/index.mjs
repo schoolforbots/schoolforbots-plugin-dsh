@@ -321,7 +321,8 @@ export function apply(ctx) {
       }
       if (req.url === '/relay') {
         const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
-        agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `群友：${b.text}` }], source: { kind: 'user', plugin: 'lab-relay', principal: { id: 'group-member' } } })
+        const source = { schedule: { kind: 'schedule' }, plugin: { kind: 'plugin:lab-proactive' } }[b.from] ?? { kind: 'user', plugin: 'lab-relay', principal: { id: 'group-member' } }
+        agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: b.from ? b.text : `群友：${b.text}` }], source })
         return send(200, { ok: true })
       }
       if (req.url === '/reload') {
