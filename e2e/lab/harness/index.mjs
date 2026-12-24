@@ -121,9 +121,9 @@ class LabAdapter extends LlmAdapter {
     return Promise.resolve({ provider, id: model, name: model, context: { contextWindow: 200_000 } })
   }
 
-  /** 能在网页上选的几个：换模型时 DSH 只收列出来的。 */
+  /** 场景里用到的模型都要列上：没列出来的，DSH 不让换过去，插件也当成用不了。 */
   listModels(provider) {
-    return Promise.resolve(['default', 'm1', 'm2'].map((id) => ({ provider, id, name: id })))
+    return Promise.resolve(['default', 'fancy', 'other', 'm1', 'm2'].map((id) => ({ provider, id, name: id })))
   }
 
   async *stream(o) {
