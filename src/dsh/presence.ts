@@ -8,15 +8,18 @@
 // - 上学人设：/school persona 的文字在系统提示词里（放不进系统提示词时在第一条消息里）。
 // 活动结束时（over）把没核对到、查不出的人格和记忆合成一条提醒家长（alerts.ts 按原因去重：恢复以前只提醒一次）。
 // 用了默认的预设、没开在该开的地方、正用着别的学生的预设时不另外提醒：那几条提醒里已经写了可能没带上她自己的人格。
-// 主会话的结果只显示，不提醒。家长关掉“带入本人人格和记忆”的会话也不提醒，状态里一直标明。
+// 主会话的结果只显示，不提醒。她在聊天里交接龙的句子时另外核对那一轮（chat），补写写成了、又核对不到才提醒家长（madeUp）：
+// 按自己的原因去重，上面几种会话的结果和提醒都不受影响，也不因为它多提醒、少提醒。
+// 家长关掉“带入本人人格和记忆”的会话也不提醒，状态里一直标明。
 import { clock } from '../core/clock.js'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck, type RealPersona } from './persona-check.js'
 import { frameLands } from './student-preset.js'
 import type { Agent, DshContext, Logger, UserMessage } from './host.js'
-import type { Alerts } from '../core/alerts.js'
+import type { AlertReason, Alerts } from '../core/alerts.js'
 import type { Excuse } from './opening.js'
+import type { PresenceLack } from '../core/makeup.js'
 
 export type SessionKind = 'class' | 'club' | 'square'
 export type PresenceKind = SessionKind | 'main'
@@ -52,6 +55,32 @@ export interface PresenceRow {
   /** 注入开关关着：这种会话不是学生本人（标红）。 */
   closed: boolean
 }
+
+/** 一条消息里有没有记忆：memory 是记忆插件附的；other 是别的插件附的，认不出是不是。 */
+function memoryIn(m: UserMessage | undefined): 'memory' | 'other' | null {
+  const kind = String(m?.source?.kind ?? '')
+  if (OWN_KINDS.has(kind)) return null
+  const sections = m?.source?.sections
+  if (kind === 'plugin:memory' || (Array.isArray(sections) && sections.some((s) => /(^|[-:])memory($|[-:])/.test(String(s?.name))))) return 'memory'
+  return kind.startsWith('plugin:') ? 'other' : null
+}
+
+/** 这条系统消息是不是记忆插件冻结在会话里的快照。 */
+function isMemento(data: unknown): boolean {
+  const blocks = (data as { message?: { content?: unknown } } | undefined)?.message?.content
+  return Array.isArray(blocks) && blocks.some((b) => typeof b?.text === 'string' && /\[dsh-memento(?:: frozen memory snapshot|：冻结记忆快照)/.test(b.text))
+}
+
+/** 聊天里的这一轮有没有带上记忆：这一轮附进来的消息，或者一直在会话里的快照。读不到会话历史是 null。 */
+function turnMemory(events: readonly { type: string; data?: unknown }[] | undefined): 'memory' | 'other' | 'none' | null {
+  if (!events) return null
+  if (events.some((e) => e.type === 'system/message' && isMemento(e.data))) return 'memory'
+  const found = events.slice(events.findLastIndex((e) => e.type === 'turn/start') + 1).flatMap((e) => (e.type === 'user/message' ? [memoryIn(e.data as UserMessage)] : []))
+  return found.includes('memory') ? 'memory' : found.includes('other') ? 'other' : 'none'
+}
+
+/** 核对聊天里的这一轮最多等这么久：不能耽误她交句子。 */
+const CHAT_CHECK_MS = 3_000
 
 interface Entry {
   kind: PresenceKind
@@ -95,6 +124,8 @@ export interface PresenceOptions {
   ownPresets: () => string[]
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设从这里取。没有是 null。 */
   studentPreset?: (student: string) => string | null
+  /** 她的主会话现在用着别的学生的预设。 */
+  borrowed?: (student: string) => boolean
   notify: (student: string, text: string) => void
   /** 按原因去重的提醒。不给就不提醒人格和记忆。 */
   alerts?: Alerts
@@ -312,6 +343,44 @@ export function createPresence(o: PresenceOptions) {
       if (check.school === 'no') tell(info.student, 'school', `${what}会话里没带上学生的上学人设（${check.why}）。可以在面板的「学生本人在不在」里看系统提示词。`)
       return landed
     },
+    /** 她在聊天会话里交接龙的句子：核对这一轮。只返回结果，不改上面那几种会话的，也不提醒；不抛错。 */
+    async chat(student: string, agent: Agent | undefined): Promise<PresenceLack> {
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), CHAT_CHECK_MS)
+        timer.unref?.()
+      })
+      const look = agent ? checkPresence({ ctx: o.ctx, agent, schoolPersona: '', ownPresets: o.ownPresets(), studentPreset: o.studentPreset?.(student) ?? null, borrowed: o.borrowed?.(student) ?? false }).catch(() => null) : null
+      const check = await Promise.race([look, late])
+      clearTimeout(timer)
+      const real = check?.real ?? 'unknown'
+      let memory: ReturnType<typeof turnMemory> = null
+      try {
+        memory = turnMemory(agent?.session?.snapshotEvents?.())
+      } catch {
+        // 读不到：查不出
+      }
+      return {
+        ...(real === 'yes' ? {} : { persona: `${REAL_TEXT[real]}：${check ? check.why : '没读到这个会话的系统提示词'}` }),
+        ...(memory === 'memory' ? {} : { memory: memory === 'none' ? `${MEMORY_TEXT.not_found}：没看到记忆插件附的内容` : `${MEMORY_TEXT.unknown}：${memory === 'other' ? '别的插件附过内容，认不出是不是记忆' : '读不到会话的历史'}` }),
+      }
+    },
+    /**
+     * 她在聊天里补写成了一句接龙诗，lack 是那一轮核对不到的：提醒家长，同样的原因恢复以前只提醒一次。
+     * 上课、牌局、广场已经为同样的原因提醒过、还没恢复的，也不再提醒；反过来不影响它们该提醒的。
+     */
+    madeUp(student: string, lack: PresenceLack): void {
+      if (!o.alerts) return
+      const miss: { reason: AlertReason; text: string }[] = []
+      for (const [what, own, theirs, name] of [['persona', 'makeup-persona', 'persona', '人格'], ['memory', 'makeup-memory', 'memory', '记忆']] as const) {
+        const why = lack[what]
+        if (!why) o.alerts.clear(own, student)
+        else if (!o.alerts.isOpen(theirs, student)) miss.push({ reason: own, text: `她本人的${name}（${why}）` })
+      }
+      if (!miss.length) return
+      o.alerts.raiseTogether(miss.map((x) => x.reason), student,
+        `「${o.nameOf?.(student) ?? student}」在聊天里补写了一句往日的接龙诗，那一轮插件没有核对到${miss.map((x) => x.text).join('，也没有核对到')}。${MAYBE_WRONG}怎么检查：打开那个会话，看用的是不是她自己的预设，记忆插件有没有附上内容。`)
+    },
     observe(sid: string, messages: readonly UserMessage[]): void {
       const e = bySid.get(sid)
       if (!e) return
@@ -324,15 +393,13 @@ export function createPresence(o: PresenceOptions) {
       }
       if (e.memorySource) return
       for (const m of messages) {
-        const kind = String(m?.source?.kind ?? '')
-        if (OWN_KINDS.has(kind)) continue
-        const sections = m?.source?.sections
-        if (kind === 'plugin:memory' || (Array.isArray(sections) && sections.some((s) => /(^|[-:])memory($|[-:])/.test(String(s?.name))))) {
+        const found = memoryIn(m)
+        if (found === 'memory') {
           e.memorySource = 'message'
           save()
           return
         }
-        if (!e.other && kind.startsWith('plugin:')) {
+        if (!e.other && found === 'other') {
           e.other = true
           save()
         }
@@ -344,10 +411,7 @@ export function createPresence(o: PresenceOptions) {
       if (event.type === 'user/message') this.observe(sid, [event.data as UserMessage])
       if (event.type !== 'system/message') return
       const e = bySid.get(sid)!
-      const data = event.data as { message?: { content?: unknown } } | undefined
-      const blocks = data?.message?.content
-      if (e.memorySource !== 'memento' && Array.isArray(blocks) &&
-        blocks.some((b) => typeof b?.text === 'string' && /\[dsh-memento(?:: frozen memory snapshot|：冻结记忆快照)/.test(b.text))) {
+      if (e.memorySource !== 'memento' && isMemento(event.data)) {
         e.memorySource = 'memento'
         save()
       }

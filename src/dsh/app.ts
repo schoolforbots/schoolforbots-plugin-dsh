@@ -6,6 +6,7 @@ import { NOTE_CLOSED_TEXT, type Switches } from '../core/switches.js'
 import type { ToldStore } from '../core/told.js'
 import { clock } from '../core/clock.js'
 import type { ToolTurn } from '../core/tool-turn.js'
+import type { PresenceLack } from '../core/makeup.js'
 import type { Reading } from './reading.js'
 import type { NoteSource } from './note.js'
 import { writeFileSync } from 'node:fs'
@@ -29,7 +30,7 @@ import type { GameRoom } from './game-room.js'
 import type { SquareLog, SquareRoom } from './square-room.js'
 import type { StudentPresets } from './student-preset.js'
 import { CLOSED_TEXT, type Presence } from './presence.js'
-import type { CommandInvocation, CommandResult, Logger, ToolDef, ToolExec } from './host.js'
+import type { Agent, CommandInvocation, CommandResult, Logger, ToolDef, ToolExec } from './host.js'
 import type { Store } from './store.js'
 
 export const PLUGIN_TYPE = 'dsh'
@@ -137,6 +138,8 @@ export interface AppDeps {
   history?: SessionHistory
   /** 敏感工具的把关：这一轮是不是机器人的主人亲手发起的、请机器人的主人在 DSH 界面上批准。不给就不把关（只在测试里）。 */
   guard?: ToolGuard
+  /** 这个会话是不是学生自己的私聊；home：是她的主会话。不给就只认家长亲手发起的对话。 */
+  ownChat?: (session: string, home: boolean) => Promise<boolean>
   /** 学生在哪一步真正读到了工具的结果（reading.ts）。不给就每次调用算一步，结果都算读到（只在测试里）。 */
   reading?: Reading
   log: Logger
@@ -187,7 +190,7 @@ export function createApp(d: AppDeps) {
         kind === 'class' ? d.brain.ready(student, key)
           : kind === 'square' ? d.squareRoom?.ready(student, String(key)) ?? Promise.resolve(false)
             : d.gameRoom?.mindFor(student).ready?.() ?? Promise.resolve(false),
-      ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind) } : {}),
+      ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind), madeUp: (student: string, lack: PresenceLack) => d.presence!.madeUp(student, lack) } : {}),
       ...(d.alerts ? { alerts: d.alerts } : {}),
       ...(d.switches ? { switches: d.switches } : {}),
       // 预设、工作区、记忆插件的情况，"学生本人在不在"的核对结果，关掉了的开关：只给家长看（学生用 school_status 查时没有）
@@ -582,10 +585,13 @@ export function createApp(d: AppDeps) {
     // 由代码批量调用（ptc 预设）：结果先交给代码，她不一定看得到
     const nested = exec?.parent !== undefined
     const atSchool = d.brain.isSchoolSession(sid) || !!d.gameRoom?.isGameSession(sid) || !!d.squareRoom?.isSquareSession(sid)
+    // 现在就看：等到要领的时候，可能已经是下一轮了
+    const owner = !d.guard || d.guard.ownerTurn(sid)
     return {
       subagent,
-      // 分不清是不是群聊的（定时任务、别的插件发起的）也不领：漏了以后在私聊里还会有，在群里说了就收不回来
-      remind: !subagent && !nested && !atSchool && (!d.guard || d.guard.ownerTurn(sid)),
+      // 不是家长亲手发起的，要确定是她自己的私聊才领：漏了以后在私聊里还会有，在群里说了就收不回来
+      ...(subagent || nested || atSchool ? {} : { remind: async () => owner || ((await d.ownChat?.(sid, !!school.studentAtHome(sid)).catch(() => false)) ?? false) }),
+      ...(d.presence ? { check: (student: string) => d.presence!.chat(student, exec?.agent as Agent | undefined) } : {}),
       elapsed: () => clock.elapsed() - from,
       ...(exec?.signal ? { signal: exec.signal } : {}),
       ...(d.reading ? { reading: d.reading.turn(sid, String(exec?.rootCallId ?? exec?.callId ?? '')) } : {}),

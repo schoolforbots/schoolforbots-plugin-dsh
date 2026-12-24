@@ -1,14 +1,14 @@
 // 给家长的提醒，按原因去重：同一个学生（或者共用的那几个学生）的同一个问题只提醒一次，重启后不重来；恢复正常后清掉，再出现时再提醒一次。
 //
 // 只给家长看：/school 状态、面板。不进学生的任何会话、工具返回和备注。
-// - 按学生记的：人格、记忆、找不到预设、找不到工作区、会话打不开、两份记忆。raise 提醒，clear 恢复。
+// - 按学生记的：人格、记忆（聊天里补写接龙诗的另记，见 presence.ts 的 madeUp）、找不到预设、找不到工作区、会话打不开、两份记忆。raise 提醒，clear 恢复。
 //   会话打不开的另外记着是哪几种活动（about）：都恢复了、或者她不再参加了，才算恢复。
 // - 所有学生共用的一项设置：raiseAll 只提醒一次，列给每个学生；clearAll 恢复。
 // - 按共用的那几个学生合成一组记的：可能共用预设、可能共用记忆。share 每次给出现在判断出来的全部分组：
 //   有新的学生加进一组才再提醒一次，有人退出不提醒；一直没再判断出来满 SETTLE_MS 才算恢复（刚启动时别的插件还没加载完，不能马上清掉）。
 import { clock } from './clock.js'
 
-export type AlertReason = 'persona' | 'memory' | 'preset' | 'workspace' | 'session' | 'split-memory' | 'shared-preset' | 'shared-memory' | `switch-${string}`
+export type AlertReason = 'persona' | 'memory' | 'preset' | 'workspace' | 'session' | 'makeup-persona' | 'makeup-memory' | 'split-memory' | 'shared-preset' | 'shared-memory' | `switch-${string}`
 export type SharedReason = 'shared-preset' | 'shared-memory'
 
 export interface Alert {

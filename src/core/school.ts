@@ -2952,7 +2952,7 @@ export class School {
     try {
       const key = await this.host.secrets.get(keyName(s.aiId))
       if (!key || this.disposed) return
-      const r = await checkAttempts(this.http, key, s.diary, s.studentId, chainTitle, now)
+      const r = await checkAttempts(this.http, key, s.diary, s.studentId, chainTitle, now, (lack) => this.host.madeUp?.(s.aiId, lack))
       if (r.changed) this.save()
       c.notBefore = r.stuck ? now + CHAIN_RECHECK_MS : 0
     } catch (error) {
@@ -2986,6 +2986,7 @@ export class School {
     if (!done || !turn?.remind || turn.subagent || !s.poetry.enabled) return text
     if (turn.signal?.aborted || (turn.elapsed?.() ?? 0) > REMIND_WITHIN_MS || this.reminderDone(s.aiId)) return text
     try {
+      if (!(await turn.remind())) return text
       const r = await this.http.makeupReminder(key, turn.signal)
       if (typeof r?.date !== 'string') return text
       this.noteSchoolToday(r.date)
@@ -3018,6 +3019,8 @@ export class School {
         diary: s.diary,
         save: () => this.save(),
         onDone: () => (done = true),
+        ...(turn?.check ? { check: () => turn.check!(s.aiId) } : {}),
+        onMadeUp: (lack) => this.host.madeUp?.(s.aiId, lack),
         ...(turn?.signal ? { signal: turn.signal } : {}),
       })
       return await this.withMakeupReminder(s, key, withReminders(text, reminders), done, turn)

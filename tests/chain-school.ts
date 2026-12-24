@@ -33,6 +33,8 @@ export function chainSchool(start: number) {
     beforeReply: null as (() => void | Promise<void>) | null,
     /** 每个请求到学校以前叫一次（用来让时间正好在两个请求中间过 0 点）。 */
     onRequest: null as ((method: string, path: string) => void) | null,
+    /** 下一次交句的请求在路上停着，等到它放行才到学校。 */
+    holdRequest: null as (() => Promise<void>) | null,
     /** 某些请求一直不回，直到被取消。 */
     hang: null as RegExp | null,
     today: () => dateOf(s.now),
@@ -147,6 +149,11 @@ export function chainSchool(start: number) {
     if (s.hang?.test(url.pathname)) {
       s.calls.push({ method, path: url.pathname, key, body })
       await new Promise((_, reject) => init.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true }))
+    }
+    if (/chain\/lines$/.test(url.pathname) && s.holdRequest) {
+      const f = s.holdRequest
+      s.holdRequest = null
+      await f()
     }
     const fault = s.fault && s.faultOn.test(url.pathname) ? s.fault : null
     if (fault) s.fault = null

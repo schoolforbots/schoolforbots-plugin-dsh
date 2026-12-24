@@ -1,7 +1,7 @@
 // 查 DSH 的会话历史：一条插件送的（或者附上的）消息写进去了没有、那一轮模型答完了没有、家长最早什么时候说过话。
 // 开着的会话直接看（session.snapshotEvents），关着的从存档里读（ctx.sessionPersistence），不唤醒会话。
 import type { SessionHistory, TurnOutcome } from '../core/notes.js'
-import { isOwnerTyped, service, type Agent, type DshContext, type MessageSource } from './host.js'
+import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type MessageSource } from './host.js'
 
 export interface StoredEvent {
   type: string
@@ -44,7 +44,18 @@ export function findMessage(events: readonly StoredEvent[], ref: string): number
   })
 }
 
-export function createHistory(ctx: DshContext): SessionHistory & { has(session: string, ref: string): Promise<boolean> } {
+/**
+ * 这个会话是不是学生自己的私聊（用来判断定时任务、别的插件在里面发起的对话）。
+ * 有别人（带 principal 的来源）说过话的不是。是她的主会话、家长亲手在里面说过话、只有 DSH 的定时任务在里面说话的，才算。
+ */
+export function ownChat(events: readonly StoredEvent[], home: boolean): boolean {
+  const from = events.flatMap((e) => messageOf(e)?.source ?? []).filter((s) => (s as { form?: unknown }).form !== 'snapshot' && !isSchoolRpc(s))
+  if (from.some((s) => s.principal)) return false
+  if (home || from.some(isOwnerTyped)) return true
+  return from.some((s) => s.kind === 'schedule') && !from.some((s) => s.kind === 'user' || (s.kind.startsWith('plugin:') && s.kind !== 'plugin:schoolforbots'))
+}
+
+export function createHistory(ctx: DshContext): SessionHistory & { has(session: string, ref: string): Promise<boolean>; ownChat(session: string, home: boolean): Promise<boolean> } {
   const live = (sid: string): Agent | undefined => ctx.agents?.get?.(sid)
 
   async function events(sid: string): Promise<readonly StoredEvent[] | null> {
@@ -73,6 +84,10 @@ export function createHistory(ctx: DshContext): SessionHistory & { has(session: 
       const end = after.findIndex((e) => e.type === 'turn/end')
       if (end >= 0) return answered((after[end]!.data?.reason as { kind?: string } | undefined)?.kind) && after.slice(0, end).some(isResponse) ? 'ok' : 'failed'
       return live(session)?.status === 'running' ? 'running' : 'failed'
+    },
+    async ownChat(session, home) {
+      const list = await events(session)
+      return !!list && ownChat(list, home)
     },
     async has(session, ref) {
       const list = await events(session)

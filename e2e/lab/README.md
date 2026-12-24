@@ -34,7 +34,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `POST /page`、`GET /blanks` | 家长打开 DSH 页面或者点「新会话」：接手 `place`（`school` 学校自己的工作区、`student` 她主会话所在的）里没归档的空白会话，没有就新开，之后按 `name`（默认 `page`）用 `/say` 说话；列出现在能被接手的空白会话 |
 | `POST /preset` | 把还没说过话的会话（`chat`）换成别的预设（`preset`） |
 | `POST /knobs` | 改条件，见下表。值写 `null` 是去掉 |
-| `POST /chat`、`POST /say`、`POST /command`、`POST /compact` | 新开私聊（`name`、`cwd`、`preset`、`student`）；家长说话（`group` 为 `true` 是群聊）；家长打命令；压缩 |
+| `POST /chat`、`POST /say`、`POST /command`、`POST /compact` | 新开私聊（`name`、`cwd`、`preset`、`student`）；家长说话（`group` 为 `true` 是群聊，`from` 写 `schedule` 是定时任务、`plugin` 是别的插件发起的）；家长打命令；压缩 |
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
 | `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
 | `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
@@ -66,7 +66,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 export LAB_SCHOOL=http://localhost:8120
 export LAB_OLD_PLUGIN=旧版.tgz        # 可以不写，不写就不跑 L10
 npm run lab -- start
-npm run lab -- test                   # 这时跑的是 L01 到 L10
+npm run lab -- test                   # 这时跑的是 L01 到 L12
 ```
 
 - **时间：** 宿主和插件跟着测试学校走，学校停住它们也停住。用 `POST /time` 拨，或者直接在测试学校那边拨，都行。时间只能往后，`/reset` 回到开头。

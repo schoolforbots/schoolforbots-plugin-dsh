@@ -323,6 +323,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     ownPresets: () => PLUGIN_PRESETS,
     // 看记下的：拿她自己预设里的人设去找，这次实际用的是默认预设也照样拿她的找
     studentPreset: (student) => presets.resolve(student)?.preset ?? null,
+    borrowed: (student) => presets.clashing(student),
     notify: tellParent,
     alerts,
     nameOf: (student) => nameFor(student)?.display ?? student,
@@ -518,7 +519,8 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const reading = createReading()
   ctx.on('session/event', (session: { id?: string } | undefined, event: { type?: string; data?: unknown } | undefined) => reading.onSessionEvent(session, event))
   let toldReset = false
-  app = createApp({ told: createToldStore(store.dir, log, () => (toldReset = true)), history: createHistory(ctx), config, store, secrets, brain, presets, presence, alerts, switches, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, reading, log, version: VERSION })
+  const history = createHistory(ctx)
+  app = createApp({ told: createToldStore(store.dir, log, () => (toldReset = true)), history, ownChat: history.ownChat, config, store, secrets, brain, presets, presence, alerts, switches, where, classToolsNote, gameRoom, squareRoom, squareLog, clubLog, diaryLog, replays, replayViewer, guard, reading, log, version: VERSION })
   const school = app
   if (toldReset) for (const s of store.state.students) school.school.parentNotice(s.aiId, '告知记录的文件坏了，已经改名留着、从空的开始记：她可能会在聊天里再听到一次最近几天在学校的事')
   if (alertsReset) for (const s of store.state.students) school.school.parentNotice(s.aiId, '提醒记录的文件坏了，已经改名留着、从空的开始记：还没解决的问题会再提醒一次')

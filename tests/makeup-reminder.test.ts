@@ -37,7 +37,7 @@ describe('the makeup reminder', () => {
     d.strangers.delete('main')
     const before = d.school.calls.length
     const text = await d.chain('main', { action: 'write', index: 1, text: '推窗又见满天星' })
-    expect(d.school.calls.slice(before).map((c) => c.path.split('/').at(-1))).toEqual(['chain', 'lines', 'makeup-reminder'])
+    expect(d.school.calls.slice(before).map((c) => c.path.split('/').at(-1))).toEqual(['chain', 'poems', 'lines', 'makeup-reminder'])
     expect(text).toContain('交上了')
     expect(reminded(text)).toBe(1)
   })
@@ -85,6 +85,48 @@ describe('the makeup reminder', () => {
     expect(d.school.claims()).toBe(0)
     // 之后在自己的私聊里照样收得到
     d.student.poetry.enabled = true
+    expect(reminded(await d.play('main', walls))).toBe(1)
+  })
+
+  const walls = { club: 'wall', action: 'walls' }
+  const schedule = { kind: 'schedule' }
+  const plugin = { kind: 'plugin:proactive-chat' }
+  const guest = { kind: 'user', plugin: 'relay', principal: { id: 'group-member' } }
+  it.each([
+    ['a scheduled task in a chat the owner has talked in', schedule, true],
+    ['another plugin in a chat the owner has talked in', plugin, true],
+    ['another plugin that speaks as a user, in a chat the owner has talked in', { kind: 'user', plugin: 'proactive-chat' }, true],
+    ['a scheduled task in a chat of its own', schedule, false],
+  ])('comes in her own chat when the turn was started by %s', async (_, source, owner) => {
+    d = await chainDesk()
+    if (owner) d.turn('chat', { kind: 'user', rpcId: 'r1' })
+    d.turn('chat', source)
+    d.strangers.add('chat')
+    expect(reminded(await d.play('chat', walls))).toBe(1)
+    // 算提醒过：换到家长亲手发起的对话里也不再说
+    expect(reminded(await d.play('main', walls))).toBe(0)
+  })
+
+  it('comes in her main chat when another plugin started the turn, before the owner has said anything there', async () => {
+    d = await chainDesk()
+    d.student.binding.home = 'home'
+    d.turn('home', plugin)
+    d.strangers.add('home')
+    expect(reminded(await d.play('home', walls))).toBe(1)
+  })
+
+  it.each([
+    ['only group members have talked in', [guest]],
+    ['a relay plugin has talked in, never the owner', [plugin]],
+    ['a group member and the owner have both talked in, when a scheduled task starts the turn', [{ kind: 'user', rpcId: 'r1' }, guest, schedule]],
+    ['a scheduled task shares with a relay plugin', [plugin, schedule]],
+    ['has no history to read', []],
+  ])('is not asked for in a chat that %s', async (_, sources) => {
+    d = await chainDesk()
+    for (const s of sources) d.turn('group', s)
+    d.strangers.add('group')
+    expect(reminded(await d.play('group', walls))).toBe(0)
+    expect(d.school.claims()).toBe(0)
     expect(reminded(await d.play('main', walls))).toBe(1)
   })
 

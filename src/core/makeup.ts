@@ -4,6 +4,12 @@
 import type { ChainLine, ChainState, PoetryHttp, PoetryPoem } from './poetry.js'
 import { keepRecent } from './square-diary.js'
 
+/** 交句的那一轮有没有带上她本人的人格和记忆：核对不到或查不出的那一样，写为什么（给家长看）。都核对到了是空的。 */
+export interface PresenceLack {
+  persona?: string
+  memory?: string
+}
+
 /** 交出去的一句，还没有学校的准信。 */
 export interface ChainAttempt {
   /** 诗的编号；新开一首时还没有，是 null。 */
@@ -15,6 +21,8 @@ export interface ChainAttempt {
   /** 哪个会话交的。 */
   sid: string
   at: number
+  /** 交的那一轮核对的结果；没核对是空的。后来才查清是补写的，照它提醒家长。 */
+  lack?: PresenceLack
 }
 
 /** 补写成功的一句。 */
@@ -81,23 +89,30 @@ const ofLine = (poem: Pick<PoetryPoem, 'id' | 'date'>, index: number) => (a: Cha
 
 /**
  * 确定写成了的一句：是补写的就记成一条经历，再删掉这一句的全部待确认。
- * fresh：学校说就是这一次写成的，来源就是 sid，以前认的不同也改过来。
+ * fresh：学校说就是这一次写成的，来源就是 sid，以前认的不同也改过来；给的是这一次的待确认。
  * 不是这一次写成的：记过的来源不变；没记过的，来源是文字相同的提交里最早的那次（sid 这一次也算，排在最后）。
+ * 返回写成补写的那一轮核对的结果；不是补写、早就记过、没核对过是 null。
  */
-export function settleWritten(d: MakeupDiary, poem: PoetryPoem, line: ChainLine, title: string, sid: string | null, fresh: boolean, now: number): void {
+export function settleWritten(d: MakeupDiary, poem: PoetryPoem, line: ChainLine, title: string, sid: string | null, fresh: ChainAttempt | null, now: number): PresenceLack | null {
   const mine = ofLine(poem, line.index)
+  let lack: PresenceLack | null = null
   if (line.madeUpOn) {
     const old = d.makeups?.find((m) => m.poemId === poem.id && m.index === line.index)
     if (old) {
-      if (fresh && sid !== null) old.sid = sid
+      if (fresh) {
+        old.sid = fresh.sid
+        lack = fresh.lack ?? null
+      }
     } else {
       const first = (d.chainAttempts ?? []).filter((a) => mine(a) && bareText(a.text) === bareText(line.text)).sort((a, b) => a.at - b.at)[0]
       const writtenAt = Date.parse(line.writtenAt)
-      const record: MakeupRecord = { poemId: poem.id, index: line.index, text: line.text, date: poem.date, title, madeUpOn: line.madeUpOn, writtenAt: Number.isFinite(writtenAt) ? writtenAt : now, sid: (fresh ? sid : (first?.sid ?? sid)) ?? '' }
+      const record: MakeupRecord = { poemId: poem.id, index: line.index, text: line.text, date: poem.date, title, madeUpOn: line.madeUpOn, writtenAt: Number.isFinite(writtenAt) ? writtenAt : now, sid: (fresh ?? first)?.sid ?? sid ?? '' }
+      lack = (fresh ?? first)?.lack ?? null
       d.makeups = keepRecent([record, ...(d.makeups ?? [])], KEEP_MAKEUPS, (m) => m.writtenAt, now)
     }
   }
   dropAttempts(d, mine)
+  return lack
 }
 
 /** 去学校查这一句可能在的诗；查不通是 null，读到了但没有是空的。 */
@@ -122,8 +137,8 @@ async function poemsOf(http: PoetryHttp, key: string, a: ChainAttempt): Promise<
   return [...page.poems.filter(isPoem), ...(open ? [open] : [])]
 }
 
-/** 等满 1 分钟的待确认去学校查一遍。返回存档变了没有、还有没有查不通的。 */
-export async function checkAttempts(http: PoetryHttp, key: string, d: MakeupDiary, me: number | null, titleOf: (p: PoetryPoem) => string, now: number): Promise<{ changed: boolean; stuck: boolean }> {
+/** 等满 1 分钟的待确认去学校查一遍。返回存档变了没有、还有没有查不通的。查清是补写的，把交的那一轮核对的结果交给 onMadeUp。 */
+export async function checkAttempts(http: PoetryHttp, key: string, d: MakeupDiary, me: number | null, titleOf: (p: PoetryPoem) => string, now: number, onMadeUp?: (lack: PresenceLack) => void): Promise<{ changed: boolean; stuck: boolean }> {
   const due = dueAttempts(d, now)
   let changed = false
   let stuck = false
@@ -147,8 +162,10 @@ export async function checkAttempts(http: PoetryHttp, key: string, d: MakeupDiar
     }
     changed = true
     const hit = poems.flatMap((p) => left.flatMap((x) => { const line = writtenLine(p, x.index, x.text, me); return line ? [{ p, line }] : [] }))[0]
-    if (hit) settleWritten(d, hit.p, hit.line, titleOf(hit.p), null, false, now)
-    else dropAttempts(d, (x) => left.includes(x))
+    if (hit) {
+      const lack = settleWritten(d, hit.p, hit.line, titleOf(hit.p), null, null, now)
+      if (lack) onMadeUp?.(lack)
+    } else dropAttempts(d, (x) => left.includes(x))
   }
   return { changed, stuck }
 }

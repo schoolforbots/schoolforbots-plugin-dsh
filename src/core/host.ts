@@ -10,6 +10,7 @@
 import type { Alerts } from './alerts.js'
 import type { Switches } from './switches.js'
 import type { GameMind } from './game-mind.js'
+import type { PresenceLack } from './makeup.js'
 import type { SessionHistory } from './notes.js'
 import type { SquareChatRecord, SquareMind } from './square-chat.js'
 import type { ThinkRequest } from './classroom.js'
@@ -54,6 +55,8 @@ export interface SchoolHost {
    * key 是这一次活动的编号：上课是这节课开始的时刻，广场是这一次活动第一次进去之前的时刻（断线重进还是同一个）。不提供就当能打开。
    */
   ready?(student: string, kind: 'class' | 'club' | 'square', key: number): Promise<boolean>
+  /** 确定她在聊天里补写成了一句接龙诗：lack 是那一轮核对不到的（空的是都核对到了），宿主按它提醒家长。不提供就不提醒。 */
+  madeUp?(student: string, lack: PresenceLack): void
   /** 一次活动结束了（下课、离开社团、离开广场）：宿主可以给这次活动的核对下结论。 */
   over?(student: string, kind: 'class' | 'club' | 'square'): void
   /** 宿主核对的"学生本人在不在"（每种会话最近的一个），放进面板。info 是放在最前面的几行说明。不提供就没有。 */
