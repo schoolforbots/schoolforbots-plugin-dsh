@@ -899,6 +899,80 @@ export const cases = [
       unseen(c, rows)
     },
   },
+  ...['class', 'club', 'square'].map((kind) => ({
+    id: `A13-用不了-${FIRST[kind].text}`,
+    title: `${FIRST[kind].text}：甲记下的预设用不了，用的默认预设正好是乙的：「找不到预设」「可能共用预设」各提醒 1 次，重启不重复，修好清掉，再坏再提醒`,
+    async run(c) {
+      const s = steps(c)
+      const other = kind === 'class' ? 'square' : 'class'
+      await c.reset({ students: ['A', 'B'], presets: { B: 'lab-default' }, config: { square: false, clubGamesPerDay: 0 }, overrides: kind === 'club' ? { A: CLUB } : {}, knobs: { badPresets: ['lab-a'] } })
+      // 甲去一次，在新开的会话里说过话：返回这个会话用的预设
+      let [lessons, games] = [0, 0]
+      const go = async (activity) => {
+        const spoke = async () => presetsOf(await c.get('/records'), activity)
+        const before = (await spoke()).length
+        if (activity === 'club') {
+          // 今天多打一局；重载插件，让它马上看到新的日子
+          await c.post('/config', { clubGamesPerDay: ++games })
+          await c.post('/reload', {})
+          await s.games(games, 60_000)
+        } else {
+          const came = async () => (await s.actions(activity, 'enter')).filter((x) => x.student === 'A').length
+          const n = await came()
+          // 广场平时关着，要去的时候才开
+          if (activity === 'square') {
+            await c.post('/config', { square: true })
+            await c.post('/reload', {})
+          }
+          if (activity === 'class') await c.post('/school/lesson', { title: `第${++lessons}课` })
+          await c.until(`甲去${FIRST[activity].text}`, async () => (await came()) > n, 60_000)
+          if (activity === 'class') await s.lesson(lessons)
+          for (let i = 0; i < 6 && activity === 'square' && (await spoke()).length === before; i++) {
+            await c.until('在广场上', async () => (await c.get('/school')).connected.square.includes(11), 60_000)
+            await c.post('/school/invite', { to: 11, from: MATES[0] })
+            await c.sleep(2_500)
+          }
+          // 离开广场：下一次再来是新的一次
+          if (activity === 'square') {
+            for (const x of (await c.get('/school')).conversations) await c.post('/school/end', { conversationId: x.conversationId })
+            await c.post('/config', { square: false })
+          }
+        }
+        return (await c.until('她在新的会话里说过话', async () => {
+          const all = await spoke()
+          return all.length > before && all
+        }, 30_000)).at(-1)
+      }
+      const sent = async (times, what) => {
+        // 乙自己的预设就是 DSH 默认的，测试环境没给它记忆：只有她一个人的提醒和这里无关
+        const list = notices(await c.get('/records'), REASONS).filter((x) => String(x.students) !== 'B')
+        const of = (reason) => list.filter((x) => x.reason === reason)
+        c.ok(list.length === 2 * times && of('preset').length === times && of('shared-preset').length === times, `${what}：两种各 ${times} 次，没有别的`, list)
+        c.ok(of('preset').every((x) => String(x.students) === 'A' && x.text.includes('lab-a')) && of('shared-preset').every((x) => x.students.length === 2 && x.text.includes('lab-default')), `${what}：写明是谁、哪个预设`, list)
+      }
+      c.ok((await go(kind)) === 'lab-default', '甲用的是默认预设')
+      await sent(1, '第一次')
+      const status = await command(c, '@小甲 status')
+      c.ok(/DSH 默认的「lab-default」。她自己的「lab-a」.*用不了/.test(status), '状态写实际用的，标明原来的用不了', status)
+      await c.post('/restart', { kill: true })
+      await c.sleep(3_000)
+      await sent(1, '重启以后')
+      await c.post('/time', { days: 1 })
+      c.ok((await go(kind)) === 'lab-default', '第二天还是默认预设')
+      await sent(1, '第二天又去一次')
+      // 修好：下一次活动换一种，也能清掉
+      await c.post('/knobs', { badPresets: null })
+      c.ok((await go(other)) === 'lab-a', `修好以后去${FIRST[other].text}，用回她自己的预设`)
+      await c.post('/time', { minutes: 2 })
+      await c.until('两种提醒都清掉', async () => !/可能共用预设|用不了/.test(await command(c, '@小甲 status')), 30_000)
+      await sent(1, '修好以后')
+      await c.post('/knobs', { badPresets: ['lab-a'] })
+      await c.post('/time', { days: 1 })
+      c.ok((await go(kind)) === 'lab-default', '又坏了：又用默认预设')
+      await sent(2, '又坏了')
+      unseen(c, await c.get('/records'))
+    },
+  })),
   {
     id: 'A14',
     title: '没核对出本人的会话里，查询和课外活动照常；没指定的会话先不执行',
