@@ -175,11 +175,13 @@ export function createPresence(o: PresenceOptions) {
   /**
    * 记下一种会话最近的一个。同一个会话又来一次活动：重新看这一次；快照型的记忆一直在会话里，照算。
    * 插件重启前没结束的那一次（结束了的，School 在重新开会话之前就收过尾）：接着算同一次，前面看到的都留着，不提前下结论。
+   * 重启前的、没记她想过的（0.13.0 都没记）：是按那时用的预设核对的，不拿来下结论。
    */
   function put(e: Entry): void {
     const mine = latest.get(e.student) ?? new Map<PresenceKind, Entry>()
     const old = mine.get(e.kind)
-    if (old && revived.delete(old) && e.kind !== 'main' && !old.over && old.stepped) {
+    const back = !!old && revived.delete(old)
+    if (old && back && e.kind !== 'main' && !old.over && old.stepped) {
       bySid.delete(old.sid)
       e.stepped = true
       if (old.memorySource) e.memorySource = old.memorySource
@@ -187,7 +189,7 @@ export function createPresence(o: PresenceOptions) {
       const before = old.before ?? (old.sid === e.sid ? undefined : { real: old.check.real, ...(old.excuse ? { excuse: old.excuse } : {}) })
       if (before) e.before = before
     } else if (old) {
-      if (e.kind !== 'main') finish(old)
+      if (e.kind !== 'main' && (old.stepped || !back)) finish(old)
       if (old.sid === e.sid && old.memorySource === 'memento') e.memorySource = 'memento'
       bySid.delete(old.sid)
       again.delete(old.sid)
@@ -253,7 +255,8 @@ export function createPresence(o: PresenceOptions) {
     /** 这个学生的一次活动结束了。 */
     over(student: string, kind: SessionKind): void {
       const e = latest.get(student)?.get(kind)
-      if (e) finish(e)
+      // 重启前的、没记她想过的：见 put
+      if (e && (e.stepped || !revived.has(e))) finish(e)
     },
     /** 家长在她的主会话里说话了：核对这个会话（结果只显示，不提醒）。 */
     async main(student: string, sid: string, agent: Agent | undefined, borrowed: boolean): Promise<void> {

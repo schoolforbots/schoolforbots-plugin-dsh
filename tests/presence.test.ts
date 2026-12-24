@@ -1,5 +1,5 @@
 // 核对学生本人的结果算在哪一次活动头上：插件在活动中途重载、换了新会话时，她没在新会话里说过话，就按她真正想过的那个会话算。
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -84,5 +84,22 @@ describe('a session that changed because the plugin reloaded during an activity'
     p.over('ai1', 'club')
     expect(alerts.isOpen('memory', 'ai1')).toBe(true)
     expect(sent).toHaveLength(1)
+  })
+
+  it.each(['a new session', 'the end of the activity'] as const)('does not take the notice back over a result from before an update that did not say whether she spoke: %s', async (how) => {
+    // 0.13.0 按别的学生的预设核对成「在」
+    const file = join(dir, 'presence.json')
+    await open(start(), 'p-xiaoyu')
+    const saved = JSON.parse(readFileSync(file, 'utf8')) as { entries: { check: { real: string } }[] }
+    expect(saved.entries.map((e) => e.check.real)).toEqual(['yes'])
+    alerts.raise('persona', 'ai1', '没有核对到人格')
+    const p = start()
+    if (how === 'a new session') await open(p, 'standard', 'default')
+    else p.over('ai1', 'club')
+    expect(alerts.isOpen('persona', 'ai1')).toBe(true)
+    // 这个版本里核对到了：照样恢复
+    p.observe(await open(p, 'p-xiaoyu'), [memory])
+    p.over('ai1', 'club')
+    expect(alerts.isOpen('persona', 'ai1')).toBe(false)
   })
 })
