@@ -23,6 +23,8 @@ export interface SessionHeader {
   id?: string
   cwd?: string
   isSeeded?: boolean
+  /** 会话是怎么来的：子智能体的会话是 'subagent'。 */
+  origin?: string
 }
 
 export interface Session {
@@ -103,7 +105,16 @@ export interface ToolDef {
   output: { schema: Record<string, unknown>; render: (args: unknown, value: unknown) => TextBlock[] }
   timeoutMs?: number
   isConcurrencySafe?: () => boolean
-  execute(args: unknown, exec: { agent?: Agent; callId?: string; signal?: AbortSignal }): Promise<unknown>
+  execute(args: unknown, exec: ToolExec): Promise<unknown>
+}
+
+/** 一次工具调用。parent：由别的工具调的（比如 ptc 预设里由代码批量调用）；rootCallId 是最外层那次调用的编号。 */
+export interface ToolExec {
+  agent?: Agent
+  callId?: string
+  rootCallId?: string
+  parent?: unknown
+  signal?: AbortSignal
 }
 
 /** 工具的按步启用条件：返回 false 时这一步的模型看不到、也调不了这个工具。 */

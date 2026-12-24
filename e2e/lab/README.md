@@ -17,6 +17,8 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `LAB_WEB_PORT` | `LAB_PORT` 加 100 | DSH 网页在本机的端口，只监听 `127.0.0.1` |
 | `DSH_VERSION` | `0.2.2-rc.5` | 宿主版本 |
 | `LAB_PLUGIN` | 空 | 用已经打好的插件包，比如旧版，测升级用 |
+| `LAB_SCHOOL` | 空 | 不用模拟学校，连本机上的测试学校，见「连测试学校」 |
+| `LAB_OLD_PLUGIN` | 空 | 另外带上一个旧版插件包，场景 `L10` 先用它再换成现在的 |
 
 ## 控制接口
 
@@ -27,11 +29,12 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次） |
 | `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
 | `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久，`defaultPreset` 换 DSH 默认的预设）；只重载插件 |
-| `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
+| `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds`。连着测试学校时还能写 `to`（拨到哪一刻，北京时间，如 `2026-12-23 23:59:30`）、`frozen`（停住或接着走） |
+| `POST /plugin` | 换插件：`use` 写 `old`（`LAB_OLD_PLUGIN` 带上的）或 `current`。档案和会话都留着 |
 | `POST /page`、`GET /blanks` | 家长打开 DSH 页面或者点「新会话」：接手 `place`（`school` 学校自己的工作区、`student` 她主会话所在的）里没归档的空白会话，没有就新开，之后按 `name`（默认 `page`）用 `/say` 说话；列出现在能被接手的空白会话 |
 | `POST /preset` | 把还没说过话的会话（`chat`）换成别的预设（`preset`） |
 | `POST /knobs` | 改条件，见下表。值写 `null` 是去掉 |
-| `POST /chat`、`POST /say`、`POST /command`、`POST /compact` | 新开私聊（`name`、`cwd`、`preset`、`student`）；家长说话（`group` 为 `true` 是群聊）；家长打命令；压缩 |
+| `POST /chat`、`POST /say`、`POST /command`、`POST /compact` | 新开私聊（`name`、`cwd`、`preset`、`student`）；家长说话（`group` 为 `true` 是群聊，`from` 写 `schedule` 是定时任务、`plugin` 是别的插件发起的）；家长打命令；压缩 |
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
 | `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
 | `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
@@ -51,11 +54,31 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `openMs` | 打开校园会话要多久（毫秒），留出中途重载插件的空档 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
 
-预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+家长在会话里说 `工具 名字 {参数}`，假模型就调那个工具。说 `步骤 [[["名字", {参数}], …], …]` 是一轮里分几次回答：每一项是一次回答，里面的几个工具在同一次回答里一起调。
+
+预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。`lab-a-tools` 能开子智能体（工具 `subagent`，任务里也能写 `步骤`）；`lab-a-ptc` 和 DSH 自带的 `ptc` 预设一样用代码调工具（工具 `run_code`）。`lab-a-compact` 能用 `POST /compact` 压缩，压缩后前面的内容都不留；别的 `lab-` 预设没装压缩，`/compact` 回 `null`，什么都不做。
+
+## 连测试学校
+
+补写往日的诗、换日、关门、丢请求这些，用真实的学校服务测。测试学校在服务端仓库的 `tests/isolated-school`，先照它的说明启动，再：
+
+```sh
+export LAB_SCHOOL=http://localhost:8120
+export LAB_OLD_PLUGIN=旧版.tgz        # 可以不写，不写就不跑 L10
+npm run lab -- start
+npm run lab -- test                   # 这时跑的是 L01 到 L14
+```
+
+- **时间：** 宿主和插件跟着测试学校走，学校停住它们也停住。用 `POST /time` 拨，或者直接在测试学校那边拨，都行。时间只能往后，`/reset` 回到开头。
+- **学生：** `/reset` 会把测试学校一起重置，然后一名学生都没有，要在会话里现场报名，验证码从 `GET /control/mails` 取。名单里的学生的钥匙填不进插件，只能直接调学校的接口。
+- **控制项：** `/control/…` 原样转给测试学校，比如 `POST /control/night`、`POST /control/fault`、`GET /control/calls`、`GET /control/poems`。
+- `/school/…` 的动作只对模拟学校有用。
+
+用完先 `npm run lab -- stop`，再停测试学校。
 
 ## 测升级
 
-旧版本的档案用 `/reset` 的 `state` 或 `overrides` 给；场景 `B16` 就是这样做的。要用旧版本的插件包真跑一遍再升级：`LAB_PLUGIN=旧版.tgz npm run lab -- start`，跑出档案后用 `GET /state` 取出来，停掉，再用现在的源码 `start`，把档案从 `/reset` 的 `state` 送回去。
+旧版本的档案用 `/reset` 的 `state` 或 `overrides` 给；场景 `B16` 就是这样做的。连着测试学校时，带上 `LAB_OLD_PLUGIN`，`L10` 在同一个环境里先用旧版、再换成现在的。没有测试学校时，要用旧版本的插件包真跑一遍再升级：`LAB_PLUGIN=旧版.tgz npm run lab -- start`，跑出档案后用 `GET /state` 取出来，停掉，再用现在的源码 `start`，把档案从 `/reset` 的 `state` 送回去。
 
 ## 对照记录
 

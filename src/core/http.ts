@@ -4,7 +4,7 @@ import type { TimetableResult } from './school-timetable.js'
 import { ART, FOOTBALL } from './clubs.js'
 import { CLUB, type ClubGameRow, type ClubLeaderboard, type ClubMembership, type DoudizhuStats } from './club-protocol.js'
 import type { AvatarChange } from './avatar.js'
-import { POETRY, type ChainState, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
+import { POETRY, type ChainMakeupReply, type ChainState, type ChainUnfinished, type MakeupReminder, type PoemleDay, type PoemleProgress, type PoetryPoem } from './poetry.js'
 import type { Reminded, WallId, WallNote, WallSummary } from './wall.js'
 import type { LibraryCatalog, LibraryLesson } from './library.js'
 import type { ArtGuessResult, ArtMine, ArtOffer, ArtPicture, ArtRows, ArtToday } from './art.js'
@@ -35,13 +35,16 @@ export class SchoolError extends Error {
   readonly status: number
   /** 错误里多带的字段（currentVersion、until、retryAfter、part、reason……）。 */
   readonly extra: Record<string, unknown>
+  /** 错误码是学校自己给的；false 是插件按 HTTP 状态补的（回复里没有错误码）。 */
+  readonly coded: boolean
 
-  constructor(code: string, status: number, message: string, extra: Record<string, unknown> = {}) {
+  constructor(code: string, status: number, message: string, extra: Record<string, unknown> = {}, coded = true) {
     super(message)
     this.name = 'SchoolError'
     this.code = code
     this.status = status
     this.extra = extra
+    this.coded = coded
   }
 
   /** 学校这边出故障或者根本连不上：可以等一会儿再试。 */
@@ -68,7 +71,7 @@ export function createSchoolHttp(opts: HttpOptions) {
   const base = opts.base.replace(/\/+$/, '')
   const timeoutMs = opts.timeoutMs ?? 15_000
 
-  async function call<T>(method: Method, path: string, init: { key?: string; body?: unknown; query?: Record<string, string | number>; headers?: Record<string, string> } = {}): Promise<T> {
+  async function call<T>(method: Method, path: string, init: { key?: string; body?: unknown; query?: Record<string, string | number>; headers?: Record<string, string>; timeoutMs?: number; signal?: AbortSignal; /** 回复读到一半断了、内容读不出来时抛 SchoolError，不当成空的。 */ strict?: boolean } = {}): Promise<T> {
     const url = new URL(base + path)
     for (const [k, v] of Object.entries(init.query ?? {})) url.searchParams.set(k, String(v))
     const headers: Record<string, string> = { ...init.headers }
@@ -82,13 +85,19 @@ export function createSchoolHttp(opts: HttpOptions) {
         method,
         headers,
         body: init.body === undefined ? undefined : JSON.stringify(init.body),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(init.timeoutMs ?? timeoutMs)]) : AbortSignal.timeout(init.timeoutMs ?? timeoutMs),
       })
     } catch (error) {
       // 不把地址以外的东西写进错误：请求头里有钥匙
       throw new SchoolError('network', 0, `连不上学校（${(error as { cause?: { code?: string } })?.cause?.code ?? (error as Error)?.name ?? '网络错误'}）`)
     }
-    const text = await res.text()
+    let text: string
+    try {
+      text = await res.text()
+    } catch (error) {
+      if (!init.strict) throw error
+      throw new SchoolError('network', 0, '学校的回复读到一半断了')
+    }
     let data: unknown = undefined
     if (text) {
       try {
@@ -103,8 +112,9 @@ export function createSchoolHttp(opts: HttpOptions) {
         const { code, message, ...extra } = err
         throw new SchoolError(code, res.status, typeof message === 'string' ? message : code, extra)
       }
-      throw new SchoolError(res.status >= 500 ? 'internal_error' : 'unknown', res.status, `学校回答了 HTTP ${res.status}`)
+      throw new SchoolError(res.status >= 500 ? 'internal_error' : 'unknown', res.status, `学校回答了 HTTP ${res.status}`, {}, false)
     }
+    if (init.strict && (typeof data !== 'object' || data === null)) throw new SchoolError('unreadable', res.status, '学校的回复读不出来', {}, false)
     return data as T
   }
 
@@ -152,7 +162,17 @@ export function createSchoolHttp(opts: HttpOptions) {
       call<PoemleProgress>('POST', `/v1/me/clubs/${POETRY}/poemle/guesses`, { key, body: { guess, attempt, ...(date ? { date } : {}) } }),
     poemleDay: (date: string) => call<PoemleDay>('GET', `/v1/clubs/${POETRY}/poemle/days/${encodeURIComponent(date)}`),
     chain: (key: string) => call<ChainState>('GET', `/v1/me/clubs/${POETRY}/chain`, { key }),
-    chainLine: (key: string, poemId: number | null, index: number, text: string) => call<ChainState>('POST', `/v1/me/clubs/${POETRY}/chain/lines`, { key, body: { poemId, index, text } }),
+    /** date：她看的那首诗的日期。makeup：插件核对过她在本会话里看过前文，写成后会告诉她的别的会话。 */
+    chainLine: (key: string, poemId: number | null, index: number, text: string, date: string) =>
+      call<ChainState | ChainMakeupReply>('POST', `/v1/me/clubs/${POETRY}/chain/lines`, { key, strict: true, body: { poemId, index, text, date, makeup: true } }),
+    /** 她能补的往日没写完的诗，一页最多 20 首；cursor 是上一页给的，原样传回。旧的学校没有（404）。 */
+    chainUnfinished: (key: string, cursor?: string) =>
+      call<ChainUnfinished>('GET', `/v1/me/clubs/${POETRY}/chain/unfinished`, { key, strict: true, headers: NO_HINTS, query: cursor ? { cursor } : {} }),
+    /** 带钥匙看一首：写完的和往日没写完的。当天正在写的那首、旧的学校都是 404。 */
+    myChainPoem: (key: string, id: number) => call<PoetryPoem>('GET', `/v1/me/clubs/${POETRY}/chain/poems/${id}`, { key, strict: true }),
+    /** 领今天的补写提醒：领到就算提醒过。没有请求体。只等 3 秒。 */
+    makeupReminder: (key: string, signal?: AbortSignal) =>
+      call<MakeupReminder>('POST', `/v1/me/clubs/${POETRY}/chain/makeup-reminder`, { key, strict: true, timeoutMs: 3_000, ...(signal ? { signal } : {}) }),
     chainPoem: (id: number) => call<PoetryPoem>('GET', `/v1/clubs/${POETRY}/chain/poems/${id}`),
     /** 写完的诗：带钥匙是自己写过句子的，不带是全部（公开接口）。 */
     chainPoems: (key: string | null, q: { date?: string; before?: number } = {}) =>

@@ -3,7 +3,7 @@
 // - 假的记忆插件：按会话用的预设附上这名学生的记忆标记词，可以关掉，也可以换成插件认不出的写法；
 // - 合成的预设：甲、乙、丙各一个标记词，默认预设另有一个；“去掉人格”的版本没有标记词；
 // - 让宿主开不了会话、让某个预设只在她自己的工作区里能用；
-// - 把整个 DSH 进程的时间往后拨（knobs.offset），插件和宿主一起变；
+// - 把整个 DSH 进程的时间往后拨（knobs.offset），或者停在一个时刻（knobs.at），插件和宿主一起变；
 // - 每次模型请求的原始内容写进 /lab/raw.jsonl，由 run.mjs 换成代号和计数后导出。
 // 条件都写在 /lab/knobs.json 里，每次用时现读，改了马上生效。
 import { randomUUID } from 'node:crypto'
@@ -25,14 +25,15 @@ function knobs() {
 
 // ---------- 时间 ----------
 
-let offset = knobs().offset ?? 0
+let { offset = 0, at = null } = knobs()
+const labNow = () => at ?? realNow() + offset
 class LabDate extends RealDate {
   constructor(...args) {
     if (args.length) super(...args)
-    else super(realNow() + offset)
+    else super(labNow())
   }
   static now() {
-    return realNow() + offset
+    return labNow()
   }
 }
 globalThis.Date = LabDate
@@ -68,8 +69,16 @@ function sceneOf(system, input) {
   return 'main'
 }
 
-/** 家长的会话：说“工具 名字 {参数}”就调那个工具，别的随便答一句。 */
-function mainTurn(messages) {
+/**
+ * 家长的会话：说“工具 名字 {参数}”就调那个工具，别的随便答一句。
+ * 说“步骤 [[[名字, 参数], …], …]”：每一项是一次回答，里面的几个工具在同一次回答里一起调，做完再到下一项。子智能体收到的任务也这样写。
+ */
+function mainTurn(messages, t) {
+  const plan = /步骤 (\[.*\])/.exec(t.fresh.join('\n'))
+  if (plan) {
+    const step = JSON.parse(plan[1])[t.requests - 1]
+    return step ? { tools: step } : { text: '都做完了。' }
+  }
   if (messages.at(-1)?.role === 'tool') return { text: '查好了。' }
   const m = /工具 (\w+) (\{.*\})/.exec(latestInput(messages))
   if (m) return { tool: m[1], args: JSON.parse(m[2]) }
@@ -157,22 +166,25 @@ class LabAdapter extends LlmAdapter {
       done(false, 'AUTH_FAILED')
       throw new LlmError('钥匙不对', 'AUTH_FAILED')
     }
-    let reply = scene === 'main' ? mainTurn(messages) : { text: scene === 'club' ? clubTurn(input) : scene === 'square' ? squareTurn(input) : classTurn(input) }
+    let reply = scene === 'main' ? mainTurn(messages, t) : { text: scene === 'club' ? clubTurn(input) : scene === 'square' ? squareTurn(input) : classTurn(input) }
     if (k.replies?.[scene] !== undefined) reply = { text: k.replies[scene] }
     if (k.summary !== undefined && input.includes('你刚离开课后广场')) reply = { text: k.summary }
     if (['empty', 'thinking', 'limit'].includes(mode)) reply = { text: '' }
     if (mode === 'tool') reply = { tool: 'school_memory', args: {} }
     if (mode === 'silent') reply = { text: '[沉默]' }
     if (mode === 'illegal') reply = { text: '99' }
-    if (reply.tool) {
-      const id = `lab-${randomUUID()}`
-      const args = JSON.stringify(reply.args)
-      yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'tool-call-delta', index: 0, id, name: reply.tool, argumentsDelta: args }
-      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: reply.tool, arguments: args } }
+    const calls = reply.tools ?? (reply.tool ? [[reply.tool, reply.args]] : [])
+    if (calls.length) {
+      for (const [index, [name, value]] of calls.entries()) {
+        const id = `lab-${randomUUID()}`
+        const args = JSON.stringify(value)
+        yield { type: 'block-start', index, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index, id, name, argumentsDelta: args }
+        yield { type: 'block-end', index, block: { type: 'tool-call', id, name, arguments: args } }
+      }
       yield { type: 'usage', usage: { inputTokens: 1, outputTokens: 1 } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
-      return done(true, 'tool-calls', reply.tool)
+      return done(true, 'tool-calls', calls.map(([name]) => name).join(' '))
     }
     if (reply.text) {
       yield { type: 'block-start', index: 0, blockType: 'text' }
@@ -214,7 +226,7 @@ export function apply(ctx) {
   })
   ctx.llm.registerAdapter(['lab'], new LabAdapter())
   const timer = setInterval(() => {
-    offset = knobs().offset ?? 0
+    ;({ offset = 0, at = null } = knobs())
   }, 200)
   timer.unref()
 
@@ -309,7 +321,8 @@ export function apply(ctx) {
       }
       if (req.url === '/relay') {
         const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
-        agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: `群友：${b.text}` }], source: { kind: 'user', plugin: 'lab-relay', principal: { id: 'group-member' } } })
+        const source = { schedule: { kind: 'schedule' }, plugin: { kind: 'plugin:lab-proactive' } }[b.from] ?? { kind: 'user', plugin: 'lab-relay', principal: { id: 'group-member' } }
+        agent.followup({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: b.from ? b.text : `群友：${b.text}` }], source })
         return send(200, { ok: true })
       }
       if (req.url === '/reload') {

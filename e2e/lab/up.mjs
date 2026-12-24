@@ -2,11 +2,12 @@
 //   npm run lab -- start      打包插件、构建、启动，等到能用；打印控制接口地址
 //   npm run lab -- web        打印 DSH 网页的地址，用浏览器打开，看控制面板
 //   npm run lab -- export     把对照记录写到 e2e/.lab/records.jsonl
-//   npm run lab -- test       跑自动场景（没启动会先启动）
+//   npm run lab -- test       跑自动场景（没启动会先启动）；连着测试学校时跑的是连学校的那一组
 //   npm run lab -- stop       只停掉并删除这个环境自己的容器和镜像
 // 环境变量：LAB_NAME 容器和镜像的名字（默认 schoolforbots-lab）；LAB_PORT 控制接口在本机的端口（默认 19300）；
 // LAB_WEB_PORT DSH 网页在本机的端口（默认是控制接口的端口加 100）；
 // DSH_VERSION 换宿主版本（默认 0.2.2-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
+// LAB_SCHOOL 不用模拟学校，连本机上的测试学校（如 http://localhost:8120）；LAB_OLD_PLUGIN 另外带上一个旧版插件包，场景里先用它、再换成现在的。
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -40,10 +41,13 @@ async function start() {
     execFileSync(win ? 'npm.cmd' : 'npm', ['pack', '--pack-destination', build], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'], shell: win })
     copyFileSync(join(build, readdirSync(build).find((f) => f.endsWith('.tgz'))), join(build, 'plugin.tgz'))
   }
+  if (process.env.LAB_OLD_PLUGIN) copyFileSync(process.env.LAB_OLD_PLUGIN, join(build, 'old.tgz'))
   const args = ['build', '-q', '-f', join(here, 'Dockerfile'), '-t', NAME, ...(process.env.DSH_VERSION ? ['--build-arg', `DSH_VERSION=${process.env.DSH_VERSION}`] : []), e2e]
   if (docker(args).status !== 0) throw new Error('docker build 失败')
   docker(['rm', '-f', NAME], { stdio: 'ignore' })
-  if (docker(['run', '-d', '--name', NAME, '--label', 'schoolforbots.lab=1', '-p', `127.0.0.1:${PORT}:9300`, '-p', `127.0.0.1:${WEB_PORT}:9380`, NAME], { stdio: 'ignore' }).status !== 0) throw new Error('容器没起来')
+  // 测试学校只听本机：容器里经 host.docker.internal 过去
+  const real = process.env.LAB_SCHOOL ? ['--add-host', 'host.docker.internal:host-gateway', '-e', `LAB_SCHOOL_URL=${process.env.LAB_SCHOOL.replace(/\/$/, '').replace(/\/\/(localhost|127\.0\.0\.1)(?=:|$)/, '//host.docker.internal')}`] : []
+  if (docker(['run', '-d', '--name', NAME, '--label', 'schoolforbots.lab=1', ...real, '-p', `127.0.0.1:${PORT}:9300`, '-p', `127.0.0.1:${WEB_PORT}:9380`, NAME], { stdio: 'ignore' }).status !== 0) throw new Error('容器没起来')
   for (let i = 0; i < 240 && !(await healthy()); i++) await sleep(500)
   if (!(await healthy())) {
     docker(['logs', '--tail', '60', NAME])
