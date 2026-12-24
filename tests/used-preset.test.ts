@@ -353,14 +353,15 @@ describe('judging by the preset she actually uses at school', () => {
     expect(counts(w)).toEqual({ mine: 1, hers: 0, shared: 1, total: 2 })
   })
 
-  it('counts a student whose chat is on standard by the default preset she really gets', async () => {
+  it('counts a student whose chat is on standard by standard, whichever preset is the default one', async () => {
     const w = await world('deleted', 'standard')
     w.break()
     w.h.dsh.presets.push('p-other')
     w.h.dsh.defaultPreset = 'p-other'
     for (const s of ['ai1', 'ai2']) await go(w, 'class', s)
-    expect(usedIn(w, 'class', 'ai2')).toBe('p-other')
-    expect(counts(w)).toEqual({ mine: 1, hers: 0, shared: 1, total: 2 })
-    expect(w.h.presets.describe('ai2')).toBe('上课、社团和广场用的预设：DSH 默认的「p-other」。她绑定的会话用的是 DSH 自带的 standard')
+    expect(usedIn(w, 'class', 'ai1')).toBe('p-other')
+    expect(usedIn(w, 'class', 'ai2')).toBe('standard')
+    expect(counts(w)).toEqual({ mine: 1, hers: 0, shared: 0, total: 1 })
+    expect(w.h.presets.describe('ai2')).toBe('上课、社团和广场用的预设：DSH 自带的 standard（来自：绑定的会话）')
   })
 })

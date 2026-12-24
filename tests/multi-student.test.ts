@@ -570,9 +570,9 @@ describe('presets after a chat changes hands', () => {
     expect(h.bindings.get('ai1')!.homeStandardFrom).toBe(one.sid)
     expect(h.presets.missing('ai2')).not.toBeNull()
     expect(await h.think('ai1')).toBe('好的')
-    // 和只有一个学生时一样：不指定预设（DSH 用 standard）
+    // 带了几个学生：指定 standard，不靠 DSH 默认的正好是它
     const [, s] = h.schoolSessions()[0]!
-    expect(s.preset).toBeUndefined()
+    expect(s.preset).toBe('standard')
     expect(s.recordedPreset).toBe('standard')
     expect(await h.think('ai2')).toBe('好的')
     expect(h.notices).toEqual([['ai2', presetMissingNotice('阿杰家的阿花', '阿花')]])
@@ -883,7 +883,7 @@ describe('a bound chat that switches to another student\'s preset', () => {
     await h.dsh.ownerSays(one.sid, '你好')
     h.dsh.emit('session/event', { id: one.sid }, { type: 'turn/start', data: { turn: 2 } })
     expect(a.homeStandardFrom).toBe(one.sid)
-    expect(h.presets.resolve('ai1')).toBeNull()
+    expect(h.presets.resolve('ai1')).toEqual({ preset: 'standard', from: 'home' })
     expect(h.presets.missing('ai1')).toBeNull()
     // 她最后用的自己的预设还算她的：阿花照样不用
     await switchTo(h, two.sid, 'p-xiaoyu')

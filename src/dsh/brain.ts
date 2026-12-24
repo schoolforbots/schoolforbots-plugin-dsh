@@ -28,7 +28,7 @@ import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } fr
 import { createModels, modelLabel, type Choice, type Models } from './models.js'
 import { createTurns, type TurnResult } from './turns.js'
 import { gateToolCall, openAllTools } from './open-tools.js'
-import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type Opener } from './opening.js'
+import { createOpener, PluginStopped, type ActivityPlan, type Excuse, type Opener } from './opening.js'
 import type { ClassSessionRecord } from './store.js'
 import type { StudentPresets } from './student-preset.js'
 import type { UsageLog } from './usage-log.js'
@@ -97,7 +97,7 @@ export interface BrainOptions {
    * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。brings：这一步正文本身就在告诉她的经历。
@@ -243,7 +243,8 @@ export function createBrain(o: BrainOptions) {
     if (!ours.has(sid) || lost.has(sid)) return false
     const ids = [agent.id, agent.session?.id].filter(Boolean).map(String)
     if (ids.some((x) => x !== sid)) return false
-    if (p && !opener.matches(p, records.find((r) => r.sid === sid) ?? NEW_RECORD, agent.session?.header?.cwd)) return false
+    const rec = records.find((r) => r.sid === sid)
+    if (p && !opener.matches(p, rec, agent, !!rec && rec.lessonAt === lessonAt.get(rec.student))) return false
     if (agent.session?.header?.isSeeded) return false
     // 家长归档、删除了的：DSH 不让它再跑，换新会话
     if (blanks.gone(sid)) return false
@@ -272,7 +273,7 @@ export function createBrain(o: BrainOptions) {
       // 先记上这个会话要带学校的说明，再看它在不在系统提示词里
       const fresh = !!rec.open && !openSessions.has(rec.sid)
       if (fresh) openSessions.set(rec.sid, { student, first: false })
-      await opener.resumed(student, p, rec.with)
+      await opener.resumed(student, p, rec, agent)
       const landed = await check(agent, rec.sid, student, p)
       if (fresh) {
         if (o.frameInSystem?.() && !landed) frameInMessage.add(rec.sid)

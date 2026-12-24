@@ -163,6 +163,8 @@ export interface PresenceInput {
   ownPresets?: string[]
   /** 会话正用着别的学生的预设：核对到的可能是别人的，人格只能写查不出。 */
   borrowed?: boolean
+  /** 接着用旧版本开的会话，读不出它用的是哪个预设。 */
+  unread?: boolean
   /** 没找到她自己的预设，这次用的是 DSH 默认的预设：会话用的预设不能当成她自己的。 */
   fallback?: boolean
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
@@ -211,6 +213,7 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   } catch {
     // 读不到就用要的那个
   }
+  if (i.unread) preset = null
   const session = await sessionAssembly(i.ctx, i.agent)
   const sections = session ? renderAssembly(session) : null
   const contexts = session ? renderContexts(session) : ''
@@ -222,6 +225,8 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   const isStudents = (id: string | null | undefined): id is string => !!id && id !== DSH_STANDARD_PRESET && !own.includes(id)
   // 她自己的预设：设置里填的、她自己的会话用的（studentPreset）；没有就看这个会话要的、用的
   const ref = [i.studentPreset, i.requested, i.fallback ? null : preset].find(isStudents) ?? null
+  // 她自己用的就是 DSH 自带的 standard：这个会话用的是别的，也不能当成她的
+  const onStandard = (i.studentPreset ?? i.requested) === DSH_STANDARD_PRESET
 
   let real: RealPersona
   if (!session || prompt === null) {
@@ -230,9 +235,15 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
   } else if (i.borrowed) {
     real = 'unknown'
     why.push('这个会话用的是别的学生的预设，分不出人格是谁的')
+  } else if (i.unread) {
+    real = 'unknown'
+    why.push('这个会话是插件更新以前开的，读不出它用的是哪个预设，分不出人格是谁的，查不出；请在面板里看系统提示词')
   } else if (!ref && i.fallback) {
     real = 'unknown'
     why.push(`没有找到学生自己的预设，这次用的是 DSH 默认的预设${preset ? `「${preset}」` : ''}，分不出里面的人设是不是她的，查不出；请在面板里看系统提示词`)
+  } else if (onStandard) {
+    real = 'unknown'
+    why.push(`她自己用的是 DSH 自带的预设「${DSH_STANDARD_PRESET}」，不是专门给她写的，插件不知道她的人设长什么样${preset && preset !== DSH_STANDARD_PRESET ? `；这个会话用的是「${preset}」` : ''}，查不出；请在面板里看系统提示词`)
   } else if (!ref) {
     real = 'unknown'
     why.push('不知道学生自己的预设是哪个（设置「上课、社团和广场用的预设」没填，也没见过她自己的会话用的预设），不知道她的人设长什么样，查不出；请在面板里看系统提示词')

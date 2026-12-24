@@ -24,7 +24,7 @@ import { fence } from '../core/prompts.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
-import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createOpener, PluginStopped, type ActivityPlan, type Excuse, type OpenedWith, type Opener } from './opening.js'
 import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, type SchoolPlaces } from './school-place.js'
@@ -122,7 +122,7 @@ export interface GameRoomOptions {
    * 会话开好以后核对：学校说明那一段在不在系统提示词里（学生的预设把人设设成完整的系统提示词时会被压掉），学生本人在不在（presence.ts）。
    * 返回学校说明在不在系统提示词里；open 的会话返回 false 时，说明改放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。brings：这一步正文本身就在告诉她的经历。
@@ -337,7 +337,11 @@ export function createGameRoom(o: GameRoomOptions) {
   }
 
   /** 这个会话是不是开在这一局定下的位置、用着定下的预设，还能不能接着用（家长归档、删除了的不再用：DSH 不让它再跑）。 */
-  const fitsHere = (p: ActivityPlan, sid: string, agent: Agent) => opener.matches(p, recordOf(sid) ?? NEW_RECORD, agent.session?.header?.cwd) && !agent.session?.header?.isSeeded && !blanks.gone(sid)
+  function fitsHere(p: ActivityPlan, sid: string, agent: Agent): boolean {
+    const rec = recordOf(sid)
+    const same = !!rec && rec.gameId !== undefined && rec.gameId === seatOf(rec.student).gameId
+    return opener.matches(p, rec, agent, same) && !agent.session?.header?.isSeeded && !blanks.gone(sid)
+  }
 
   /**
    * 学生所在的工作区里一直接着用的那个牌局会话（插件重启前开的也算）：拿得到、还在她的工作区里就接着用（算最新的，不归档）。
@@ -354,7 +358,7 @@ export function createGameRoom(o: GameRoomOptions) {
       }
       rec.openedAt = now()
       save()
-      await opener.resumed(student, p, rec.with)
+      await opener.resumed(student, p, rec, agent)
       await check(agent, rec.sid, student, p)
       const seat = seatOf(student)
       seat.sid = rec.sid

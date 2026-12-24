@@ -16,6 +16,7 @@ import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck, type RealPer
 import { frameLands } from './student-preset.js'
 import type { Agent, DshContext, Logger, UserMessage } from './host.js'
 import type { Alerts } from '../core/alerts.js'
+import type { Excuse } from './opening.js'
 
 export type SessionKind = 'class' | 'club' | 'square'
 export type PresenceKind = SessionKind | 'main'
@@ -67,9 +68,9 @@ interface Entry {
   /** 这次活动结束了。 */
   over?: boolean
   /** 见 Opener.excuse：没核对到的原因已经在别的提醒里写了。 */
-  excuse?: 'default' | 'borrowed'
+  excuse?: Excuse
   /** 插件重启后接着算同一次活动，可是换了会话，她还没在新会话里想过：她是在原来那个会话里想的，结论也要看那里的。 */
-  before?: { real: RealPersona; excuse?: 'default' | 'borrowed' }
+  before?: { real: RealPersona; excuse?: Excuse }
   /** 开会话时注入开关关着（用插件自带的预设）。 */
   closed: boolean
   /** 上一次活动的结果：这一次她还没想过一步时，面板上接着显示上一次的。 */
@@ -215,9 +216,9 @@ export function createPresence(o: PresenceOptions) {
     const real = e.check.real === 'yes' || e.before?.real === 'yes'
     const excuse = e.before?.excuse ?? e.excuse
     if (real) o.alerts.clear('persona', e.student)
-    if (memory === 'found' && excuse !== 'borrowed') o.alerts.clear('memory', e.student)
+    if (memory === 'found' && excuse !== 'borrowed' && excuse !== 'unread') o.alerts.clear('memory', e.student)
     // 没想过：没什么可核对的
-    if (!e.stepped || excuse) return
+    if (!e.stepped || (excuse && excuse !== 'unread')) return
     const lack = [
       ...(real ? [] : [{ reason: 'persona' as const, text: `她本人的人格（${REAL_TEXT[e.check.real]}${e.check.why ? `：${e.check.why}` : ''}）` }]),
       ...(memory === 'found' ? [] : [{ reason: 'memory' as const, text: `她本人的记忆（${MEMORY_TEXT[memory]}：${memoryWhy(e)}）` }]),
@@ -272,7 +273,7 @@ export function createPresence(o: PresenceOptions) {
      * 会话开好以后核对：先看学校说明那一段在不在系统提示词里（不在就改放第一条消息），再核对学生本人。
      * 返回学校说明在不在系统提示词里。
      */
-    async check(kind: SessionKind, agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }): Promise<boolean> {
+    async check(kind: SessionKind, agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }): Promise<boolean> {
       const what = KIND_TEXT[kind]
       let landed = false
       if (!info.open) {
@@ -294,6 +295,7 @@ export function createPresence(o: PresenceOptions) {
         ownPresets: o.ownPresets(),
         studentPreset: o.studentPreset?.(info.student) ?? null,
         borrowed: info.excuse === 'borrowed',
+        unread: info.excuse === 'unread',
         // 没指定预设、又是退到默认的：默认预设不能当成她自己的
         fallback: info.excuse === 'default' && !info.preset,
       })

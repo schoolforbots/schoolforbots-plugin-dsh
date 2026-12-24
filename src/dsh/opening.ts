@@ -2,11 +2,15 @@
 //
 // - 一次活动（一节课、一局牌、一次广场）用同一个预设和同一个位置：开始时定下（ActivityPlan），存进存档；中途重开会话、插件重启后新开会话都用定下的。
 //   下一次活动开始时重新定：找到了她的预设或工作区，从那时起改回来。
+// - 从旧版本升级：旧的会话记录没写用了哪个预设，去读会话自己的记录。和定下的不一样、读不出来的，
+//   正进行到一半的这次活动接着用完（ActivityPlan.stale），下一次活动换新会话。
+// - 带了几个学生、用的是 DSH 默认的：家长换了默认的，这次活动里还用原来那个（重新开会话也是），下一次活动换新会话、用新的。
+// - 只带一个学生、找不到她自己的预设：以前开的会话只看位置，不看用的是哪个默认预设。
 // - 插件判断出来的问题不拦她：找不到预设用 DSH 默认的；找不到她所在的工作区先开在学校自己的工作区里她单独的位置；都提醒家长一次（alerts.ts）。
 //   自动记下的预设用不了，也用默认的。家长填的预设用不了：是因为改开在学校的工作区才用不了的，用默认的；不是，就不用别的预设顶替，算会话打不开。
 // - 会话真的打不开才停：这一步不去，提醒家长一次；下次打开了就恢复。
 import { createAlerts, type Alerts } from '../core/alerts.js'
-import { service, type DshContext, type Logger, type SessionController } from './host.js'
+import { service, type Agent, type DshContext, type Logger, type SessionController } from './host.js'
 import { samePath, workspaceMissingNotice, type Place, type SchoolPlaces } from './school-place.js'
 import { presetLostNotice, SPLIT_MEMORY_TEXT, type StudentPresets } from './student-preset.js'
 
@@ -36,7 +40,12 @@ export interface ActivityPlan {
   closed?: true
   /** DSH 实际用的预设。 */
   used?: string
+  /** 这次活动接着用旧版本开的会话，它用的不是 preset（used 是它用的，读不出来就没有）。 */
+  stale?: true
 }
+
+/** 核对本人时要知道的，见 Opener.excuse。 */
+export type Excuse = 'default' | 'borrowed' | 'unread'
 
 /** 会话记录里的一份：下次活动沿用这个会话之前，看和新定下的一不一样。 */
 export interface OpenedWith {
@@ -46,8 +55,12 @@ export interface OpenedWith {
   used?: string
 }
 
-/** 没有记录的会话：只看位置。 */
-export const NEW_RECORD: { with?: OpenedWith } = {}
+/** 房间里的会话记录，沿用会话时要看的几项。 */
+export interface OldRecord {
+  sid: string
+  /** 旧版本（0.13.0）开的会话没有这一项。 */
+  with?: OpenedWith
+}
 
 export interface OpenerOptions {
   ctx: DshContext
@@ -138,24 +151,31 @@ export function createOpener(o: OpenerOptions) {
     if (!controller) throw new CannotOpen('这个 DSH 没有会话服务，要用桌面版或 dsh web')
     const ask = (preset: string | null) => controller.create({ workspaceId: place.id, ...(preset ? { agentPreset: preset } : {}) })
     let r: { sessionId: string; agentPreset?: string }
+    /** 这次活动已经用过的默认预设：重新开会话还用它；它用不了了才用现在默认的。 */
+    const same = p.preset === null && o.presets?.several() ? p.used : undefined
     try {
-      r = await ask(p.preset)
+      r = same ? await ask(same).catch((error: unknown) => (presetTrouble(error) ? ask(null) : Promise.reject(error))) : await ask(p.preset)
     } catch (error) {
       if (!p.preset || !presetTrouble(error)) throw new CannotOpen(p.preset ? `用预设「${p.preset}」开会话失败：${whyOf(error)}` : whyOf(error))
       // 家长填的预设在该在的地方也用不了：不用别的顶替
       if (p.chosen && !p.moved) throw new CannotOpen(`设置里给她填的预设「${p.preset}」用不了：${whyOf(error)}。插件不用别的预设顶替，看看名字填得对不对、预设还在不在`)
       o.log.warn(`预设 ${p.preset} 用不了（${whyOf(error)}），这次用 DSH 默认的预设`)
-      p.lost = p.preset
-      p.preset = null
-      delete p.borrowed
       try {
         r = await ask(null)
       } catch (again) {
+        // 都开不了：定下的不改，下次还先试她自己的
         throw new CannotOpen(`用 DSH 默认的预设也开不了会话：${whyOf(again)}`)
+      }
+      // 默认的就是它、刚好修好了：不算用不了
+      if (r?.agentPreset !== p.preset) {
+        p.lost = p.preset
+        p.preset = null
+        delete p.borrowed
       }
     }
     const used = typeof r?.agentPreset === 'string' && r.agentPreset ? r.agentPreset : p.preset ?? undefined
     if (used) p.used = used
+    delete p.stale
     save()
     return { sid: String(r.sessionId), ...(used ? { used } : {}) }
   }
@@ -165,7 +185,7 @@ export function createOpener(o: OpenerOptions) {
   /** 会话开好了：记下她实际用的预设，该提醒的提醒，恢复了的清掉。proven 见 StudentPresets.used。 */
   function settle(student: string, p: ActivityPlan, proven: boolean): void {
     const n = nameOf(student)
-    o.presets?.used(student, { n: p.n ?? 0, wanted: p.lost ?? p.preset, ...(p.used ? { used: p.used } : {}), ...(p.lost ? { lost: true as const } : {}) }, proven)
+    o.presets?.used(student, { n: p.n ?? 0, wanted: p.lost ?? p.preset, ...(p.used ? { used: p.used } : {}), ...(p.lost ? { lost: true as const } : {}), ...(p.stale ? { stale: true as const } : {}) }, proven)
     // 看她最近一次实际用的，不只看这次：这次可能是接着上一节没上完的课，别的活动已经说明那个预设修好了
     const lost = o.presets?.actual(student).lost
     const split = !!lost && !!o.presets?.splits(student)
@@ -196,26 +216,48 @@ export function createOpener(o: OpenerOptions) {
       return { sid, plan: p, place, with: { preset: p.preset, path: p.path, ...(used ? { used } : {}) } }
     },
     /** 这次活动接着用以前开的会话（matches 过了的，had 是它的记录）：和新开的一样记下实际用的预设，该提醒的提醒，恢复了的清掉。 */
-    async resumed(student: string, p: ActivityPlan, had: OpenedWith | undefined): Promise<void> {
+    async resumed(student: string, p: ActivityPlan, had: OldRecord, agent: Agent): Promise<void> {
       if (p.closed) return
-      const used = had?.used ?? p.preset
-      if (used && p.used !== used) {
-        p.used = used
+      // 旧记录没写用了哪个：读会话自己的记录
+      const read = !had.with && o.presets && (p.preset !== null || o.presets.several()) ? { preset: o.presets.recorded(agent) } : null
+      const stale = !!read && p.preset !== null && read.preset !== p.preset
+      const used = had.with?.used ?? read?.preset ?? (stale ? undefined : p.preset ?? p.used)
+      if (p.used !== used || !!p.stale !== stale) {
+        delete p.used
+        delete p.stale
+        Object.assign(p, used ? { used } : {}, stale ? { stale: true } : {})
         save()
       }
       // 会话是以前开的，不说明这个预设现在还能用：另外核对
       settle(student, p, p.preset !== null && !!(await o.presets?.works(p.preset)))
     },
-    /** 以前开的会话能不能给这次活动接着用：预设和位置都和这次定下的一样。旧记录没写用了什么预设，只看位置。 */
-    matches(p: ActivityPlan, rec: { with?: OpenedWith }, cwd: string | undefined): boolean {
+    /**
+     * 以前开的会话能不能给这次活动接着用：预设和位置都和这次定下的一样。用默认预设的，带了几个学生时还要是同一个默认预设
+     * （这次活动已经用过的，没用过就是 DSH 现在默认的；不知道是哪个就不比）。
+     * 旧记录没写用了什么预设：这次活动里开的（same）接着用完；不是的，会话自己记录的要就是它。
+     */
+    matches(p: ActivityPlan, rec: OldRecord | undefined, agent: Agent, same: boolean): boolean {
+      const cwd = agent.session?.header?.cwd
       if (cwd && !samePath(cwd, p.path)) return false
-      return !rec.with || (rec.with.preset === p.preset && samePath(rec.with.path, p.path))
+      const had = rec?.with
+      if (had && (had.preset !== p.preset || !samePath(had.path, p.path))) return false
+      if (!o.presets || (p.preset === null && !o.presets.several())) return true
+      const want = p.preset ?? p.used ?? o.presets.defaultNow()
+      if (had) return p.preset !== null || !want || !had.used || had.used === want
+      if (same) return true
+      const read = o.presets.recorded(agent)
+      return read !== null && (!want || read === want)
     },
     /**
      * 核对本人时要知道的：default 是用了默认的预设或者没开在该开的地方（缺人格的事已经写在那一条提醒里），
-     * borrowed 是正用着别的学生的预设（核对到的可能是别人的，只能写查不出）；都不是就没有。
+     * borrowed 是正用着别的学生的预设（核对到的可能是别人的，只能写查不出）；unread 是读不出这个会话用的是哪个预设（也只能写查不出，照常提醒）；
+     * 都不是就没有。
      */
-    excuse: (student: string, p: ActivityPlan): 'default' | 'borrowed' | undefined => (p.borrowed ? 'borrowed' : p.moved || p.lost || missingOf(student, p) ? 'default' : undefined),
+    excuse(student: string, p: ActivityPlan): Excuse | undefined {
+      if (p.borrowed || (p.stale && p.used && o.presets?.othersOn(student, p.used))) return 'borrowed'
+      if (p.moved || p.lost || missingOf(student, p)) return 'default'
+      return p.stale && !p.used ? 'unread' : undefined
+    },
     /** 给这次活动换个编号（牌局开打以后才知道是第几号牌局）。 */
     name(kind: OpenKind, student: string, from: string, to: string): void {
       const p = plans[keyOf(kind, student)]
