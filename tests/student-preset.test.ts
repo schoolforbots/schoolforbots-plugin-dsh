@@ -184,7 +184,7 @@ describe('the student preset for class, club and square sessions', () => {
     expect(s.recordedPreset).toBe('standard')
     expect(notices).toEqual([presetMissingNotice('ai1', 'ai1')])
     expect(notices[0]).toContain('照常参加')
-    expect(presets.describe('ai1')).toBe('上课、社团和广场用的预设：没找到她自己的，用的是 DSH 默认的')
+    expect(presets.describe('ai1')).toBe('上课、社团和广场用的预设：没找到她自己的，用的是 DSH 默认的「standard」')
     brain.dispose()
     presets = makePresets()
     expect((await classSession()).session[1].recordedPreset).toBe('standard')
@@ -360,7 +360,8 @@ describe('a preset that cannot be used where the school sessions open', () => {
   })
   function opening(o: { setting?: string; binding?: Record<string, string>; place?: 'school' | 'student' }) {
     const notices: string[] = []
-    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? '', binding: () => o.binding ?? {}, students: () => ['ai1'], save: () => {}, notify: () => {} })
+    const binding = o.binding ?? {}
+    const presets = createStudentPresets({ ctx: dsh.ctx, log, setting: () => o.setting ?? '', binding: () => binding, students: () => ['ai1'], save: () => {}, notify: () => {} })
     const places = createSchoolPlaces({ ctx: dsh.ctx, log, dir, who: () => ({ studentId: 7, name: '小鱼' }), mode: () => o.place ?? 'school', presets })
     return { notices, opener: testOpener({ ctx: dsh.ctx, log, dir, presets, places, onAlert: (a) => void notices.push(a.text), nameOf: () => ({ display: '小鱼', aiName: '小鱼' }) }) }
   }

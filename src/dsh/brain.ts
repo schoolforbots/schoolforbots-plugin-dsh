@@ -272,6 +272,7 @@ export function createBrain(o: BrainOptions) {
       // 先记上这个会话要带学校的说明，再看它在不在系统提示词里
       const fresh = !!rec.open && !openSessions.has(rec.sid)
       if (fresh) openSessions.set(rec.sid, { student, first: false })
+      await opener.resumed(student, p, rec.with)
       const landed = await check(agent, rec.sid, student, p)
       if (fresh) {
         if (o.frameInSystem?.() && !landed) frameInMessage.add(rec.sid)

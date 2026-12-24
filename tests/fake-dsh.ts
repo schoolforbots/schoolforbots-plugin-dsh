@@ -89,6 +89,10 @@ export interface FakeDsh {
   ownerSays: (sid: string, text: string, source?: UserMessage['source'], end?: string | null, said?: unknown[][]) => Promise<UserMessage[]>
   /** DSH 里有的预设（照真 DSH：create 指定了没有的预设会抛 agent-preset/not-found，不建会话）。 */
   presets: string[]
+  /** 还在名单里、内容有问题的预设：照真 DSH，用它开会话报 agent-preset/invalid。 */
+  spoiledPresets: string[]
+  /** 只在这个工作区（目录）里能用的预设：在别处用它开会话，和没有这个预设一样报错。 */
+  localPresets: Record<string, string>
   /** 不指定预设时用的默认预设。 */
   defaultPreset: string
   /** 没有预设注册表（ctx.agentPresets）。 */
@@ -333,6 +337,7 @@ export function createFakeDsh(): FakeDsh {
             acquireScope: async (id?: string) => {
               const preset = id ?? fake.defaultPreset
               if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
+              if (fake.spoiledPresets.includes(preset)) throw Object.assign(new Error(`Invalid agent preset: ${preset}`), { code: 'agent-preset/invalid' })
               return { key: { preset }, [Symbol.asyncDispose]: async () => {} }
             },
           }
@@ -376,8 +381,10 @@ export function createFakeDsh(): FakeDsh {
         if (req.workspaceId !== undefined && !workspaces.some((w) => w.id === req.workspaceId)) throw Object.assign(new Error(`workspace "${req.workspaceId}" not found`), { code: 'workspace/not-found' })
         const preset = req.agentPreset ?? fake.defaultPreset
         if (!fake.presets.includes(preset)) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
-        const sid = `s${++n}`
+        if (fake.spoiledPresets.includes(preset)) throw Object.assign(new Error(`Invalid agent preset: ${preset}`), { code: 'agent-preset/invalid' })
         const cwd = workspaces.find((w) => w.id === req.workspaceId)?.path
+        if (fake.localPresets[preset] && fake.localPresets[preset] !== cwd) throw Object.assign(new Error(`Unknown agent preset: ${preset}`), { code: 'agent-preset/not-found' })
+        const sid = `s${++n}`
         sessions.set(sid, { preset: req.agentPreset, recordedPreset: preset, workspaceId: req.workspaceId, ...(cwd ? { cwd } : {}), messages: [], restricted: [], entered: [], models: [] })
         return { sessionId: sid, agentPreset: preset }
       },
@@ -425,6 +432,8 @@ export function createFakeDsh(): FakeDsh {
     events,
     globalTools: [],
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
+    localPresets: {},
+    spoiledPresets: [],
     defaultPreset: 'standard',
     noPresets: false,
     completePresets: [],

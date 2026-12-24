@@ -354,6 +354,7 @@ export function createGameRoom(o: GameRoomOptions) {
       }
       rec.openedAt = now()
       save()
+      await opener.resumed(student, p, rec.with)
       await check(agent, rec.sid, student, p)
       const seat = seatOf(student)
       seat.sid = rec.sid

@@ -262,6 +262,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
       return first && first.aiId !== aiId ? first.aiId : null
     },
     memoryByPreset: () => memoryByPreset,
+    splitMemory: (student) => !!watch?.memory().split.includes(student),
     ownPresets: () => PLUGIN_PRESETS,
     isSchoolSession,
     // 插件自己的目录（学校的工作区在它下面）：不当成学生所在的工作区
@@ -319,6 +320,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     schoolPersona: (student) => store.state.students.find((x) => x.aiId === student)?.persona ?? '',
     frame: (kind, student) => (kind === 'class' ? classFrameOf(student) : kind === 'club' ? clubFrameOf(student) : squareFrameOf(student)),
     ownPresets: () => PLUGIN_PRESETS,
+    // 看记下的：拿她自己预设里的人设去找，这次实际用的是默认预设也照样拿她的找
     studentPreset: (student) => presets.resolve(student)?.preset ?? null,
     notify: tellParent,
     alerts,
