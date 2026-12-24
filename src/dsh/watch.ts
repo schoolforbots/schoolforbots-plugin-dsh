@@ -8,8 +8,7 @@ import type { DshContext, Logger } from './host.js'
 import { memoryCheck, type MemoryFindings } from './memory-guard.js'
 import type { OpenKind, Opener } from './opening.js'
 import type { SchoolPlaces } from './school-place.js'
-import type { AgentPresets, StudentPresets } from './student-preset.js'
-import { service } from './host.js'
+import type { StudentPresets } from './student-preset.js'
 
 export interface WatchOptions {
   ctx: DshContext
@@ -36,12 +35,9 @@ export function createWatch(o: WatchOptions) {
 
   /** 找不到预设、还没去过学校的学生会用的预设：DSH 现在的默认预设。 */
   function defaultPreset(): string | null {
-    try {
-      const id = service<AgentPresets & { defaultId?: unknown }>(o.ctx, 'agentPresets')?.defaultId
-      if (typeof id === 'string' && id) return id
-    } catch {
-      // 读不到就看上次开会话时实际用的
-    }
+    const now = o.presets.defaultNow()
+    if (now) return now
+    // 读不到就看上次开会话时实际用的
     for (const s of o.students()) for (const k of ['class', 'club', 'square'] as const) {
       const p = o.opener.current(k, s)
       if (p && p.preset === null && p.used) return p.used
@@ -79,8 +75,8 @@ export function createWatch(o: WatchOptions) {
           const lost = !!o.presets.actual(s).lost
           const missing = !!o.presets.missing(s)
           if (o.alerts.isOpen('preset', s) && !missing && !lost) o.alerts.clear('preset', s)
-          // 因为预设用不了、找不到才分成两份的：写在那一条提醒和状态里（opening.ts），不另外提醒
-          if (m.split.includes(s) && (lost || missing)) continue
+          // 因为预设用不了、找不到才分成两份的：写在那一条提醒和状态里（opening.ts），不另外提醒。接着用旧会话的下一次活动就好，只写进状态
+          if (m.split.includes(s) && (lost || missing || o.presets.actual(s).stale)) continue
           if (m.split.includes(s) && !o.presets.clashing(s)) {
             o.alerts.raise('split-memory', s, `「${name(s)}」的主会话和上学用的预设不一样，按预设分开记忆的插件会记成两份：在学校可能想不起家里的事。她照常参加。这是插件的判断，可能判断错。怎么改：到她自己的会话里打 /school @${o.nameOf(s)?.aiName ?? s} bind，并核对给她单独设的预设。`)
           } else if (m.byPreset && !m.split.includes(s)) o.alerts.clear('split-memory', s)

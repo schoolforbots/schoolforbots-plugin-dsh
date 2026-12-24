@@ -21,7 +21,7 @@ import type { SquareChatRecord, SquareMind } from '../core/square-chat.js'
 import type { Attached } from '../core/notes.js'
 import type { StepResult } from '../core/turn.js'
 import { createTurns, type TurnResult } from './turns.js'
-import { createOpener, NEW_RECORD, PluginStopped, type ActivityPlan, type OpenedWith, type Opener } from './opening.js'
+import { createOpener, PluginStopped, type ActivityPlan, type Excuse, type OpenedWith, type Opener } from './opening.js'
 import { createBlankSessions } from './blank-session.js'
 import { isArchived, isOwnerTyped, service, type Agent, type DshContext, type Logger, type PreStepDecision, type PreStepPayload, type SessionController, type SessionEvent, type WorkspaceRegistry } from './host.js'
 import { createSchoolPlaces, KEEP_PER_KIND, sessionTitle, type SchoolPlaces } from './school-place.js'
@@ -98,7 +98,7 @@ export interface SquareRoomOptions {
    * 学校说明放在系统提示词那一段时（frameInSystem），会话开好以后核对一下这一段真的在（预设把人设设成完整的系统提示词时会被压掉）。
    * 返回 false（被压掉了、核对不了）：这个会话改把说明放进第一条消息。不给就不核对。
    */
-  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => Promise<boolean>
+  checkFrame?: (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => Promise<boolean>
   /**
    * 她在学校别处的事（此刻的状态、还没在这个会话里讲过的经历）：每一步发消息前取一次，有就放在这一步的前面。
    * 每条在每个会话里只说一次，由提供的一方记着（core/notes.ts）。
@@ -223,11 +223,12 @@ export function createSquareRoom(o: SquareRoomOptions) {
       try {
         const agent = await agentOf(seat.sid)
         if (blanks.gone(seat.sid)) o.log.info('广场会话被归档了，换一个新会话')
-        else if (!opener.matches(p, recordOf(seat.sid) ?? NEW_RECORD, agent.session?.header?.cwd)) o.log.info('广场会话和这次定下的预设、位置不一样，换一个新会话')
+        // 旧版本没记会话是哪一次活动开的：都当成下一次
+        else if (!opener.matches(p, recordOf(seat.sid), agent, false)) o.log.info('广场会话和这次定下的预设、位置不一样，换一个新会话')
         else if (openTools(agent)) {
           // 又一次来广场：接着用这个会话，重新核对一遍
           if (checked.get(seat.sid) !== activity) {
-            await opener.resumed(student, p, recordOf(seat.sid)?.with)
+            await opener.resumed(student, p, recordOf(seat.sid) ?? { sid: seat.sid }, agent)
             await check(agent, seat.sid, student, p)
           }
           seat.day = day

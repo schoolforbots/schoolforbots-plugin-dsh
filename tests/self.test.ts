@@ -12,6 +12,7 @@ import { createGameRoom } from '../src/dsh/game-room.js'
 import type { PreStepDecision, UserMessage } from '../src/dsh/host.js'
 import type { Models } from '../src/dsh/models.js'
 import { CONTEXTS_HEADING, featureOf, sessionPrompt } from '../src/dsh/persona-check.js'
+import type { Excuse } from '../src/dsh/opening.js'
 import { createPresence, WORKSPACE_HINT, type SessionKind } from '../src/dsh/presence.js'
 import { createSquareRoom } from '../src/dsh/square-room.js'
 import { createStudentPresets, SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
@@ -72,7 +73,7 @@ describe('the student herself in every school session', () => {
     dsh.ctx.systemPrompt!.variable('schoolforbots_class_prompt', frames.class)
     dsh.ctx.systemPrompt!.variable('schoolforbots_club_prompt', frames.club)
     const presence = createPresence({ ctx: dsh.ctx, log, sectionApi, schoolPersona: () => school, frame: (k) => frames[k](), ownPresets: () => ['schoolforbots', 'schoolforbots-club'], studentPreset: (s) => o.studentPreset ?? presets.resolve(s)?.preset ?? null, notify: (_s, t) => void notices.push(t), alerts: opener.alerts, openFor: () => ({ class: open, club: open }), ...(o.file ? { file: o.file } : {}), ...(o.inSchoolWorkspace !== undefined ? { inSchoolWorkspace: () => o.inSchoolWorkspace! } : {}) })
-    const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean; excuse?: 'default' | 'borrowed' }) => presence.check(kind, agent, sid, info)
+    const checkFrame = (kind: SessionKind) => (agent: Parameters<typeof presence.check>[1], sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => presence.check(kind, agent, sid, info)
     const brain = createBrain({ ctx: dsh.ctx, log, roomDir: join(dir, 'room'), preset: 'schoolforbots', classModel: () => '', open: () => open, frame: frames.class, frameInSystem: () => sectionApi, presets, opener, checkFrame: checkFrame('class') })
     const game = createGameRoom({
       ctx: dsh.ctx, log, dir: join(dir, 'games'), preset: 'schoolforbots-club', picker, models: () => [],
