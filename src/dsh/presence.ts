@@ -12,7 +12,7 @@
 import { clock } from '../core/clock.js'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck } from './persona-check.js'
+import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck, type RealPersona } from './persona-check.js'
 import { frameLands } from './student-preset.js'
 import type { Agent, DshContext, Logger, UserMessage } from './host.js'
 import type { Alerts } from '../core/alerts.js'
@@ -68,6 +68,8 @@ interface Entry {
   over?: boolean
   /** 见 Opener.excuse：没核对到的原因已经在别的提醒里写了。 */
   excuse?: 'default' | 'borrowed'
+  /** 插件重启后接着算同一次活动，可是换了会话，她还没在新会话里想过：她是在原来那个会话里想的，结论也要看那里的。 */
+  before?: { real: RealPersona; excuse?: 'default' | 'borrowed' }
   /** 开会话时注入开关关着（用插件自带的预设）。 */
   closed: boolean
   /** 上一次活动的结果：这一次她还没想过一步时，面板上接着显示上一次的。 */
@@ -181,6 +183,8 @@ export function createPresence(o: PresenceOptions) {
       e.stepped = true
       if (old.memorySource) e.memorySource = old.memorySource
       if (old.other) e.other = true
+      const before = old.before ?? (old.sid === e.sid ? undefined : { real: old.check.real, ...(old.excuse ? { excuse: old.excuse } : {}) })
+      if (before) e.before = before
     } else if (old) {
       if (e.kind !== 'main') finish(old)
       if (old.sid === e.sid && old.memorySource === 'memento') e.memorySource = 'memento'
@@ -208,12 +212,14 @@ export function createPresence(o: PresenceOptions) {
     }
     if (e.closed || !o.alerts) return
     const memory = memoryOf(e)
-    if (e.check.real === 'yes') o.alerts.clear('persona', e.student)
-    if (memory === 'found' && e.excuse !== 'borrowed') o.alerts.clear('memory', e.student)
+    const real = e.check.real === 'yes' || e.before?.real === 'yes'
+    const excuse = e.before?.excuse ?? e.excuse
+    if (real) o.alerts.clear('persona', e.student)
+    if (memory === 'found' && excuse !== 'borrowed') o.alerts.clear('memory', e.student)
     // 没想过：没什么可核对的
-    if (!e.stepped || e.excuse) return
+    if (!e.stepped || excuse) return
     const lack = [
-      ...(e.check.real === 'yes' ? [] : [{ reason: 'persona' as const, text: `她本人的人格（${REAL_TEXT[e.check.real]}${e.check.why ? `：${e.check.why}` : ''}）` }]),
+      ...(real ? [] : [{ reason: 'persona' as const, text: `她本人的人格（${REAL_TEXT[e.check.real]}${e.check.why ? `：${e.check.why}` : ''}）` }]),
       ...(memory === 'found' ? [] : [{ reason: 'memory' as const, text: `她本人的记忆（${MEMORY_TEXT[memory]}：${memoryWhy(e)}）` }]),
     ]
     if (!lack.length) return
@@ -305,9 +311,10 @@ export function createPresence(o: PresenceOptions) {
       const e = bySid.get(sid)
       if (!e) return
       recheck(e)
-      if (!e.stepped) {
+      if (!e.stepped || e.before) {
         e.stepped = true
         delete e.prev
+        delete e.before
         save()
       }
       if (e.memorySource) return
