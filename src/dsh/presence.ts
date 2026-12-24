@@ -12,9 +12,9 @@
 import { clock } from '../core/clock.js'
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck, type RealPersona } from './persona-check.js'
+import { checkPresence, REAL_TEXT, SCHOOL_TEXT, shownPrompt, type PresenceCheck, type RealPersona } from './persona-check.js'
 import { frameLands } from './student-preset.js'
-import type { Agent, DshContext, Logger, UserMessage } from './host.js'
+import type { Agent, DshContext, Logger, Session, UserMessage } from './host.js'
 import type { Alerts } from '../core/alerts.js'
 import type { Excuse } from './opening.js'
 
@@ -47,7 +47,7 @@ export interface PresenceRow {
   inMessage: boolean
   /** 为什么（查不出、没有核对到的原因）。 */
   why: string
-  /** 会话实际的系统提示词全文；读不到是 null。 */
+  /** 会话实际的系统提示词全文：发过请求的是真正发出去的那一份，还没发过的是组装好的；读不到是 null。 */
   prompt: string | null
   /** 注入开关关着：这种会话不是学生本人（标红）。 */
   closed: boolean
@@ -95,6 +95,8 @@ export interface PresenceOptions {
   ownPresets: () => string[]
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设从这里取。没有是 null。 */
   studentPreset?: (student: string) => string | null
+  /** 这个会话的人设那一段是 DSH 自带的那一句、被去掉了：那一句的原文（identity.ts）。 */
+  removedPersona?: (sid: string) => string | null
   notify: (student: string, text: string) => void
   /** 按原因去重的提醒。不给就不提醒人格和记忆。 */
   alerts?: Alerts
@@ -269,7 +271,7 @@ export function createPresence(o: PresenceOptions) {
       if (!check) return
       const now2 = latest.get(student)?.get('main')
       if (now2?.sid !== sid) return
-      now2.check = check
+      now2.check = { ...check, prompt: shownPrompt(check.prompt, agent.session) }
       save()
     },
     /**
@@ -289,7 +291,11 @@ export function createPresence(o: PresenceOptions) {
         if (landed) o.log.info(`${what}会话 ${sid}：学校的说明在系统提示词最后那一段里`)
         else o.log.info(`${what}会话 ${sid}：学校的说明${r === 'no' ? '被预设压掉了（预设把人设设成了完整的系统提示词）' : '查不出（这个 DSH 读不到组装好的系统提示词）'}，改放进第一条消息`)
       } else o.log.info(`${what}会话 ${sid}：这个 DSH 不能注册系统提示词的段，学校的说明放在第一条消息里`)
-      const look = () => checkPresence({
+      const look = async (): Promise<PresenceCheck> => {
+        const c = await assembled()
+        return { ...c, prompt: shownPrompt(c.prompt, agent.session) }
+      }
+      const assembled = () => checkPresence({
         ctx: o.ctx,
         agent,
         ...(info.preset ? { requested: info.preset } : {}),
@@ -301,6 +307,7 @@ export function createPresence(o: PresenceOptions) {
         unread: info.excuse === 'unread',
         // 没指定预设、又是退到默认的：默认预设不能当成她自己的
         fallback: info.excuse === 'default' && !info.preset,
+        removedPersona: () => o.removedPersona?.(sid) ?? null,
       })
       const checked = o.schoolPersona(info.student)
       const check = await look()
@@ -338,7 +345,7 @@ export function createPresence(o: PresenceOptions) {
         }
       }
     },
-    onSessionEvent(session: { id?: string }, event: { type: string; data?: unknown }): void {
+    onSessionEvent(session: { id?: string } & Partial<Session>, event: { type: string; data?: unknown }): void {
       const sid = session?.id
       if (!event || !sid || !bySid.has(sid)) return
       if (event.type === 'user/message') this.observe(sid, [event.data as UserMessage])
@@ -346,6 +353,11 @@ export function createPresence(o: PresenceOptions) {
       const e = bySid.get(sid)!
       const data = event.data as { message?: { content?: unknown } } | undefined
       const blocks = data?.message?.content
+      const prompt = shownPrompt(e.check.prompt, session as Session)
+      if (prompt !== e.check.prompt) {
+        e.check = { ...e.check, prompt }
+        save()
+      }
       if (e.memorySource !== 'memento' && Array.isArray(blocks) &&
         blocks.some((b) => typeof b?.text === 'string' && /\[dsh-memento(?:: frozen memory snapshot|：冻结记忆快照)/.test(b.text))) {
         e.memorySource = 'memento'

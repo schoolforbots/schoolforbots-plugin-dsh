@@ -30,6 +30,9 @@ export interface Session {
   header?: SessionHeader
   /** 会话的事件历史（从开会话到现在）；time 是毫秒。 */
   snapshotEvents?(): readonly { type: string; time?: number; data?: Record<string, unknown> }[]
+  /** 现在还算数的消息：每一条是一个事件的编号，按顺序（被替换、压缩掉的不在里面）。 */
+  readonly surface?: { readonly nodes: readonly number[] }
+  eventAt?(seq: number): { type: string; data?: unknown } | undefined
 }
 
 export interface Agent {
