@@ -5,9 +5,31 @@ import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type M
 
 export interface StoredEvent {
   type: string
+  /** 在会话历史里的位置，从 0 起。 */
+  seq?: number
   /** 毫秒。 */
   time?: number
   data?: Record<string, unknown>
+  /** 模型看得到的事件才有：接在上下文最后，或者换掉上下文里的一段（压缩、清空、改写系统提示词）。 */
+  surfaceOp?: 'append' | { op: 'replace'; startSeq: number; endSeq: number }
+}
+
+/**
+ * 还在模型上下文里的事件，按上下文里的顺序。会话历史只加不删，压缩掉的也还在历史里，要照 DSH 的规则（session/surface 的 foldSurface）
+ * 一条条算：replace 的那条占下 startSeq 到 endSeq 那一段的位置。
+ */
+export function inContext(events: readonly StoredEvent[]): StoredEvent[] {
+  const nodes: { seq: number; e: StoredEvent }[] = []
+  for (const [i, e] of events.entries()) {
+    const op = e.surfaceOp ?? (e.type === 'user/message' || e.type === 'system/message' ? 'append' : undefined)
+    if (!op) continue
+    const node = { seq: e.seq ?? i, e }
+    const from = op === 'append' ? -1 : nodes.findIndex((n) => n.seq === op.startSeq)
+    const to = op === 'append' ? -1 : nodes.findIndex((n) => n.seq === op.endSeq)
+    if (from >= 0 && to >= from) nodes.splice(from, to - from + 1, node)
+    else nodes.push(node)
+  }
+  return nodes.map((n) => n.e)
 }
 
 /** 宿主判定这一轮成了：说完了，或者说到长度上限。她有没有真的回应要另外看（responded）。 */
@@ -45,8 +67,8 @@ export function findMessage(events: readonly StoredEvent[], ref: string): number
 }
 
 /**
- * 这个会话是不是学生自己的私聊（用来判断定时任务、别的插件在里面发起的对话）。
- * 有别人（带 principal 的来源）说过话的不是。是她的主会话、家长亲手在里面说过话、只有 DSH 的定时任务在里面说话的，才算。
+ * 这个会话是不是学生自己的私聊。谁发起的这一轮都一样看，家长亲手说话的那一轮也是。
+ * 有别人（带 principal 的来源）说过话的不是，压缩掉了、重启过也算说过。是她的主会话、家长亲手在里面说过话、只有 DSH 的定时任务在里面说话的，才算。
  */
 export function ownChat(events: readonly StoredEvent[], home: boolean): boolean {
   const from = events.flatMap((e) => messageOf(e)?.source ?? []).filter((s) => (s as { form?: unknown }).form !== 'snapshot' && !isSchoolRpc(s))

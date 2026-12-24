@@ -16,6 +16,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { checkPresence, REAL_TEXT, SCHOOL_TEXT, type PresenceCheck, type RealPersona } from './persona-check.js'
 import { frameLands } from './student-preset.js'
+import { inContext, type StoredEvent } from './history.js'
 import type { Agent, DshContext, Logger, UserMessage } from './host.js'
 import type { AlertReason, Alerts } from '../core/alerts.js'
 import type { Excuse } from './opening.js'
@@ -71,11 +72,15 @@ function isMemento(data: unknown): boolean {
   return Array.isArray(blocks) && blocks.some((b) => typeof b?.text === 'string' && /\[dsh-memento(?:: frozen memory snapshot|：冻结记忆快照)/.test(b.text))
 }
 
-/** 聊天里的这一轮有没有带上记忆：这一轮附进来的消息，或者一直在会话里的快照。读不到会话历史是 null。 */
-function turnMemory(events: readonly { type: string; data?: unknown }[] | undefined): 'memory' | 'other' | 'none' | null {
+/**
+ * 聊天里的这一轮有没有带上记忆：还在上下文里的消息和快照都算，前几轮附的也算；已经压缩掉、清空的不算。
+ * 读不到会话历史是 null。
+ */
+function turnMemory(events: readonly StoredEvent[] | undefined): 'memory' | 'other' | 'none' | null {
   if (!events) return null
-  if (events.some((e) => e.type === 'system/message' && isMemento(e.data))) return 'memory'
-  const found = events.slice(events.findLastIndex((e) => e.type === 'turn/start') + 1).flatMap((e) => (e.type === 'user/message' ? [memoryIn(e.data as UserMessage)] : []))
+  const context = inContext(events)
+  if (context.some((e) => e.type === 'system/message' && isMemento(e.data))) return 'memory'
+  const found = context.flatMap((e) => (e.type === 'user/message' ? [memoryIn(e.data as unknown as UserMessage)] : []))
   return found.includes('memory') ? 'memory' : found.includes('other') ? 'other' : 'none'
 }
 

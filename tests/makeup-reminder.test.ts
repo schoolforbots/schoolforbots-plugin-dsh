@@ -130,6 +130,63 @@ describe('the makeup reminder', () => {
     expect(reminded(await d.play('main', walls))).toBe(1)
   })
 
+  const owner = { kind: 'user', rpcId: 'r1' }
+  for (const later of ['right away', 'after the context was compacted', 'after a restart', 'after both'])
+    it(`is not used up when the owner talks in a group chat others have talked in, ${later}`, async () => {
+      d = await chainDesk()
+      d.turn('group', guest)
+      d.turn('group', owner)
+      if (/compacted|both/.test(later)) d.compact('group')
+      if (/restart|both/.test(later)) d.start()
+      if (later !== 'right away') d.turn('group', owner)
+      expect(reminded(await d.play('group', walls))).toBe(0)
+      expect(d.school.claims()).toBe(0)
+      expect(reminded(await d.play('main', walls))).toBe(1)
+      expect(d.school.claims()).toBe(1)
+    })
+
+  it('is not used up by the owner in her main chat either, once others have talked there', async () => {
+    d = await chainDesk()
+    d.student.binding.home = 'home'
+    d.turn('home', guest)
+    d.turn('home', owner)
+    expect(reminded(await d.play('home', walls))).toBe(0)
+    expect(d.school.claims()).toBe(0)
+    expect(reminded(await d.play('main', walls))).toBe(1)
+  })
+
+  it('comes with the first thing the owner ever says in a private chat', async () => {
+    d = await chainDesk()
+    d.turn('chat', owner)
+    expect(d.dsh.events.get('chat')!.filter((e) => e.type === 'user/message')).toHaveLength(1)
+    expect(reminded(await d.play('chat', walls))).toBe(1)
+  })
+
+  it('in a new session for the same group, is held back when the session carries the old history or the relay speaks for the owner', async () => {
+    d = await chainDesk()
+    d.turn('group', guest)
+    // 从原来的会话分出来的：带着原来的历史
+    d.turn('fork', owner)
+    d.dsh.events.set('fork', [...d.dsh.events.get('group')!, ...d.dsh.events.get('fork')!])
+    expect(reminded(await d.play('fork', walls))).toBe(0)
+    // 家长在群里说话，由转发插件送进新会话
+    d.turn('relayed', { kind: 'user', plugin: 'relay' })
+    expect(reminded(await d.play('relayed', walls))).toBe(0)
+    expect(d.school.claims()).toBe(0)
+  })
+
+  it('in a new empty session for the same group, cannot be told from a private chat until someone else talks', async () => {
+    d = await chainDesk()
+    d.turn('group', guest)
+    d.turn('group-2', owner)
+    expect(reminded(await d.play('group-2', walls))).toBe(1)
+    d.later(24 * 60 * MIN)
+    d.turn('group-2', guest)
+    d.turn('group-2', owner)
+    expect(reminded(await d.play('group-2', walls))).toBe(0)
+    expect(d.school.claims()).toBe(1)
+  })
+
   it('is left alone by every place the owner looks', async () => {
     d = await chainDesk()
     const { school } = d.app

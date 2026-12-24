@@ -589,8 +589,8 @@ export function createApp(d: AppDeps) {
     const owner = !d.guard || d.guard.ownerTurn(sid)
     return {
       subagent,
-      // 不是家长亲手发起的，要确定是她自己的私聊才领：漏了以后在私聊里还会有，在群里说了就收不回来
-      ...(subagent || nested || atSchool ? {} : { remind: async () => owner || ((await d.ownChat?.(sid, !!school.studentAtHome(sid)).catch(() => false)) ?? false) }),
+      // 谁发起的都要确定是她自己的私聊才领，家长在群里亲自说话也不领：漏了以后在私聊里还会有，在群里说了就收不回来
+      ...(subagent || nested || atSchool ? {} : { remind: async () => (d.ownChat ? d.ownChat(sid, !!school.studentAtHome(sid)).catch(() => false) : owner) }),
       ...(d.presence ? { check: (student: string) => d.presence!.chat(student, exec?.agent as Agent | undefined) } : {}),
       elapsed: () => clock.elapsed() - from,
       ...(exec?.signal ? { signal: exec.signal } : {}),

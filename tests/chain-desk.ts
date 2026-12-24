@@ -91,9 +91,17 @@ export async function chainDesk(start = '2026-12-23T12:00:00', config: Partial<A
       say(source, '在忙什么？')
       if (self?.memory) say({ kind: 'plugin:memory' }, '她记得的事')
     },
+    /** 压缩：到现在为止的上下文（keep：最后几条除外）换成一段小结。历史照真 DSH 都留着。 */
+    compact(sid: string, keep = 0) {
+      const nodes = (dsh.events.get(sid) ?? []).flatMap((e, i) => (e.type === 'user/message' || e.type === 'system/message' ? [i] : []))
+      const data = { id: `m${++n}`, role: 'user', content: [{ type: 'text', text: '前面聊过的小结' }], source: { kind: 'compact-checkpoint', compactionId: `c${n}` } }
+      dsh.emit('session/event', { id: sid }, { type: 'user/message', data, surfaceOp: { op: 'replace', startSeq: nodes[0], endSeq: nodes[nodes.length - 1 - keep] } })
+    },
     step: (sid: string) => d.reading.onSessionEvent({ id: sid }, { type: 'step/start', data: {} }),
     result: (sid: string, callId: string, text: string, isError = false) => d.reading.onSessionEvent({ id: sid }, { type: 'tool/result', data: { message: { role: 'tool', toolCallId: callId, isError, content: [{ type: 'text', text }] } } }),
     async play(sid: string, args: Record<string, unknown>, o: CallOptions = {}): Promise<string> {
+      // 家长亲手发起的对话：会话里有家长说的话
+      if (!strangers.has(sid) && !atSchool.has(sid) && !o.subagent && !dsh.events.has(sid)) d.turn(sid, { kind: 'user', rpcId: 'r1' })
       if (!o.same) d.step(sid)
       const root = `call-${++n}`
       const nested = o.outer !== undefined

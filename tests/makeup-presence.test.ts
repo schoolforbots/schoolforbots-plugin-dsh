@@ -93,13 +93,33 @@ describe('a makeup line written in a turn without her own persona or memory', ()
     expect(counts).toEqual([1, 1, 1, 2])
   })
 
-  it('is about this turn: memory that came with an earlier turn does not count', async () => {
+  const LATER = { persona: true, memory: false }
+  it.each([
+    ['is still in the context', () => {}, true],
+    ['is still in the context after a restart', () => d.start(), true],
+    ['is in the part that compacting kept', () => d.compact('chat', 1), true],
+    ['was compacted away', () => d.compact('chat'), false],
+    ['was compacted away before a restart', () => (d.compact('chat'), d.start()), false],
+    ['was compacted away and came back with this turn', () => (d.compact('chat'), d.turn('chat', OWNER, BOTH)), true],
+  ])('goes by the context: memory from an earlier turn that %s', async (_, then, there) => {
     d = await chainDesk()
     d.turn('chat', OWNER, BOTH)
-    d.turn('chat', OWNER, { persona: true, memory: false })
+    then()
+    d.turn('chat', OWNER, LATER)
     await makeUp()
-    expect(d.notices).toHaveLength(1)
-    expect(d.notices[0]).toContain('她本人的记忆')
+    expect(madeUpOn()).toBe('2026-12-23')
+    expect(d.notices).toHaveLength(there ? 0 : 1)
+    if (!there) expect(d.notices[0]).toMatch(/她本人的记忆（没有核对到/)
+  })
+
+  it.each([[false], [true]])('goes by the context for a frozen snapshot too (system prompt written over: %s)', async (cleared) => {
+    d = await chainDesk()
+    const system = (text: string, surfaceOp: unknown) => d.dsh.emit('session/event', { id: 'chat' }, { type: 'system/message', data: { message: { role: 'system', content: [{ type: 'text', text }] } }, surfaceOp })
+    system('[dsh-memento: frozen memory snapshot] 她记得的事', 'append')
+    d.turn('chat', OWNER, LATER)
+    if (cleared) system('没有记忆的系统提示词', { op: 'replace', startSeq: 0, endSeq: 0 })
+    await makeUp()
+    expect(d.notices).toHaveLength(cleared ? 1 : 0)
   })
 
   it('says nothing about today’s line, or a makeup the school turned down', async () => {
