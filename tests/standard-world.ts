@@ -257,4 +257,3 @@ export function expectCell(w: World, act: Act, cell: Cell) {
 export const countsOf = (cell: Cell, hers = 0) => ({ mine: cell.mine ?? 0, hers, shared: cell.shared ?? 0, persona: cell.persona ?? 0, blocked: 0 })
 
 export const onStandard: Cell = { used: 'standard', real: '查不出', persona: 1 }
-
