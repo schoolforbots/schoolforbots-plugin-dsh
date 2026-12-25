@@ -1,6 +1,6 @@
 // 一条命令跑端到端测试：打包插件 → 起 compose（学校 + DSH）→ 等测试脚本跑完 → 拆掉。
 //   npm run e2e
-// 环境变量：E2E_MODEL=real（加 DEEPSEEK_API_KEY）用真模型；DSH_VERSION 指定 DSH 版本（默认 0.2.2-rc.5）；
+// 环境变量：E2E_MODEL=real（加 DEEPSEEK_API_KEY）用真模型；DSH_VERSION 指定 DSH 版本（默认 0.3.0-rc.5）；
 // SERVER_IMAGE 换服务端镜像；LEAD_MINUTES 几分钟后开课（默认 22）；E2E_TIMEZONE 换学校时区；E2E_KEEP=1 跑完不拆，方便查看。
 // 每种会话实际的系统提示词和核对结果写在 e2e/.out/（每次跑之前清空）。
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -34,6 +34,10 @@ let code = 1
 try {
   const up = compose(['up', '-d', '--build'])
   if (up.status !== 0) throw new Error('docker compose up 失败')
+  // server:main 会变：记下这一次用的是哪一份
+  const image = process.env.SERVER_IMAGE || 'ghcr.io/schoolforbots/server:main'
+  const digest = spawnSync('docker', ['image', 'inspect', '--format', '{{join .RepoDigests " "}}', image], { encoding: 'utf8' })
+  console.log(`服务端镜像：${String(digest.stdout).trim() || image}`)
   const logs = spawn('docker', [...file, 'logs', '-f', '--since', '0s', 'config', 'registration', 'class', 'club', 'dsh'], { stdio: 'inherit' })
   const wait = compose(['wait', 'dsh'], { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' })
   code = Number(String(wait.stdout).trim().split(/\s+/).at(-1))

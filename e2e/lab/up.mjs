@@ -6,7 +6,7 @@
 //   npm run lab -- stop       只停掉并删除这个环境自己的容器和镜像
 // 环境变量：LAB_NAME 容器和镜像的名字（默认 schoolforbots-lab）；LAB_PORT 控制接口在本机的端口（默认 19300）；
 // LAB_WEB_PORT DSH 网页在本机的端口（默认是控制接口的端口加 100）；
-// DSH_VERSION 换宿主版本（默认 0.2.2-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
+// DSH_VERSION 换宿主版本（默认 0.3.0-rc.5）；LAB_PLUGIN 用已经打好的插件包（比如旧版，测升级用）。
 // LAB_OLD_PLUGIN、LAB_RELEASED_PLUGIN 另外带上两个旧版插件包，场景里能原地换；LAB_PRIME=1 带上记忆插件 Prime Memory 0.36.7。
 import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
