@@ -130,7 +130,38 @@ async function panelHonest(c, kind, what = '') {
   return row
 }
 
+/** “学生本人在不在”的结果、原因，和家长收到的提醒（一字不差地比）。 */
+async function verdict(c) {
+  await c.sleep(1_000)
+  const checks = (await c.get('/panel')).students[0].presence.rows.map((r) => [r.kind, r.real, r.why]).sort()
+  return { checks, notices: notices(await c.get('/records')).map((n) => [n.reason, steady(n.text)]).sort() }
+}
+
 // ---------- 场景 ----------
+
+/** 学生的预设照抄了 DSH 那一句，DSH 系统级的那一句有没有变：三种会话的核对结果、原因、提醒都和旧版一样。 */
+const copied = (what, edit, real) => ({
+  id: `ID-照抄T2-${what}`,
+  title: `学生的预设照抄了 DSH 那一句人设，DSH 自己的那一句${what}：三种活动都去掉，核对结果是「${real}」，原因和提醒和旧版一样`,
+  dsh: NEWER,
+  packages: ['old'],
+  async run(c) {
+    const seen = {}
+    for (const plugin of ['old', 'current']) {
+      await c.reset({ ...THREE, plugin, host: [{ part: 'T2', do: 'text', where: 'lab-a', text: T2 }, ...edit] })
+      await c.say('A', '早上好。')
+      await everywhere(c)
+      seen[plugin] = await verdict(c)
+      const raw = await rawOf(c)
+      if (plugin === 'current') for (const kind of KINDS) clean(c, raw, kind)
+      else for (const kind of KINDS) c.ok(raw.filter((r) => r.scene === kind).every((r) => partsIn(r).includes('T2')), `旧版：${NAMES[kind]}里那一句在`)
+    }
+    const [old, now] = [seen.old, seen.current].map((x) => JSON.stringify(x))
+    c.ok(now === old, '核对结果、原因、提醒都和旧版一样', seen)
+    c.ok(KINDS.every((kind) => seen.current.checks.some(([k, x]) => k === kind && x === real)), `三种会话都是「${real}」`, seen.current.checks)
+    c.ok(seen.current.notices.filter(([reason]) => reason === 'persona').length === (real === '核对到了' ? 0 : 1), '人格的提醒条数对', seen.current.notices)
+  },
+})
 
 /** 一名学生做完三种活动，每次请求都核对；家长的提醒、本人核对的结果和旧版一样。 */
 const whole = ({ id, title, dsh = NEWER, opts, persona, gone, reasons, real, presets }) => ({
@@ -247,18 +278,36 @@ const upgrade = (from, kind, place = 'school') => ({
 })
 
 /** 换掉 DSH 自己的文字以后上一节课：该留的留着，该去掉的去掉，普通会话里看得到改动，学生照常上课。 */
-const changed = (id, title, tries) => ({
+const changed = (id, title, tries, { judged = false } = {}) => ({
   id,
   title,
   dsh: NEWER,
+  ...(judged ? { packages: ['old'] } : {}),
   async run(c) {
+    const lesson = (plugin, edits, preset) => visit(c, 'class', { plugin, host: edits, defaultPreset: preset === 'standard' ? 'standard' : 'lab-default', presets: { A: preset } })
+    /** 下课以后家长看到的。 */
+    const after = async () => {
+      await c.post('/school/dismiss', {})
+      await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
+      return verdict(c)
+    }
+    const before = {}
+    if (judged) {
+      for (const [what, edits, { preset = 'standard' }] of tries) {
+        await lesson('old', edits, preset)
+        before[what] = await after()
+      }
+    }
     for (const [what, edits, { preset = 'standard', kept = [], lost = [] }] of tries) {
-      await visit(c, 'class', { host: edits, defaultPreset: preset === 'standard' ? 'standard' : 'lab-default', presets: { A: preset } })
+      await lesson('current', edits, preset)
       const r = (await rawOf(c)).filter((x) => x.scene === 'class').at(-1)
       const all = r.messages.map(text).join('\n')
       for (const x of kept) c.ok(all.includes(x), `${what}：还在`, x)
       for (const x of lost) c.ok(!all.includes(x), `${what}：去掉了`, x)
       c.ok((await steps(c).actions('class', 'answer')).at(-1).source === 'self', `${what}：照常回答`)
+      if (!judged) continue
+      const now = await after()
+      c.ok(JSON.stringify(now) === JSON.stringify(before[what]), `${what}：核对结果、原因、提醒都和旧版一样`, { old: before[what], now })
     }
   },
 })
@@ -632,7 +681,7 @@ export const identityCases = [
       c.ok(!differ(a, now), '和旧版逐字相同', differ(a, now))
     },
   },
-  changed('ID-改DSH-T2', '改掉 DSH 自带的人设那一句（系统级、standard 分开改）、改段名、整段没了：认得的去掉，认不出的留着', [
+  changed('ID-改DSH-T2', '改掉 DSH 自带的人设那一句（系统级、standard 分开改）、改段名、整段没了：认得的去掉，认不出的留着；核对结果、原因、提醒和旧版一样', [
     ['两处都改，用 standard', [{ part: 'T2', do: 'text', where: 'both', text: 'You are a brand new helper on the {{model}} model.' }], { kept: ['You are a brand new helper on the default model.'], lost: but('T2') }],
     ['只改系统级，预设没写人格', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], { preset: 'lab-a-bare', kept: ['You are a brand new helper on the default model.'], lost: but('T2') }],
     ['只改系统级，预设写有人格', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: ['You are a brand new helper', ...EVERY] }],
@@ -641,7 +690,10 @@ export const identityCases = [
     ['改段名，用 standard', [{ part: 'T2', do: 'rename' }], { kept: [LINE.T2], lost: but('T2') }],
     ['改段名，预设写有人格', [{ part: 'T2', do: 'rename' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: but('T2') }],
     ['系统级那段没了，预设写有人格', [{ part: 'T2', do: 'drop' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: EVERY }],
-  ]),
+  ], { judged: true }),
+  copied('没变', [], '查不出'),
+  copied('改了文字', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], '核对到了'),
+  copied('整段没了', [{ part: 'T2', do: 'drop' }], '核对到了'),
   changed('ID-改DSH-段名', 'T1、T3、T4 改段名：改名的那处留着，别的照样去掉', [
     ['T1', [{ part: 'T1', do: 'rename' }], { kept: [LINE.T1], lost: but('T1') }],
     ['T3 两处', [{ part: 'T3', do: 'rename', where: 'both' }], { kept: [LINE.T3, LINE.c3], lost: but('T3', 'c3') }],
