@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createApp, DEFAULT_CONFIG, OWNER_ONLY, type ToolGuard } from '../src/dsh/app.js'
 import { createBrain } from '../src/dsh/brain.js'
+import { registerWhen, type ToolDef, type ToolsService, type ToolSource } from '../src/dsh/host.js'
 import { apply } from '../src/dsh/index.js'
 import { createOwnerTurns, fromPerson } from '../src/dsh/owner-turn.js'
 import { createSecrets, createStore, forgetStores } from '../src/dsh/store.js'
@@ -248,5 +249,58 @@ describe('guarded tools', () => {
     await dsh.ownerSays('s1', '群里有人说', { kind: 'user', plugin: 'qq-bridge' })
     expect(await when({ agent })).toBe(false)
     delete process.env.DSH_HOME
+  })
+
+  // DSH 0.3 的 register 不认 when，也不报错：两种工具服务下，每种轮次看得到的都要一样
+  const EVERY_TURN = ['school_broadcasts', 'school_commands', 'school_memory', 'school_status', 'school_timetable']
+  it.each([
+    ['DSH 0.2', false, true],
+    ['DSH 0.2', false, false],
+    ['DSH 0.3', true, true],
+    ['DSH 0.3', true, false],
+  ])('on %s (new tool service: %s) shows each turn only its own tools, with school_play everywhere: %s', async (_dsh, newTools, everywhere) => {
+    process.env.DSH_HOME = dir
+    dsh.newTools = newTools
+    apply(dsh.ctx, { enabled: false, playEverywhere: everywhere })
+    const all = [...OWNER_ONLY, ...EVERY_TURN, 'school_play'].sort()
+    const others = everywhere ? [...EVERY_TURN, 'school_play'].sort() : EVERY_TURN
+    expect(all).toHaveLength(16)
+    // 不带会话：DSH 靠它核对工具名，要全
+    expect(await dsh.visibleTools()).toEqual(all)
+    expect(await dsh.visibleTools('s1')).toEqual(others)
+    const forwarded = { kind: 'user', plugin: 'qq-bridge' }
+    for (const [source, seen] of [[owner, all], [forwarded, others], [owner, all]] as const) {
+      await dsh.ownerSays('s1', '你好', source, null)
+      expect(await dsh.visibleTools('s1')).toEqual(seen)
+      // 别的会话不跟着变
+      expect(await dsh.visibleTools('s2')).toEqual(others)
+    }
+    delete process.env.DSH_HOME
+  })
+
+  it('offers the very same tool object every time and hides it when the turn cannot be told', () => {
+    const def = { name: 'x' } as ToolDef
+    let source: ToolSource | undefined
+    let removed = false
+    const registered: unknown[] = []
+    const tools: ToolsService = { register: (d) => (registered.push(d), () => {}), include: (s) => ((source = s), () => void (removed = true)) }
+    const off = registerWhen(tools, def, (sid) => {
+      if (sid === 'broken') throw new Error('x')
+      return sid === 'yes'
+    })
+    // 只走 include，不再注册一遍，否则一直看得见
+    expect(registered).toEqual([])
+    expect(source!.getAll()).toEqual([def])
+    for (const scope of [{ id: 'yes' }, { session: { id: 'yes' } }]) {
+      expect(source!.getAll(scope)[0]).toBe(def)
+      expect(source!.get('x', scope)).toBe(def)
+    }
+    expect(source!.get('y', { id: 'yes' })).toBeUndefined()
+    for (const scope of [{ id: 'no' }, { id: 'broken' }, {}, null, 'preset']) {
+      expect(source!.getAll(scope)).toEqual([])
+      expect(source!.get('x', scope)).toBeUndefined()
+    }
+    off()
+    expect(removed).toBe(true)
   })
 })
