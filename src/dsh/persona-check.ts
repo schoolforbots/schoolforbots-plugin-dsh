@@ -41,7 +41,10 @@ interface PresetRegistry {
   acquireScope?(id?: string): Promise<{ key: unknown; [Symbol.asyncDispose]?: () => Promise<void> }>
 }
 
-type Assemble = (context: { agent?: Agent; scope?: unknown }) => Promise<Assembly>
+/** 组装时带上它：DSH 自带的身份说明这一次不去掉（identity.ts），核对学生本人用。DSH 把 context 原样交给监听。 */
+export const UNCUT = Symbol('schoolforbots.uncut')
+
+type Assemble = (context: { agent?: Agent; scope?: unknown; [UNCUT]?: true }) => Promise<Assembly>
 
 const assembler = (ctx: DshContext): Assemble | null => {
   const sp = ctx.systemPrompt as { assemble?: Assemble } | undefined
@@ -76,6 +79,12 @@ function renderContexts(a: Assembly): string {
 
 /** 面板上接在系统提示词后面的那一行。 */
 export const CONTEXTS_HEADING = '——下面是 DSH 每一步附进会话的运行时上下文（不在系统提示词里）——'
+
+/** 系统提示词，后面接着运行时上下文。 */
+function wholeText(a: Assembly): string {
+  const [sections, contexts] = [renderAssembly(a), renderContexts(a)]
+  return contexts ? `${sections}\n\n${CONTEXTS_HEADING}\n\n${contexts}` : sections
+}
 
 /**
  * 最近一次请求真正用的系统提示词，从会话记录里取；还没发过请求、读不到是 null。
@@ -113,12 +122,12 @@ const personaRaw = (a: Assembly): string | null => {
 /** 比较用：去掉首尾空白，空白合并成一个空格。不代入变量。 */
 export const normalize = (t: string): string => t.replace(/\s+/g, ' ').trim()
 
-/** 这个会话组装好的样子；读不到是 null。 */
-async function sessionAssembly(ctx: DshContext, agent: Agent): Promise<Assembly | null> {
+/** 这个会话组装好的样子；读不到是 null。uncut：DSH 自带的身份说明还没去掉的。 */
+async function sessionAssembly(ctx: DshContext, agent: Agent, uncut = false): Promise<Assembly | null> {
   const assemble = assembler(ctx)
   if (!assemble) return null
   try {
-    const a = await assemble({ agent, scope: agent })
+    const a = await assemble({ agent, scope: agent, ...(uncut ? { [UNCUT]: true as const } : {}) })
     return a && typeof a === 'object' ? a : null
   } catch {
     return null
@@ -194,8 +203,6 @@ export interface PresenceInput {
   fallback?: boolean
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设就从这个预设里取。 */
   studentPreset?: string | null
-  /** 人设那一段是 DSH 自带的那一句、被插件去掉了（identity.ts）：那一句的原文。 */
-  removedPersona?: () => string | null
 }
 
 /** 找学生人设时用的特征：她人设开头写死的一小段（不含 {{变量}}），至少这么长才拿来找，最多取这么长。 */
@@ -212,12 +219,12 @@ export function featureOf(persona: string): string | null {
 }
 
 /** 找不到她的人设时，是哪种情况（给家长反馈、给我们排查）。 */
-function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null, removed: string | null): string {
+function notFoundWhy(preset: string | null, ref: string, own: string[], session: Assembly, base: string | null): string {
   if (!preset) return '会话没有记下用的预设，系统提示词里也没有她的人设'
   if (preset === DSH_STANDARD_PRESET) return `会话用的是 DSH 默认的预设「${preset}」，不是学生的预设「${ref}」（可能是旧版插件用她的预设建会话失败时退回了默认预设），也没有别的插件把她的人设放进来`
   if (own.includes(preset)) return `会话用的是插件自带的预设「${preset}」，不是学生的预设「${ref}」，也没有别的插件把她的人设放进来`
   if (preset !== ref) return `会话用的是预设「${preset}」，不是学生的预设「${ref}」，系统提示词里没有她的人设`
-  const raw = personaRaw(session) ?? removed
+  const raw = personaRaw(session)
   if (raw === null) return `会话用的是学生的预设「${ref}」，但系统提示词里人设那一段不见了（可能被别的插件去掉了）`
   if (base !== null && normalize(raw) === normalize(base)) return `会话用的是学生的预设「${ref}」，但人设那一段被换成了 DSH 自带的人设`
   return `会话用的是学生的预设「${ref}」，但人设那一段被改成了别的内容（可能被别的插件改过）`
@@ -241,10 +248,9 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
     // 读不到就用要的那个
   }
   if (i.unread) preset = null
-  const session = await sessionAssembly(i.ctx, i.agent)
-  const sections = session ? renderAssembly(session) : null
-  const contexts = session ? renderContexts(session) : ''
-  const prompt = sections === null ? null : contexts ? `${sections}\n\n${CONTEXTS_HEADING}\n\n${contexts}` : sections
+  // 核对用没去掉 DSH 身份说明的那一份：她的人设可能刚好照抄了 DSH 那一句，拿去掉以后的找，会当成别的插件弄丢的
+  const session = await sessionAssembly(i.ctx, i.agent, true)
+  const prompt = session && wholeText(session)
   const inMessage = !!i.messageFrame
   const why: string[] = []
 
@@ -291,7 +297,7 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
       real = 'yes'
     } else {
       real = 'no'
-      why.push(`${notFoundWhy(preset, ref, own, session, base, i.removedPersona?.() ?? null)}（找的是她的预设「${ref}」里人设开头的「${feature}」）`)
+      why.push(`${notFoundWhy(preset, ref, own, session, base)}（找的是她的预设「${ref}」里人设开头的「${feature}」）`)
     }
   }
 
@@ -305,7 +311,9 @@ export async function checkPresence(i: PresenceInput): Promise<PresenceCheck> {
     school = 'no'
     why.push(prompt === null ? '读不到系统提示词，上学人设也没放进第一条消息' : '系统提示词里没有上学人设')
   }
-  return { preset, real, school, why: why.join('；'), prompt, inMessage }
+  // 给家长看的是学生真正用的那一份
+  const used = await sessionAssembly(i.ctx, i.agent)
+  return { preset, real, school, why: why.join('；'), prompt: used && wholeText(used), inMessage }
 }
 
 export const REAL_TEXT: Record<RealPersona, string> = { yes: '核对到了', no: '没有核对到', unknown: '查不出' }

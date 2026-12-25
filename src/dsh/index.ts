@@ -326,7 +326,6 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     ownPresets: () => PLUGIN_PRESETS,
     // 看记下的：拿她自己预设里的人设去找，这次实际用的是默认预设也照样拿她的找
     studentPreset: (student) => presets.resolve(student)?.preset ?? null,
-    removedPersona: identity.removedPersona,
     notify: tellParent,
     alerts,
     nameOf: (student) => nameFor(student)?.display ?? student,

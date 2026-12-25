@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { createIdentity, isDshPersona, type IdentityOptions } from '../src/dsh/identity.js'
 import { apply } from '../src/dsh/index.js'
 import type { DshContext, Session } from '../src/dsh/host.js'
-import { checkPresence, CONTEXTS_HEADING, sentPrompt, shownPrompt, type Assembly } from '../src/dsh/persona-check.js'
+import { CONTEXTS_HEADING, sentPrompt, shownPrompt, UNCUT, type Assembly } from '../src/dsh/persona-check.js'
 import { createPresence } from '../src/dsh/presence.js'
 import { createFakeDsh } from './fake-dsh.js'
 
@@ -33,6 +33,7 @@ describe('removing the coding-assistant identity from school sessions', () => {
   let logs: string[]
   let hook: Hook
   let prepended: boolean | undefined
+  let broken: boolean
   let identity: ReturnType<typeof createIdentity>
   const start = (read: () => State = () => state) => {
     const log = { info: () => {}, debug: () => {}, warn: (...a: unknown[]) => void logs.push(a.join(' ')) }
@@ -45,6 +46,7 @@ describe('removing the coding-assistant identity from school sessions', () => {
 
   beforeEach(() => {
     logs = []
+    broken = false
     state = {
       classSessions: [{ sid: 'class', student: 'ai1', open: true }],
       gameSessions: [{ sid: 'club', student: 'ai1', open: true }],
@@ -157,12 +159,28 @@ describe('removing the coding-assistant identity from school sessions', () => {
     await expect(hook(full(), { agent: { id: 'class' } }, async () => Promise.reject(new Error('others')))).rejects.toThrow('others')
   })
 
-  it('remembers the line it took out, and forgets it when it is gone', async () => {
-    expect(identity.removedPersona('class')).toBeNull()
+  it('hands over everything when the check of the student herself asks for it', async () => {
+    const given = full()
+    expect(await hook(given, { agent: { id: 'class', session: { id: 'class' } }, [UNCUT]: true }, async () => given)).toBe(given)
+    // 只管那一次：真正要用的照样去掉
+    expect(names(await run('class'))[0]).not.toContain(T1.name)
+  })
+
+  it.each([
+    ['the parent took the session over', () => void (state.classSessions = [{ sid: 'class', student: 'ai1', open: true, ownerTook: true }] as unknown as State['classSessions'])],
+    ['it could not read the store', () => void (broken = true)],
+  ])('no longer says a part is still there after %s: nothing was taken out this time', async (_what, happens) => {
+    start(() => {
+      if (broken) throw new Error('存档读不出来')
+      return state
+    })
     await run('class')
-    expect(identity.removedPersona('class')).toBe(T2.text)
-    await run('class', { ...full(), sections: [FILES] })
-    expect(identity.removedPersona('class')).toBeNull()
+    happens()
+    const given = full()
+    expect(await run('class', given)).toBe(given)
+    logs.length = 0
+    identity.onSessionEvent(sessionOf('class', [system([T1, T3, T4].map((x) => x.text).join('\n\n'))]), { type: 'system/message' })
+    expect(logs).toEqual([])
   })
 
   it('logs once per session and part when a part it took out is still sent', async () => {
@@ -216,25 +234,16 @@ describe('the system prompt that was really sent', () => {
     await dsh.dispose()
     rmSync(dir, { recursive: true, force: true })
   })
-})
 
-it('gives the parent the same reason as before when her persona was replaced by DSH\'s own line', async () => {
-  const dsh = createFakeDsh()
-  dsh.presets.push('hers')
-  dsh.personas.hers = '你是小鱼，说话爱用叠词，最喜欢下雨天。'
-  dsh.personas['(dsh)'] = T2.text
-  dsh.variables.set('model', () => 'm1')
-  const { sessionId } = await dsh.ctx.sessionController!.create({ agentPreset: 'hers' })
-  const { agent } = await dsh.ctx.sessionController!.resolveAgent(sessionId)
-  const why = async (gone: boolean) => {
-    dsh.assembleHooks.length = 0
-    dsh.assembleHooks.push((a, c) => (c.agent ? { ...a, sections: a.sections.flatMap((s) => (s.name !== T2.name ? [s] : gone ? [] : [{ ...s, text: T2.text }])) } : a))
-    return checkPresence({ ctx: dsh.ctx, agent: agent!, frame: '', schoolPersona: '', ownPresets: [], studentPreset: 'hers', ...(gone ? { removedPersona: () => T2.text } : {}) } as Parameters<typeof checkPresence>[0])
-  }
-  const [before, after] = [await why(false), await why(true)]
-  expect(before.why).toContain('人设那一段被换成了 DSH 自带的人设')
-  expect([after.real, after.why]).toEqual([before.real, before.why])
-  await dsh.dispose()
+  it('is what the panel shows for her main session too', async () => {
+    const dsh = createFakeDsh()
+    const p = createPresence({ ctx: dsh.ctx, log: { info() {}, warn() {}, debug() {} }, sectionApi: true, schoolPersona: () => '', frame: () => '', ownPresets: () => [], notify: () => {} })
+    const { sessionId } = await dsh.ctx.sessionController!.create({})
+    const { agent } = await dsh.ctx.sessionController!.resolveAgent(sessionId)
+    await p.main('ai1', sessionId, { ...agent!, session: sessionOf(sessionId, [system('真正发出去的')]) }, false)
+    expect(p.rows('ai1').map((r) => [r.kind, r.prompt])).toEqual([['main', '真正发出去的']])
+    await dsh.dispose()
+  })
 })
 
 it('is wired into the plugin: school sessions in the store lose the parts, others keep them', async () => {
@@ -245,6 +254,8 @@ it('is wired into the plugin: school sessions in the store lose the parts, other
   dsh.pluginSections = [T1, T3, T4]
   dsh.contexts = [CWD, C3, C4]
   dsh.variables.set('model', () => 'm1')
+  const logs: string[] = []
+  dsh.ctx.logger = () => ({ info: () => {}, warn: (...a: unknown[]) => void logs.push(a.join(' ')), debug: () => {} })
   const { mkdirSync, writeFileSync } = await import('node:fs')
   const ids = []
   for (let i = 0; i < 2; i++) ids.push((await dsh.ctx.sessionController!.create({})).sessionId)
@@ -258,6 +269,9 @@ it('is wired into the plugin: school sessions in the store lose the parts, other
   }
   expect(await parts(ids[0]!)).toEqual([CWD.name])
   expect(await parts(ids[1]!)).toEqual([T2.name, T1.name, T3.name, T4.name, CWD.name, C3.name, C4.name])
+  // 别的插件又加回来了：真正写进会话的提示词里还有，记日志；普通会话不记
+  for (const sid of ids) dsh.emit('session/event', sessionOf(sid, [system(T1.text)]), system(T1.text))
+  expect(logs.filter((x) => x.includes('还有 DSH 自带的身份说明'))).toEqual([expect.stringMatching(new RegExp(`${ids[0]} .*T1$`))])
   await dsh.dispose()
   delete process.env.DSH_HOME
   rmSync(dir, { recursive: true, force: true })
