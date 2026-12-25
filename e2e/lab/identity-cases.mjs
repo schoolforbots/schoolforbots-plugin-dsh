@@ -27,8 +27,21 @@ const lineOf = (line) => (line.startsWith('Current DeepSeek Harness implementati
 
 const modelOf = (r) => r.model.split('/')[1]
 const text = (m) => m.content[0].text
-/** 实际生效的系统提示词：最后一份。 */
-const systemOf = (r) => r.messages.filter((m) => m.role === 'system').map(text).filter(Boolean).at(-1) ?? ''
+/** 实际生效的系统提示词：最后一份；DSH 0.3 后来的只写变了的几段，照先后合起来。 */
+const systemOf = (r) => {
+  const system = r.messages.filter((m) => m.role === 'system')
+  if (!system.some((m) => m.sections)) return system.map(text).filter(Boolean).at(-1) ?? ''
+  let now = []
+  for (const m of system) {
+    if (m.reset) now = []
+    for (const s of m.sections ?? []) {
+      const i = now.findIndex((x) => x.name === s.name)
+      if (i < 0) now.push(s)
+      else now[i] = s
+    }
+  }
+  return now.filter((s) => s.text).sort((a, b) => a.order - b.order).map((s) => s.text).join('\n\n')
+}
 /** 这次请求里有哪几段。seen 是以前就在历史里的附加消息：升级前留下的不算。 */
 export const partsIn = (r, seen = new Set()) => [
   ...systemOf(r).split('\n\n').map((p) => partOf(p, modelOf(r))),
@@ -38,9 +51,10 @@ export const ALL_SIX = ['T1', 'T2', 'T3', 'T4', 'T3 附加消息', 'T4 附加消
 
 /** 去掉这几段和它们留下的空行以后的样子。 */
 const without = (r, parts) => {
-  const system = systemOf(r).split('\n\n').filter((p) => !parts.includes(partOf(p, modelOf(r)))).join('\n\n')
+  const cut = (t) => t.split('\n\n').filter((p) => !parts.includes(partOf(p, modelOf(r)))).join('\n\n')
+  const system = (m) => cut(m.sections ? text(m) : systemOf(r))
   const lines = (t) => t.replace(/\n\n([^\n]+)(?=\n|$)/g, (all, line) => (parts.includes(lineOf(line)) ? '' : all))
-  return { ...r, messages: r.messages.map((m) => ({ ...m, content: [{ type: 'text', text: m.role === 'system' ? system : lines(text(m)) }] })) }
+  return { ...r, messages: r.messages.map((m) => ({ ...m, content: [{ type: 'text', text: m.role === 'system' ? system(m) : lines(text(m)) }] })) }
 }
 
 /** 每次都不一样的值换成占位：时间、日期、材料的编号、过了多久。别的一个字都不动。 */
@@ -677,6 +691,27 @@ export const identityCases = [
       c.ok(ALL_SIX.every((p) => partsIn(got.off).includes(p)), '四段六处都在', partsIn(got.off))
       c.ok(!differ(got.off, got.none), '停用后和没装时相同', differ(got.off, got.none))
       c.ok(!systemOf(got.off).includes('机器人校园'), '没有学校的说明')
+    },
+  },
+  {
+    id: 'ID-改上学人设',
+    title: '上课中途改了上学人设：下一步就用新的；面板里“看系统提示词”仍是整份，她本人的人格在，各段隔着空行，没有旧的上学人设',
+    dsh: NEWER,
+    async run(c) {
+      const own = '我叫小甲，是一只住在海边灯塔里的小机器人，口头禅是蓝鲸灯芯。'
+      const wrote = '上课喜欢举手的小甲，说话慢一点，做事认真一点，喜欢看海，也喜欢和同学一起讨论问题，遇到不会的题会先想一想，再去问老师。'
+      await visit(c, 'class')
+      const before = await panelHonest(c, 'class', '改之前，')
+      c.ok(before.prompt.split('\n\n').includes(own) && before.prompt.includes(PERSONA), '改之前：她的人格自成一段，有上学人设', before.prompt.slice(0, 300))
+      c.ok((await c.post('/panel', { student: 'A', action: 'persona', args: { text: wrote } })).ok, '在面板上改了上学人设')
+      await speak(c, 'class')
+      const last = (await rawOf(c)).filter((r) => r.scene === 'class').at(-1)
+      c.ok(systemOf(last).includes(wrote) && !systemOf(last).includes(PERSONA), '下一步用的是新的上学人设', systemOf(last).slice(-300))
+      const after = await panelHonest(c, 'class', '改之后，')
+      c.ok(after.prompt.split('\n\n').includes(own) && after.prompt.includes(wrote) && !after.prompt.includes(PERSONA), '面板上：她的人格还在，上学人设是新的', after.prompt.slice(0, 300))
+      c.ok(!after.prompt.includes('The following replaces'), '面板上没有 DSH 替换段落时加的那一句')
+      const steadyPart = (p) => p.split('\n\n').filter((x) => !x.includes(PERSONA) && !x.includes(wrote))
+      c.ok(JSON.stringify(steadyPart(before.prompt)) === JSON.stringify(steadyPart(after.prompt)), '别的段落一字没变')
     },
   },
   {

@@ -48,6 +48,19 @@ const textOf = (m) =>
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v)
 const printOf = (tool) => createHash('sha256').update(JSON.stringify(sorted(tool))).digest('hex').slice(0, 16)
 
+/** 一条消息原样记下来。DSH 0.3 的系统提示词一段一块，后来的只写变了的几段：另外记下是哪几段，算实际生效的那一份要用。 */
+function rawMessage(m) {
+  const sections = m.role === 'system' && m.source?.sections
+  if (!Array.isArray(sections)) return { role: m.role, content: [{ type: 'text', text: textOf(m) }] }
+  const blocks = m.content.map((b) => b?.text ?? '')
+  return {
+    role: m.role,
+    content: [{ type: 'text', text: blocks.filter(Boolean).join('\n\n') }],
+    reset: !!m.source.reset,
+    sections: sections.map((s) => ({ name: s.name, order: s.order ?? 0, text: s.state === 'retired' ? null : blocks[s.contentIndex] ?? '' })),
+  }
+}
+
 function systemOf(o) {
   if (typeof o.system === 'string') return o.system
   return (o.messages ?? []).filter((m) => m?.role === 'system').map(textOf).join('\n')
@@ -139,7 +152,7 @@ class LabAdapter extends LlmAdapter {
     t.requests++
     turns.set(sid, t)
     const model = `${o.provider}/${o.model}`
-    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map((m) => ({ role: m.role, content: [{ type: 'text', text: textOf(m) }] })), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name), toolPrints: (o.tools ?? []).map(printOf) }
+    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map(rawMessage), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name), toolPrints: (o.tools ?? []).map(printOf) }
     if (typeof o.system === 'string') row.messages.unshift({ role: 'system', content: [{ type: 'text', text: o.system }] })
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
     // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
