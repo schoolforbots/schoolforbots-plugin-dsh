@@ -13,7 +13,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 /** 插件支持的最新 DSH。写死：npm 的 latest 可能已经超出插件支持的范围。换版本时连同下面的样本一起看。 */
-const DSH_VERSION = '0.2.2-rc.5'
+const DSH_VERSION = '0.3.0-rc.5'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const dir = join(root, 'node_modules', '.cache', 'check-dsh', DSH_VERSION)
 const probe = pathToFileURL(join(root, 'scripts', 'check-dsh-probe.mjs')).href
