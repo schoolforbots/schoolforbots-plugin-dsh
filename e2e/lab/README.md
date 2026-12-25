@@ -103,6 +103,8 @@ LAB_OLD_PLUGIN=旧版.tgz LAB_RELEASED_PLUGIN=已发布版.tgz LAB_PRIME=1 npm r
 npm run lab -- test ID-A01 ID-B01-默认预设-上课
 ```
 
+`ID-D…` 核对认不出、核对不了的时候：家长收到几条提醒、写了什么（`GET /panel` 的 `notices`，原因以 `identity-` 开头），学生照常参加、看不到提醒，日志（`GET /log`）里有 DSH 版本和是哪一段。插件刚启动的一分钟里不下“找不到”的结论，等不及可以 `POST /time` 往后拨 2 分钟，几秒后就有。
+
 最低支持的 DSH 用 `DSH_VERSION=0.2.1-rc.2` 另起一套，跑没写着“没跑”的那几个。
 
 ## 记忆插件

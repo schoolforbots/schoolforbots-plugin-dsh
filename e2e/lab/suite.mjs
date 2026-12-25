@@ -1,8 +1,9 @@
 // 隔离环境的自动场景：npm run lab -- test [编号…]
 import { cases as school } from './cases.mjs'
+import { alertCases } from './identity-alert-cases.mjs'
 import { identityCases } from './identity-cases.mjs'
 
-const cases = [...school, ...identityCases]
+const cases = [...school, ...identityCases, ...alertCases]
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
