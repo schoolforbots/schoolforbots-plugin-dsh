@@ -28,3 +28,5 @@ jobs:
       - run: npm test
       # The build also wraps the browser half (src/client) into lib/client.js; a broken build would break installs.
       - run: npm run build
+      # Boots the pinned DSH and checks the built-in identity parts the plugin takes out of school sessions; every broken sample must be caught.
+      - run: npm run check-dsh
