@@ -6,9 +6,11 @@
 // - 所有学生共用的一项设置：raiseAll 只提醒一次，列给每个学生；clearAll 恢复。
 // - 按共用的那几个学生合成一组记的：可能共用预设、可能共用记忆。share 每次给出现在判断出来的全部分组：
 //   有新的学生加进一组才再提醒一次，有人退出不提醒；一直没再判断出来满 SETTLE_MS 才算恢复（刚启动时别的插件还没加载完，不能马上清掉）。
+// - DSH 自己的问题（identity.ts）：哪个学生先碰上都是同一件事，几样、几名学生合成一条。raiseShared 有新的一样才再提醒，
+//   后来碰上的学生只加进这一条；clearAll 恢复。
 import { clock } from './clock.js'
 
-export type AlertReason = 'persona' | 'memory' | 'preset' | 'workspace' | 'session' | 'split-memory' | 'shared-preset' | 'shared-memory' | `switch-${string}`
+export type AlertReason = 'persona' | 'memory' | 'preset' | 'workspace' | 'session' | 'split-memory' | 'shared-preset' | 'shared-memory' | `switch-${string}` | `identity-${string}`
 export type SharedReason = 'shared-preset' | 'shared-memory'
 
 export interface Alert {
@@ -25,6 +27,8 @@ interface OpenAlert extends Alert {
   seen?: Record<string, number>
   /** 分活动的：哪几种还没恢复，各是什么说法。 */
   about?: Record<string, string>
+  /** DSH 自己的问题：不跟着哪一个学生走，还有别的学生就留着。 */
+  host?: true
 }
 
 export interface AlertState {
@@ -51,9 +55,15 @@ export interface Alerts {
   clear(reason: AlertReason, student: string, about?: string): void
   /** 分活动的：她不再参加的那几种不用再等它恢复。 */
   keepOnly(reason: AlertReason, still: (student: string, about: string) => boolean): void
-  isOpen(reason: AlertReason, student: string): boolean
+  /** 这个原因还没恢复；不写学生的，哪个学生的都算。 */
+  isOpen(reason: AlertReason, student?: string): boolean
   /** 几个学生共用的一项设置：合成一条，恢复以前只提醒一次（后来报名的学生只加进这一条）。返回这次有没有提醒。 */
   raiseAll(reason: AlertReason, students: string[], text: string): boolean
+  /**
+   * DSH 自己的问题，几样合成一条：reasons 里有哪个学生都还没碰上过的才提醒，都提醒过的只把这个学生加进去。
+   * 说法换成最新的：family 是要一起换的（同一类里还没恢复的），不写就是 reasons。返回这次有没有提醒。
+   */
+  raiseShared(reasons: AlertReason[], student: string, text: string, family?: AlertReason[]): boolean
   clearAll(reason: AlertReason): void
   /** 现在判断出来的全部分组（没有是空数组）；这次查不出来就不要调。 */
   share(reason: SharedReason, groups: { students: string[]; text: string }[]): void
@@ -61,8 +71,8 @@ export interface Alerts {
   of(student: string): Alert[]
   /** 发过的提醒，新的在前。 */
   sent(): Alert[]
-  /** 学生不在了。 */
-  forget(student: string): void
+  /** 学生不在了。others：还有没有别的学生（DSH 自己的问题要留着，不然她们会再收到一次）。 */
+  forget(student: string, others?: boolean): void
 }
 
 export function createAlerts(o: { store?: AlertStore; now?: () => number; onSend?: (a: Alert) => void } = {}): Alerts {
@@ -138,7 +148,7 @@ export function createAlerts(o: { store?: AlertStore; now?: () => number; onSend
         if (gone.length) settle(a, gone)
       }
     },
-    isOpen: (reason, student) => !!find(reason, student),
+    isOpen: (reason, student) => (student === undefined ? state.open.some((a) => a.reason === reason) : !!find(reason, student)),
     raiseAll(reason, students, text) {
       if (!students.length) return false
       const a = state.open.find((x) => x.reason === reason)
@@ -155,6 +165,25 @@ export function createAlerts(o: { store?: AlertStore; now?: () => number; onSend
       send({ reason, students, text, at })
       save()
       return true
+    },
+    raiseShared(reasons, student, text, family = reasons) {
+      const at = now()
+      const fresh = reasons.filter((r) => !state.open.some((a) => a.reason === r))
+      let changed = fresh.length > 0
+      for (const a of state.open) {
+        if (reasons.includes(a.reason) && !a.students.includes(student)) {
+          a.students.push(student)
+          changed = true
+        }
+        if (family.includes(a.reason) && a.text !== text) {
+          a.text = text
+          changed = true
+        }
+      }
+      for (const reason of fresh) state.open.push({ reason, students: [student], text, at, host: true })
+      if (fresh.length) send({ reason: fresh[0]!, students: [student], text, at })
+      if (changed) save()
+      return fresh.length > 0
     },
     clearAll(reason) {
       if (!state.open.some((a) => a.reason === reason)) return
@@ -207,14 +236,16 @@ export function createAlerts(o: { store?: AlertStore; now?: () => number; onSend
       return state.open.filter((a) => a.students.includes(student) && !seen.has(a.text) && (seen.add(a.text), true)).map(({ reason, students, text, at }) => ({ reason, students, text, at }))
     },
     sent: () => state.sent,
-    forget(student) {
-      const before = state.open.length
-      state.open = state.open.flatMap((a) => {
-        if (!a.students.includes(student)) return [a]
+    forget(student, others = false) {
+      const left = state.open.flatMap((a) => {
         const students = a.students.filter((x) => x !== student)
+        if (a.host) return students.length || others ? [students.length === a.students.length ? a : { ...a, students }] : []
+        if (students.length === a.students.length) return [a]
         return a.seen && students.length > 1 ? [{ ...a, students }] : []
       })
-      if (state.open.length !== before) save()
+      const changed = left.length !== state.open.length || left.some((a, i) => a !== state.open[i])
+      state.open = left
+      if (changed) save()
     },
   }
 }

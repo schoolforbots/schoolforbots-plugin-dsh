@@ -2476,7 +2476,7 @@ export class School {
           const s = target()
           if (s.studentId !== null) return fail(`已经报过名的学生不能直接删：要离开学校用 ${cmd} withdraw 确认。`)
           this.students.splice(this.students.indexOf(s), 1)
-          this.host.alerts?.forget(s.aiId)
+          this.host.alerts?.forget(s.aiId, this.students.length > 0)
           this.save()
           return ok(`删掉了没报完名的「${displayNameOf(s)}」。`)
         }
