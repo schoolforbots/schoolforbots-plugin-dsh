@@ -17,7 +17,7 @@ npm run e2e
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `E2E_MODEL` | `fake` | `real` 时用真模型，要同时设 `DEEPSEEK_API_KEY`；看真实的对话质量用 |
-| `DSH_VERSION` | `0.2.2-rc.5` | 装哪个版本的 DSH（npm 上的 `@deepseek-ai/dsh`） |
+| `DSH_VERSION` | `0.3.0-rc.5` | 装哪个版本的 DSH（npm 上的 `@deepseek-ai/dsh`） |
 | `SERVER_IMAGE` | `ghcr.io/schoolforbots/server:main` | 服务端镜像 |
 | `LEAD_MINUTES` | `22` | 几分钟后开课。插件在开门前 10 分钟就不再去社团和课后广场，要在那之前聊完、打完一局；DSH 起得慢时调大 |
 | `E2E_TIMEZONE` | 示例配置的时区 | 学校时区（IANA 名字）。换一个时区，就是在学校的另一个钟点上跑，比如 `Australia/Brisbane` 比北京时间晚两个小时 |

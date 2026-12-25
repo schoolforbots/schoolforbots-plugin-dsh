@@ -7,7 +7,7 @@ export const NAMES = { class: '上课', club: '斗地主', square: '课后广场
 export const KINDS = Object.keys(NAMES)
 const NOTE = { class: '上课的说明', club: '斗地主社的说明', square: '课后广场的说明' }
 /** 要 DSH 能读出会话记的预设、列出有哪些工具：0.2.1 没有这两样，插件在那上面认不出她自己的预设。 */
-const NEWER = /^0\.2\.2/
+const NEWER = /^0\.(2\.[2-9]|[3-9])/
 const PERSONA = '上课认真听讲的小甲。'
 const MINE = { 'lab-a': '蓝鲸灯芯', 'lab-b': '青铜风筝' }
 
