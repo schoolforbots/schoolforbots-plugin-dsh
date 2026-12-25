@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createIdentity, isDshPersona, type IdentityOptions } from '../src/dsh/identity.js'
 import { apply } from '../src/dsh/index.js'
 import type { DshContext, Session } from '../src/dsh/host.js'
-import { CONTEXTS_HEADING, sentPrompt, shownPrompt, UNCUT, type Assembly } from '../src/dsh/persona-check.js'
+import { CONTEXTS_HEADING, renderAssembly, sentPrompt, shownPrompt, UNCUT, type Assembly } from '../src/dsh/persona-check.js'
 import { createPresence } from '../src/dsh/presence.js'
 import { SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
@@ -68,6 +68,22 @@ describe('removing the coding-assistant identity from school sessions', () => {
     got.contexts!.unshift({ name: 'later', text: 'x' })
     expect(given.contexts).toHaveLength(3)
     expect(logs).toEqual([])
+  })
+
+  it('tells a session that already has the parts that they no longer apply on DSH 0.3, where nothing else takes them back', async () => {
+    const withOrder = (a: Assembly): Assembly => ({ ...a, sections: a.sections!.map((s, order) => ({ ...s, order })) })
+    const given = withOrder(full())
+    const got = await run('class', given)
+    // 名字和位置不变，换成作废的那一句；DSH 看会话里有没有写过这一段，没写过就什么都不写
+    expect(got.sections!.map((s) => [s.name, s.order, !!s.retire])).toEqual([[T1.name, 0, true], [T2.name, 1, true], [FILES.name, 2, false], [T3.name, 3, true], [T4.name, 4, true], [SCHOOL.name, 5, false]])
+    expect(got.sections![0]).toEqual({ name: T1.name, order: 0, text: 'The earlier instructions from harness:identity no longer apply.', interpolate: false, retire: true })
+    expect(names(got)[1]).toEqual([CWD.name])
+    expect(given).toEqual(withOrder(full()))
+    // 作废的不算提示词的内容，也不会再处理一遍
+    expect(renderAssembly(got)).toBe([FILES.text, SCHOOL.text].join('\n\n'))
+    expect((await run('class', got)).sections).toEqual(got.sections)
+    // 普通会话照旧原样
+    expect(await run('someone-else', given)).toBe(given)
   })
 
   it('hands every other session back untouched', async () => {

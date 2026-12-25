@@ -1,6 +1,6 @@
 // 学校会话（上课、斗地主、课后广场）里去掉 DSH 自带的“写代码的助手”身份：她去上学时，不该先被告诉自己是写代码的助手。
 //
-// DSH 每一步都重新组装系统提示词和运行时上下文，组装完经过 system-prompt/assemble；这里挂在最外层，拿到最后的结果再去掉几段：
+// DSH 每一步都重新组装系统提示词和运行时上下文，组装完经过 system-prompt/assemble；这里挂在最外层，拿到最后的结果再去掉几段（DSH 0.3 起标成作废，见 retired）：
 // - T1 harness:identity、T3 harness:source、T4 app:web-surface：讲的是 DSH 程序和网页界面，按段名去掉，不看文字。
 //   T3、T4 在系统提示词和运行时上下文里各有一处，各自判断。
 // - T2 deployment:persona-prefix：这一段也放学生预设里的人格，整段就是 DSH 自带的那一句才去掉，差一个字都留着。
@@ -45,7 +45,7 @@ export const WHERE_TEXT = { sections: '系统提示词', contexts: '运行时上
 /** 六处里找不到的：没有这个段名，或者文字是空的。 */
 export const missingPlaces = (a: Assembly): Place[] => PLACES.filter((p) => !a[p.where]?.some((s) => s?.name === p.name && String(s.text ?? '').trim()))
 /** 放人设的那一段。 */
-export const personaOf = (a: Assembly): Part | undefined => a.sections?.find((s) => s?.name === PERSONA_SECTION)
+export const personaOf = (a: Assembly): Part | undefined => a.sections?.find((s) => s?.name === PERSONA_SECTION && !s.retire)
 
 /** DSH 自带的那一句人设（系统级和自带的预设里都这样写）。 */
 const DSH_PERSONA = (model: string): string => `You are a coding agent powered by the ${model} model.`
@@ -93,6 +93,12 @@ const kindOf = (error: unknown): string => {
   const e = error as { name?: unknown; code?: unknown } | null
   return [e?.name, e?.code].filter((x) => typeof x === 'string' && /^[\w./-]{1,60}$/.test(x)).join(' ') || '出错'
 }
+
+/**
+ * DSH 0.3 起，写进会话的段落不会因为后来没有了就撤掉，要说一声作废：以前没去掉过、又接着用的会话（刚从旧版升上来、
+ * 上次核对不了）里才不会一直留着。那一句照 DSH 自己的写法；会话里没写过这一段的，DSH 什么都不写。
+ */
+const retired = (s: Part): Part => ({ name: s.name, order: s.order, text: `The earlier instructions from ${s.name} no longer apply.`, interpolate: false, retire: true })
 
 export function createIdentity(o: IdentityOptions) {
   const now = o.now ?? clock.now
@@ -142,10 +148,11 @@ export function createIdentity(o: IdentityOptions) {
   function strip(a: Assembly): { left: Assembly; gone: Map<string, string> } {
     const vars = a.variables ?? {}
     const gone = new Map<string, string>()
-    const sections = a.sections?.filter((s) => {
-      const code = BY_NAME[String(s.name)] ?? (s.name === PERSONA_SECTION && isDshPersona(s, vars) ? 'T2' : null)
-      if (code) gone.set(code, sectionText(s, vars))
-      return !code
+    const sections = a.sections?.flatMap((s) => {
+      const code = s.retire ? null : BY_NAME[String(s.name)] ?? (s.name === PERSONA_SECTION && isDshPersona(s, vars) ? 'T2' : null)
+      if (!code) return [s]
+      gone.set(code, sectionText(s, vars))
+      return typeof s.order === 'number' ? [retired(s)] : []
     })
     return { gone, left: { ...a, ...(sections ? { sections } : {}), ...(a.contexts ? { contexts: a.contexts.filter((c) => !BY_NAME[String(c.name)]) } : {}) } }
   }
