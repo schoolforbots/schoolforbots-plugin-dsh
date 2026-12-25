@@ -331,6 +331,9 @@ const changed = (id, title, tries, dsh = null) => ({
       await lesson('old', edits, preset)
       const before = await after()
       await lesson('current', edits, preset)
+      // 改动真的生效了：别把 DSH 的模块改坏，变成整段没了
+      const system = JSON.stringify(await c.get('/system'))
+      for (const e of edits.filter((x) => x.do === 'text' && x.part !== 'T2')) c.ok(system.split(JSON.stringify(e.text)).length === (e.part === 'T1' ? 2 : 3), `${what}：DSH 里是新的文字`, e)
       const r = (await rawOf(c)).filter((x) => x.scene === 'class').at(-1)
       const all = r.messages.map(text).join('\n')
       for (const x of kept) c.ok(all.includes(x), `${what}：还在`, x)
@@ -779,6 +782,7 @@ export const identityCases = [
         [[{ part: 'T1', do: 'rename' }], 1, (a) => !has(a, 'harness:identity')[0]],
         [[{ part: 'T2', do: 'text', where: 'both' }], 2, (a) => !a.sections.some((s) => s.text === T2)],
         [[{ part: 'T2', do: 'rename' }], 1, (a) => !has(a, 'deployment:persona-prefix')[0]],
+        [[{ part: 'T3', do: 'text', where: 'both', text: 'Three.' }, { part: 'T4', do: 'text', where: 'both', text: 'Four.' }], 4, (a) => ['Three.', 'Four.'].every((t) => [a.sections, a.contexts].every((x) => x.some((s) => s.text === t)))],
         [[{ part: 'T3', do: 'drop', where: 'both' }, { part: 'T4', do: 'rename', where: 'context' }], 3, (a) => String(has(a, 'harness:source')) === 'false,false' && String(has(a, 'app:web-surface')) === 'true,false'],
         [[{ part: 'check', do: 'empty' }], 1, (a) => !a.sections.length && !a.contexts.length],
       ]

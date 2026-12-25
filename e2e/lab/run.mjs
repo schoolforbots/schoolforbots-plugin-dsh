@@ -82,13 +82,13 @@ function startDsh(config) {
       if (process.env.LAB_VERBOSE) process.stdout.write(c)
     })
   }
-  child.once('exit', (code) => log(`dsh 退出（${code}）`))
+  child.once('exit', (code, signal) => log(`dsh 退出（${code ?? signal}）`))
   dsh = { child, url: () => /dsh web: (http:\/\/\S+)/.exec(out)?.[1], config }
 }
 
 async function connect() {
   for (let i = 0; !dsh.url(); i++) {
-    if (i > 400) throw new Error('DSH 没起来')
+    if (i > 400 || ended(dsh.child)) throw new Error('DSH 没起来')
     await sleep(250)
   }
   const res = await fetch(dsh.url(), { redirect: 'manual' })
@@ -122,10 +122,14 @@ const inside = async (path, body) => {
   return data
 }
 
+const ended = (child) => child.exitCode !== null || child.signalCode !== null
+
 async function stopDsh(kill = false) {
   if (!dsh) return
   const { child } = dsh
   dsh = null
+  // 自己先退出了的，不会再有退出的通知
+  if (ended(child)) return
   const signal = (name) => {
     try {
       process.kill(-child.pid, name)
@@ -269,8 +273,10 @@ const readState = () => JSON.parse(readFileSync(`${PLUGIN_DIR}/state.json`, 'utf
 /** 现在对 DSH 自己的文件做着哪些改动。 */
 let edits = []
 const editDsh = (list) => {
+  // 看不懂的会报错，这时什么都没改：以前的记录留着
+  const changed = editHost(list)
   edits = list
-  return editHost(list)
+  return changed
 }
 
 /** 在容器里跑 dsh plugin。装卸时辅助插件的文件会换回原样：再改一遍。 */

@@ -19,8 +19,8 @@ const NEW_TEXT = { T1: 'You are a helper that runs inside DeepSeek Harness.', T2
 const js = (t) => JSON.stringify(t)
 /** T3、T4 在 dsh-harness-dev-context 里各有两处：系统提示词（section）和附加消息（context）。 */
 const DEV = {
-  T3: { id: 'HARNESS_SOURCE', name: 'harness:source', section: 'source ?? HARNESS_SOURCE_PROMPT', context: 'text: `Current DeepSeek Harness implementation checkout: ${JSON.stringify(SOURCE_ROOT)}.`' },
-  T4: { id: 'WEB_SURFACE', name: 'app:web-surface', section: 'web ?? WEB_SURFACE_PROMPT', context: 'text: () => `Current DeepSeek Harness Web GUI URL: ${JSON.stringify(ctx.webApp.getAdvertisedUrl())}.`' },
+  T3: { id: 'HARNESS_SOURCE', name: 'harness:source', section: 'admitted(context).source ?? HARNESS_SOURCE_PROMPT', context: 'text: `Current DeepSeek Harness implementation checkout: ${JSON.stringify(SOURCE_ROOT)}.`' },
+  T4: { id: 'WEB_SURFACE', name: 'app:web-surface', section: 'admitted(context).web ?? WEB_SURFACE_PROMPT', context: 'text: () => `Current DeepSeek Harness Web GUI URL: ${JSON.stringify(ctx.webApp.getAdvertisedUrl())}.`' },
 }
 const open = (kind, id) => `ctx.systemPrompt.${kind}({\n\t\tname: ${id},`
 
