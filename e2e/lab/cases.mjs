@@ -18,6 +18,12 @@ const tool = async (c, chat, line) => {
 }
 /** 家长打一条 /school 命令，返回回话。 */
 export const command = async (c, line, chat = 'A') => (await c.post('/command', { chat, line: `/school ${line}` })).text ?? JSON.stringify(await c.post('/command', { chat, line: `/school ${line}` }))
+/** 按条件给模型看工具，DSH 0.2.2 起才有；0.2.1 上一直都看得见，只在调用时拒绝。 */
+const HIDES = /^0\.(2\.[2-9]|[3-9])/
+/** 任何会话都能用的学校工具，和只在家长亲手发的消息里才有的。 */
+const ANY_TURN = ['school_broadcasts', 'school_commands', 'school_memory', 'school_status', 'school_timetable']
+const OWNER_TURN = ['school_agree_rules', 'school_avatar', 'school_club', 'school_enroll', 'school_intro', 'school_move', 'school_replay', 'school_story', 'school_verify_code', 'school_write_persona']
+const schoolTools = (r) => r.tools.filter((t) => t?.startsWith('school_')).sort()
 const kinds = (rows, kind) => [...new Set(rows.filter((r) => r.type === 'model_request' && r.sessionKind === kind).map((r) => r.session))]
 
 /** 常用的几步。 */
@@ -2010,6 +2016,69 @@ export const cases = [
       c.ok(sent.length === 1 && sent[0].text.includes('lab/fancy'), '一共只提醒 1 次', sent)
       c.ok((await s.actions('class', 'answer')).every((r) => r.source === 'self'), '每次都由她本人的会话回答')
       unseen(c, await c.get('/records'))
+    },
+  },
+  {
+    id: 'C07-家长专用工具',
+    title: '同一个会话里家长、群聊、家长轮着来，重启后先来群聊：每一轮只看得到该看到的学校工具；「课外活动在所有会话里都能用」关掉后群聊里没有 school_play',
+    dsh: HIDES,
+    async run(c) {
+      for (const playEverywhere of [true, false]) {
+        const what = playEverywhere ? '开着' : '关着'
+        await c.reset({ students: ['A'], config: { square: false, playEverywhere } })
+        const others = [...ANY_TURN, ...(playEverywhere ? ['school_play'] : [])].sort()
+        const all = [...ANY_TURN, ...OWNER_TURN, 'school_play'].sort()
+        const turn = async (group, when) => {
+          await c.say('A', group ? '群里有人问：今天上什么课？' : '今天上什么课？', { group })
+          const seen = schoolTools((await c.get('/raw')).filter((r) => r.type === 'raw' && r.scene === 'main').at(-1))
+          const want = group ? others : all
+          c.ok(JSON.stringify(seen) === JSON.stringify(want), `${what}，${when}：看得到 ${want.length} 个学校工具`, seen)
+        }
+        await turn(false, '家长先说')
+        await turn(true, '接着是群聊')
+        await turn(false, '又是家长')
+        await c.post('/restart', { kill: false })
+        await turn(true, '重启后先来群聊')
+        await turn(false, '重启后家长再说')
+      }
+    },
+  },
+  {
+    id: 'C07-群聊调用',
+    title: '群聊里让学生调用家长专用的工具：办不成，她没有入社；家长亲手说的办得成',
+    async run(c) {
+      await c.reset({ students: ['A'], config: { square: false } })
+      const joined = async () => (await c.get('/state')).students[0].club.enabled
+      const line = 'school_club {"action":"on"}'
+      const back = async (group) => {
+        await c.say('A', `工具 ${line}`, { group })
+        return (await c.get('/raw')).filter((r) => r.type === 'raw' && r.scene === 'main').at(-1).messages.filter((m) => m.role === 'tool').at(-1)?.content[0]?.text ?? ''
+      }
+      c.ok(!(await joined()), '一开始没有入社')
+      const refused = await back(true)
+      c.ok(!(await joined()), '群聊里调了，没有入社', refused)
+      await back(false)
+      c.ok(await joined(), '家长亲手说的，入社了')
+    },
+  },
+  {
+    id: 'C07-学校会话',
+    title: '上课会话里看得到的学校工具不随这些改变：放开全部工具时也没有家长专用的',
+    dsh: HIDES,
+    packages: ['old'],
+    async run(c) {
+      for (const classOpenTools of [false, true]) {
+        const seen = {}
+        for (const plugin of ['old', 'current']) {
+          await c.reset({ students: ['A'], plugin, config: { square: false, classOpenTools }, lesson: { title: '灯塔的故事' } })
+          await steps(c).entered('class')
+          await steps(c).lesson()
+          seen[plugin] = (await c.get('/raw')).filter((r) => r.type === 'raw' && r.scene === 'class').map(schoolTools)
+        }
+        const what = classOpenTools ? '放开全部工具' : '不放开'
+        c.ok(seen.current.length > 0 && seen.current.every((t) => !t.some((name) => OWNER_TURN.includes(name))), `${what}：没有家长专用的工具`, seen.current)
+        c.ok(JSON.stringify(seen.current[0]) === JSON.stringify(seen.old[0].filter((name) => !OWNER_TURN.includes(name))), `${what}：别的学校工具和旧版一样`, [seen.old[0], seen.current[0]])
+      }
     },
   },
   ...CUT,

@@ -419,7 +419,7 @@ export const identityCases = [
     async run(c) {
       await visit(c, 'class', { defaultPreset: 'standard', presets: { A: 'standard' }, config: { classOpenTools: false } })
       const first = (await rawOf(c)).find((r) => r.scene === 'class').session
-      await c.post('/config', { classTools: 'working_directory：看看自己在哪' })
+      await c.post('/config', { classTools: 'todo_write：记一条待办' })
       await c.sleep(1_000)
       await speak(c, 'class')
       const rows = clean(c, await rawOf(c), 'class')
