@@ -27,6 +27,10 @@ export interface Part {
   name?: string
   text?: string
   interpolate?: boolean
+  /** DSH 0.3 起每一段都带，更早的没有。 */
+  order?: number
+  /** DSH 0.3 起：这一段作废，text 是告诉模型的那一句；会话里没写过这一段的，DSH 什么都不写。 */
+  retire?: boolean
 }
 
 export interface Assembly {
@@ -62,7 +66,7 @@ export function sectionText(s: Part, vars: Record<string, string | undefined>): 
 export function renderAssembly(a: Assembly, skip: string[] = []): string {
   const vars = a.variables ?? {}
   return (a.sections ?? [])
-    .filter((s) => !skip.includes(String(s.name ?? '')))
+    .filter((s) => !s.retire && !skip.includes(String(s.name ?? '')))
     .map((s) => sectionText(s, vars))
     .filter((t) => t.length > 0)
     .join('\n\n')
@@ -133,7 +137,7 @@ export function shownPrompt(assembled: string | null, session: Session | undefin
   return at < 0 ? sent : sent + assembled!.slice(at)
 }
 
-const personaPart = (a: Assembly): Part | undefined => (a.sections ?? []).find((x) => x?.name === PERSONA_SECTION)
+const personaPart = (a: Assembly): Part | undefined => (a.sections ?? []).find((x) => x?.name === PERSONA_SECTION && !x.retire)
 
 /** 人设那一段没代入变量的原文；没有这一段是 null。 */
 const personaRaw = (a: Assembly): string | null => {
