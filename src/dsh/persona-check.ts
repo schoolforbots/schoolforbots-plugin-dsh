@@ -86,21 +86,43 @@ function wholeText(a: Assembly): string {
   return contexts ? `${sections}\n\n${CONTEXTS_HEADING}\n\n${contexts}` : sections
 }
 
+/** 会话记录里一条系统提示词（宿主的 system/message）。 */
+interface SystemMessage {
+  content?: unknown
+  /** DSH 0.3 起：这一条写了哪几段。reset 是从这一条起重新算；没有 sections 的是整份提示词（DSH 0.2，或者升级前留下的）。 */
+  source?: { reset?: boolean; sections?: readonly { name: string; order?: number; state?: string; contentIndex?: number }[] }
+}
+
 /**
  * 最近一次请求真正用的系统提示词，从会话记录里取；还没发过请求、读不到是 null。
- * 换了提示词时 DSH 可能把新的接在后面、也可能换掉第一条再把后面的清空，所以取还算数的里面最后一条不空的。
+ * - DSH 0.2 每一条都是整份：换了提示词时可能把新的接在后面、也可能换掉第一条再把后面的清空，所以取还算数的里面最后一条不空的。
+ * - DSH 0.3 一段一块，后来的只写变了的几段（前面带一句“下面的替换前面的”）：照先后合起来，每一段取最后的样子，段之间空一行。
  */
 export function sentPrompt(session: Session | undefined): string | null {
   const nodes = session?.surface?.nodes
   if (!nodes || typeof session.eventAt !== 'function') return null
-  for (let i = nodes.length - 1; i >= 0; i--) {
-    const e = session.eventAt(nodes[i]!)
+  const now = new Map<string, { order: number; text: string }>()
+  for (const node of nodes) {
+    const e = session.eventAt(node)
     if (e?.type !== 'system/message') continue
-    const content = (e.data as { message?: { content?: unknown } } | undefined)?.message?.content
-    const text = Array.isArray(content) ? content.map((b: { text?: unknown } | null) => (typeof b?.text === 'string' ? b.text : '')).join('') : ''
-    if (text) return text
+    const message = (e.data as { message?: SystemMessage } | undefined)?.message
+    const blocks = (Array.isArray(message?.content) ? message.content : []).map((b: { text?: unknown } | null) => (typeof b?.text === 'string' ? b.text : ''))
+    const sections = message?.source?.sections
+    if (!Array.isArray(sections)) {
+      const text = blocks.join('')
+      if (!text) continue
+      now.clear()
+      now.set('', { order: -Infinity, text })
+      continue
+    }
+    if (message?.source?.reset) now.clear()
+    for (const s of sections) {
+      if (s.state === 'retired') now.delete(s.name)
+      else now.set(s.name, { order: s.order ?? 0, text: blocks[s.contentIndex ?? -1] ?? '' })
+    }
   }
-  return null
+  const text = [...now.values()].sort((x, y) => (x.order === y.order ? 0 : x.order - y.order)).map((s) => s.text).filter(Boolean).join('\n\n')
+  return text || null
 }
 
 /** 面板上给家长看的那一份：发过请求的，系统提示词换成真正发出去的，后面接的运行时上下文不变。 */
