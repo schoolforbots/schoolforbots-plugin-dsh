@@ -832,7 +832,11 @@ export const identityCases = [
       c.ok(await c.get('/system').then(() => false, (e) => /unavailable/.test(e.message)), '读系统级内容时报错')
       c.ok((await c.say('A', '在吗？')).reason === 'completed', '真实的会话不受影响')
       c.ok((await c.post('/host', { edits: [] })).changed.length === 0, '还原')
-      c.ok(JSON.stringify(await c.get('/system')) === JSON.stringify(normal) && JSON.stringify(await c.get('/files')) === JSON.stringify(files), '还原以后和原来相同')
+      c.ok(JSON.stringify(await c.get('/system')) === JSON.stringify(normal), '还原以后系统级内容和原来相同')
+      const after = await c.get('/files')
+      // DSH 0.3 把每次登录的设备也记在 .credentials.yaml 里，重启一次就变一次
+      const differs = Object.keys({ ...files, ...after }).filter((f) => files[f] !== after[f] && !f.endsWith('/.credentials.yaml'))
+      c.ok(!differs.length, '还原以后文件和原来相同', differs)
       c.ok(await c.post('/host', { edits: [{ part: 'T9', do: 'text' }] }).then(() => false, () => true), '看不懂的改法会报错')
     },
   },
