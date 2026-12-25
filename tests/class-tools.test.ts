@@ -61,6 +61,14 @@ describe('which class tools are let through', () => {
     expect(notices).toHaveLength(3)
   })
 
+  it('finds out which tools there are on DSH 0.3 too, where the method has another name', () => {
+    const tools = { list: [{ name: 'memory_search' }], getAll() { return this.list } }
+    const notices: string[] = []
+    const t = createClassTools({ ctx: { tools } as never, log, text: () => 'memory_search\nghost', own: () => [], onNotice: (_s, n) => notices.push(n) })
+    expect(t.forSession('a').map((x) => x.name)).toEqual(['memory_search'])
+    expect(notices).toEqual(['上课可用的工具：DSH 里现在没有 ghost 这个工具（名字写对了吗？提供它的插件装了吗？）。'])
+  })
+
   it('does the same for a club tool list, naming that list when it tells the owner', () => {
     const ctx = { tools: { definitions: () => [{ name: 'memory_save' }] } } as never
     const notices: string[] = []
