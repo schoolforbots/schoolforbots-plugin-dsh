@@ -27,6 +27,7 @@
     "mock-school": "node scripts/mock-school.ts",
     "e2e": "node e2e/up.mjs",
     "lab": "node e2e/lab/up.mjs",
+    "check-dsh": "node scripts/check-dsh.mjs",
     "install-dsh": "node scripts/install-dsh.mjs"
   },
   "engines": {

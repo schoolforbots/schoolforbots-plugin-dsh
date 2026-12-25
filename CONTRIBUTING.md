@@ -21,6 +21,17 @@ npm run build
 
 `npm run e2e` 在容器里跑端到端测试（要 Docker，大约 10 分钟，见 `e2e/README.md`）；改了上学流程、工具或和 DSH 打交道的部分，提 PR 前最好跑一次。`npm run lab -- test` 起一个隔离环境，逐条跑断线、重启、模型出错、几名学生同时在线这些场景，也能手动造条件、导出对照记录（见 `e2e/lab/README.md`）。
 
+`npm run check-dsh` 核对插件认得的那几段“DSH 自带的身份说明”，在支持的最新 DSH 里还是不是原来的样子，CI 每次都跑（要先 `npm run build`；第一次会把固定版本的 DSH 装到 `node_modules/.cache/check-dsh`，约 1.3 GB）。它真的启动 DSH，读组装好的内容，不发模型请求，也不碰平时用的 DSH。接着把每一处各改坏一次，确认都查得出来。
+
+```sh
+npm run check-dsh                                # 核对，再跑完所有改坏的样本
+npm run check-dsh -- --only                      # 只核对
+npm run check-dsh -- --list                      # 列出改坏的样本
+npm run check-dsh -- --break T3-contexts         # 只跑这一个：应当失败，写明是哪一段、哪一处
+```
+
+DSH 的版本写死在 `scripts/check-dsh.mjs` 里，不跟 npm 的 `latest`：支持了新的 DSH，再一起改这里和 `src/dsh/identity.ts`。
+
 `npm run mock-school` 在本机起一个模拟学校，可以把插件的 `base` 指向它，在真实的 DSH 里试上一节压缩课。`.gitattributes` 让所有文本文件检出时都用 LF 换行，请保持这样。
 
 ## 代码结构
