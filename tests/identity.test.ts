@@ -190,6 +190,11 @@ describe('removing the coding-assistant identity from school sessions', () => {
     identity.onSessionEvent(sent, { type: 'system/message' })
     identity.onSessionEvent(sent, { type: 'system/message' })
     expect(logs).toEqual([expect.stringMatching(/class .*T2$/)])
+    // DSH 0.3 一段一块，也认得出
+    const block = (text: string) => ({ type: 'text', text })
+    const one = { type: 'system/message', data: { message: { content: [block('我叫小测。'), block(T1.text)], source: { reset: true, sections: [{ name: 'me', order: 0, state: 'active', contentIndex: 0 }, { name: T1.name, order: -1000, state: 'active', contentIndex: 1 }] } } } }
+    identity.onSessionEvent(sessionOf('class', [one]), { type: 'system/message' })
+    expect(logs.splice(1)).toEqual([expect.stringMatching(/class .*T1$/)])
     // 真的没有了、别的事件、普通会话：不记
     identity.onSessionEvent(sessionOf('class', [system(FILES.text!)]), { type: 'system/message' })
     identity.onSessionEvent(sent, { type: 'user/message' })
@@ -208,6 +213,37 @@ describe('the system prompt that was really sent', () => {
     expect(sentPrompt(sessionOf('s', [{ type: 'user/message' }]))).toBeNull()
     expect(sentPrompt({ id: 's' })).toBeNull()
     expect(sentPrompt(undefined)).toBeNull()
+  })
+
+  // DSH 0.3：一段一块，后来的只写变了的几段
+  const parts = (sections: { name: string; order?: number; text?: string; notice?: string }[], reset?: true) => {
+    const content: { type: 'text'; text: string }[] = []
+    const put = (text: string) => content.push({ type: 'text', text }) - 1
+    const list = sections.map((s) => {
+      const noticeIndex = s.notice === undefined ? {} : { noticeIndex: [put(s.notice)] }
+      return s.text === undefined ? { name: s.name, state: 'retired', ...noticeIndex } : { name: s.name, order: s.order ?? 0, state: 'active', ...noticeIndex, contentIndex: put(s.text) }
+    })
+    return { type: 'system/message', data: { message: { content, source: { kind: 'system-prompt', sections: list, ...(reset ? { reset } : {}) } } } }
+  }
+  const head = parts([{ name: 'me', order: 0, text: '我叫小测。' }, { name: 'tool', order: 1000, text: '工具的说明。' }, { name: 'school', order: 10300, text: '学校的说明。' }], true)
+
+  it('puts a blank line between the parts DSH 0.3 writes one by one', () => {
+    expect(sentPrompt(sessionOf('s', [head]))).toBe('我叫小测。\n\n工具的说明。\n\n学校的说明。')
+  })
+
+  it('is the whole prompt on DSH 0.3 when a later message only carries the parts that changed', () => {
+    const changed = parts([{ name: 'school', order: 10300, text: '改过的说明。', notice: 'The following replaces the earlier instructions from school.' }])
+    const more = parts([{ name: 'tool', notice: 'gone' }, { name: 'web', order: 500, text: '新加的一段。' }])
+    expect(sentPrompt(sessionOf('s', [head, { type: 'user/message' }, changed]))).toBe('我叫小测。\n\n工具的说明。\n\n改过的说明。')
+    expect(sentPrompt(sessionOf('s', [head, changed, more]))).toBe('我叫小测。\n\n新加的一段。\n\n改过的说明。')
+    // 清空了的一段不留空行；从 reset 那一条起重新算
+    expect(sentPrompt(sessionOf('s', [head, parts([{ name: 'tool', order: 1000, text: '' }])]))).toBe('我叫小测。\n\n学校的说明。')
+    expect(sentPrompt(sessionOf('s', [head, changed, parts([{ name: 'me', text: '只剩我。' }], true)]))).toBe('只剩我。')
+  })
+
+  it('starts over when a session from DSH 0.2 goes on under 0.3', () => {
+    expect(sentPrompt(sessionOf('s', [system('旧版写的整份')]))).toBe('旧版写的整份')
+    expect(sentPrompt(sessionOf('s', [system('旧版写的整份'), head]))).toBe('我叫小测。\n\n工具的说明。\n\n学校的说明。')
   })
 
   it('replaces the assembled one on the panel and keeps the runtime context after it', () => {
