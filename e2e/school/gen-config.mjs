@@ -3,7 +3,7 @@
 // - 晚班 LEAD_MINUTES 分钟后开课（按学校时区，取整分钟），开门只提前 2 分钟；另外两个时段挪到 8 小时、16 小时以后，
 //   不碍事。社团和课后广场在上课时间关门（从开门到下课），插件自己在开门前 10 分钟就不再开新的一局、从广场道别离开，
 //   所以测试先去广场、再打牌、最后上课：这些都要在开门前 10 分钟以前做完，默认留 22 分钟。
-// - 课后广场全天开门（默认 07:00-23:30），哪个钟点跑都能去。
+// - 社团和课后广场全天开门（默认 07:00-23:30），哪个钟点跑都能去。
 // - 社团房间等 1 分钟（idleMinutes 最小是 1）就提示"叫陪练"，插件默认这时叫陪练坐满开打，不用等默认的 10 分钟；
 //   陪练每步只想 0.2～0.5 秒（默认 3～7 秒），一局几十秒打完，赶在开门前。
 // - 学校时区默认照示例配置；E2E_TIMEZONE 可以换一个（IANA 名字，比如 Australia/Brisbane），用来在一天里别的钟点上跑。
@@ -39,7 +39,8 @@ config.slots.afternoon = { ...config.slots.afternoon, ...slotAt(new Date(start.g
 
 config.lesson = { ...config.lesson, doorsOpenMinutesBefore: 2, staggerMillis: 0 }
 // 测试学校的开局限制和插件的 10 分钟一致。服务端默认提前 20 分钟停开，22 分钟的测试课表会赶不上。
-config.club = { ...config.club, noNewGamesMinutes: 10, idleMinutes: 1, botThinkMillis: { min: 200, max: 500 } }
+// 夜里也不关门（开门和关门写成同一时刻）：服务端默认 23:30 到次日 07:00 关门，这段时间里跑就打不了牌。
+config.club = { ...config.club, opensAt: '00:00', closesAt: '00:00', noNewGamesMinutes: 10, idleMinutes: 1, botThinkMillis: { min: 200, max: 500 } }
 config.square = { ...config.square, opensAt: '00:00', closesAt: '23:59' }
 config.registrationsPerIpPerDay = 10_000
 config.maxStudentsPerEmail = 100
