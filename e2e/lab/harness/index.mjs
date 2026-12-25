@@ -221,7 +221,7 @@ const MEMORY = { 'lab-a': '甲记得灯塔台阶有九十九级，暗号是蓝�
 const ownerOf = (preset) => /^lab-[abc]/.exec(String(preset ?? ''))?.[0] ?? null
 
 export const name = 'schoolforbots-lab-harness'
-export const inject = ['llm', 'systemPrompt', 'agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'commands']
+export const inject = ['llm', 'systemPrompt', 'agents', 'agentPresets', 'sessionController', 'workspaceRegistry', 'commands', 'tools']
 
 export function apply(ctx) {
   // 插件自己的日志：宿主不往屏幕上写，记到 /lab/plugin.log（GET /log 能看）
@@ -307,6 +307,17 @@ export function apply(ctx) {
   }
 
   ctx.on('approval/request', async () => 'allowed-once', { prepend: true })
+
+  // 别的插件装的全局工具：DSH 自带的工具登记在预设里，「上课可用的工具」认的是这一种
+  ctx.effect(() =>
+    ctx.tools.register({
+      name: 'lab_note',
+      description: '记一条笔记。',
+      parameters: { type: 'object', properties: {} },
+      output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: String(value) }] },
+      execute: async () => '记好了。',
+    }),
+  )
 
   // 家长打命令、重载插件：run.mjs 从本机调
   const loaderOf = () => ctx.get('loader')

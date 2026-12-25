@@ -419,11 +419,12 @@ export const identityCases = [
     async run(c) {
       await visit(c, 'class', { defaultPreset: 'standard', presets: { A: 'standard' }, config: { classOpenTools: false } })
       const first = (await rawOf(c)).find((r) => r.scene === 'class').session
-      await c.post('/config', { classTools: 'todo_write：记一条待办' })
+      await c.post('/config', { classTools: 'lab_note：记一条笔记' })
       await c.sleep(1_000)
       await speak(c, 'class')
       const rows = clean(c, await rawOf(c), 'class')
       c.ok(rows.at(-1).session !== first, '换了新会话', [...new Set(rows.map((r) => r.session))])
+      c.ok(!rows[0].tools.includes('lab_note') && rows.at(-1).tools.includes('lab_note'), '换之前没有填的那个工具，换了以后有', [rows[0].tools, rows.at(-1).tools])
     },
   },
   ...KINDS.map((kind) => ({
