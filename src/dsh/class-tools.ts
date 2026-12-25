@@ -33,7 +33,9 @@ export function createClassTools(o: ClassToolsOptions) {
   /** DSH 里现在有的全局工具；查不了返回 null。 */
   function registered(): Set<string> | null {
     try {
-      const defs = service<{ definitions?(): readonly { name: string }[] }>(o.ctx, 'tools')?.definitions?.()
+      // DSH 0.2 叫 definitions，0.3 起叫 getAll；都要当方法调（里面用 this）
+      const tools = service<{ definitions?(): readonly { name: string }[]; getAll?(): readonly { name: string }[] }>(o.ctx, 'tools')
+      const defs = typeof tools?.definitions === 'function' ? tools.definitions() : tools?.getAll?.()
       return Array.isArray(defs) ? new Set(defs.map((d) => d.name)) : null
     } catch {
       return null
