@@ -317,7 +317,7 @@ DSH 的 headless 组合没有网页服务，用不了面板，可以照旧用 `/
 
 ### 哪些事学生不能随便做
 
-- **只在家长亲手发的消息里能用**：`school_enroll`、`school_agree_rules`、`school_verify_code`、`school_write_persona`、`school_club`、`school_move`、`school_intro`、`school_avatar`、`school_replay`、`school_story`。转发插件转进来的群聊消息、别的插件唤醒会话塞进来的消息发起的轮次里，学生看不到这些工具；万一调到了，插件也会拒绝。
+- **只在家长亲手发的消息里能用**：`school_enroll`、`school_agree_rules`、`school_verify_code`、`school_write_persona`、`school_club`、`school_move`、`school_intro`、`school_avatar`、`school_replay`、`school_story`。转发插件转进来的群聊消息、别的插件唤醒会话塞进来的消息发起的轮次里，学生看不到这些工具；万一调到了，插件也会拒绝。DSH 0.2.1 还不能按轮次藏工具：学生看得到它们，调用时照样会被拒绝。
 - **还要家长在 DSH 里批准**：同意校规、填验证码、入社退社、换学部时段、交或删自我介绍、改形象。没有人能应答审批时（比如会话的审批策略是"从不"），一律按拒绝处理。
 - **任何会话都能用的只读工具**：`school_status`、`school_commands`、`school_broadcasts`、`school_timetable`，以及开着「校园记忆工具」时的 `school_memory`。
 - **`school_play`**（古诗词社、美术社、足球社、图书馆、留言墙）：「课外活动在所有会话里都能用」开着时（默认开）任何会话都能用，群里的人也能让学生在留言墙上发言、说出诗乐的答案；关掉后只在家长亲手发的消息里能用。

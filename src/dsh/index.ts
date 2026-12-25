@@ -16,7 +16,7 @@ import { createBrain, roomDirOf } from './brain.js'
 import { createGameRoom, DEFAULT_KEEP_GAMES, MAX_KEEP_GAMES } from './game-room.js'
 import { createSquareLog, createSquareRoom } from './square-room.js'
 import { join as joinPath } from 'node:path'
-import { isOwnerTyped, service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type Session, type ToolDef, type ToolRegistrationOptions } from './host.js'
+import { isOwnerTyped, registerWhen, service, type Agent, type CommandDef, type UserMessage, type Credentials, type DshContext, type Logger, type Session, type ToolsService } from './host.js'
 import { attachNote } from './note.js'
 import { attachPanelApi } from './panel-api.js'
 import { createOwnerTurns } from './owner-turn.js'
@@ -607,18 +607,18 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   // 控制面板（右侧边栏）的数据地址：要 DSH 登录才能访问
   attachPanelApi(ctx, () => school.school, log, VERSION)
 
-  const tools = service<{ register(def: ToolDef, options?: ToolRegistrationOptions): () => void }>(ctx, 'tools')
+  const tools = service<ToolsService>(ctx, 'tools')
   // 报名、同意校规、古诗词社这些工具：不是机器人的主人亲手发起的轮次里，模型根本看不到
-  const ownerOnly: ToolRegistrationOptions = { when: ({ agent }) => ownerTurns.ownerTurn(String(agent?.session?.id ?? agent?.id ?? '')) }
+  const ownerOnly = (sid: string) => ownerTurns.ownerTurn(sid)
   // 课外活动（school_play）：「课外活动在所有会话里都能用」打开时哪里都有，关着时和上面一样只在机器人的主人亲手发起的轮次里
-  const playWhere: ToolRegistrationOptions = { when: (c) => school.playEverywhere() || !!ownerOnly.when?.(c) }
+  const playWhere = (sid: string) => school.playEverywhere() || ownerOnly(sid)
   // 校园记忆工具跟着开关：打开时注册，关掉时撤下
   let memoryToolOff: (() => void) | null = null
   let playToolsOff: (() => void)[] | null = null
   const syncMemoryTool = () => {
     if (!tools) return
     // 课外活动的工具（school_play）一直注册（playOpen 现在总是 true，留着以后有活动要开关时用）
-    if (school.playOpen() && !playToolsOff) playToolsOff = school.playTools.map((def) => tools.register(def, playWhere))
+    if (school.playOpen() && !playToolsOff) playToolsOff = school.playTools.map((def) => registerWhen(tools, def, playWhere))
     else if (!school.playOpen() && playToolsOff) {
       for (const off of playToolsOff) off()
       playToolsOff = null
@@ -630,7 +630,7 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     }
   }
   if (tools) {
-    for (const def of school.tools) ctx.effect(() => tools.register(def, OWNER_ONLY.has(def.name) ? ownerOnly : {}))
+    for (const def of school.tools) ctx.effect(() => (OWNER_ONLY.has(def.name) ? registerWhen(tools, def, ownerOnly) : tools.register(def)))
     syncMemoryTool()
     ctx.effect(() => () => {
       for (const off of playToolsOff ?? []) off()

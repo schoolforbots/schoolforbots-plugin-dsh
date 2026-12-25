@@ -5,7 +5,7 @@
 // - followup 是异步的：慢模式下回答要等 delayMs；cancel 以后，被取消的那一轮晚一点才写 turn/end（reason aborted），
 //   它原来要说的话也可能晚到（lateReply）。
 import { clock } from '../src/core/clock.js'
-import type { Agent, CommandDef, ToolRegistrationOptions, DshContext, PreStepDecision, PreStepPayload, ToolDef, UserMessage } from '../src/dsh/host.js'
+import type { Agent, CommandDef, ToolRegistrationOptions, DshContext, PreStepDecision, PreStepPayload, ToolDef, ToolSource, UserMessage } from '../src/dsh/host.js'
 
 /** personas 里 DSH 自带的人设（不按任何预设组装、预设没写自己的人设时用）。 */
 export const DSH_PERSONA_KEY = '(dsh)'
@@ -82,6 +82,10 @@ export interface FakeDsh {
   usage: Record<string, number> | null
   /** 别的插件注册的全局工具名（ctx.tools.definitions() 里有，restrict 认得）。 */
   globalTools: string[]
+  /** 照 DSH 0.3 的工具服务：register 不认第二个参数（也不报错），definitions 改叫 getAll，多了 include。加载插件之前设。 */
+  newTools: boolean
+  /** 会话 sid 这一步的模型看得到的工具名，排好序；不给 sid 是 DSH 核对工具名时用的全部。 */
+  visibleTools: (sid?: string) => Promise<string[]>
   /** 在会话 sid 里调一次工具：跑一遍 tools/pre-execute，最里面的默认决定是 base。 */
   preExecute: (sid: string, name: string, base?: { kind: string }) => Promise<{ kind: string; reason?: string }>
   preStep: (agent: Agent, messages: UserMessage[]) => Promise<PreStepDecision>
@@ -144,6 +148,7 @@ export function createFakeDsh(): FakeDsh {
   const sections: FakeDsh['sections'] = new Map()
   const tools = new Map<string, ToolDef>()
   const toolOptions = new Map<string, ToolRegistrationOptions>()
+  const included: ToolSource[] = []
   const commands = new Map<string, CommandDef>()
   const sessions: FakeDsh['sessions'] = new Map()
   const workspaces: { id: string; path: string; title?: string }[] = []
@@ -283,6 +288,10 @@ export function createFakeDsh(): FakeDsh {
     return a
   }
 
+  const oldTools = {
+    register: (def, options) => (tools.set(def.name, def), toolOptions.set(def.name, options ?? {}), () => (tools.delete(def.name), toolOptions.delete(def.name))),
+    definitions: () => [...tools.keys(), ...fake.globalTools].map((name) => ({ name })),
+  } as DshContext['tools']
   const ctx: DshContext = {
     effect(fn) {
       const d = fn()
@@ -329,10 +338,14 @@ export function createFakeDsh(): FakeDsh {
         }
       },
     } as DshContext['systemPrompt'],
-    tools: {
-      register: (def, options) => (tools.set(def.name, def), toolOptions.set(def.name, options ?? {}), () => (tools.delete(def.name), toolOptions.delete(def.name))),
-      definitions: () => [...tools.keys(), ...fake.globalTools].map((name) => ({ name })),
-    } as DshContext['tools'],
+    get tools() {
+      if (!fake.newTools) return oldTools
+      return {
+        register: (def: ToolDef) => (tools.set(def.name, def), () => tools.delete(def.name)),
+        include: (source: ToolSource) => (included.push(source), () => included.splice(included.indexOf(source), 1)),
+        getAll: (scope?: unknown) => [...tools.values(), ...fake.globalTools.map((name) => ({ name })), ...included.flatMap((s) => s.getAll(scope))],
+      } as unknown as DshContext['tools']
+    },
     commands: { register: (def) => (commands.set(def.name, def), () => commands.delete(def.name)) },
     // 照真 DSH 的 AgentPresetRegistry：presetForSession(session) 同步读会话记录的预设，没记录是 null；
     // acquireScope(id) 借出这个预设的 scope（不开会话），用完 [Symbol.asyncDispose]() 还回去；没有这个预设抛错
@@ -439,6 +452,13 @@ export function createFakeDsh(): FakeDsh {
     writeMs: 0,
     events,
     globalTools: [],
+    newTools: false,
+    async visibleTools(sid) {
+      const agent = sid === undefined ? undefined : { id: sid, session: { id: sid }, followup: () => {} }
+      if (fake.newTools) return (ctx.tools as unknown as { getAll(scope?: unknown): { name: string }[] }).getAll(agent).map((t) => t.name).sort()
+      const seen = await Promise.all([...tools.keys()].map(async (name) => !agent || ((await toolOptions.get(name)?.when?.({ agent })) ?? true)))
+      return [...tools.keys()].filter((_, i) => seen[i]).sort()
+    },
     presets: ['standard', 'schoolforbots', 'schoolforbots-club'],
     localPresets: {},
     spoiledPresets: [],

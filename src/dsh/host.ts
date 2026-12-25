@@ -114,6 +114,41 @@ export interface ToolRegistrationOptions {
   when?: (context: { agent: Agent; signal?: AbortSignal }) => boolean | Promise<boolean>
 }
 
+/** 一份工具清单，每次查询时现问：scope 是会话（agent）或者预设；不带 scope 是问一共有哪些。 */
+export interface ToolSource {
+  get(name: string, scope?: unknown): ToolDef | undefined
+  getAll(scope?: unknown): readonly ToolDef[]
+}
+
+/** DSH 的工具服务。 */
+export interface ToolsService {
+  register(def: ToolDef, options?: ToolRegistrationOptions): () => void
+  /** DSH 0.2.3-alpha.3 起才有；从这一版起 register 不再认第二个参数，也不报错。 */
+  include?(source: ToolSource): () => void
+}
+
+/**
+ * 注册一个只在某些轮次里给模型看的工具。有 include 的 DSH 用它按会话给清单，没有的用 register 的 when。
+ * 不带会话时照样列出来（DSH 靠它核对工具名）；认不出是哪个会话、判断时出错，都不给看。
+ */
+export function registerWhen(tools: ToolsService, def: ToolDef, visible: (sid: string) => boolean): () => void {
+  const sees = (scope: unknown): boolean => {
+    try {
+      const agent = scope as Agent | undefined
+      const sid = String(agent?.session?.id ?? agent?.id ?? '')
+      return !!sid && visible(sid)
+    } catch {
+      return false
+    }
+  }
+  if (typeof tools.include !== 'function') return tools.register(def, { when: ({ agent }) => sees(agent) })
+  const offered = (scope: unknown) => scope === undefined || sees(scope)
+  return tools.include({
+    get: (name, scope) => (name === def.name && offered(scope) ? def : undefined),
+    getAll: (scope) => (offered(scope) ? [def] : []),
+  })
+}
+
 export interface CommandInvocation {
   agent?: Agent
   rawInput: string
@@ -160,7 +195,7 @@ export interface DshContext {
     /** 组装一次系统提示词（packages/core/system-prompt）：DSH 自己用 { agent, scope: agent }；返回的 sections 是组装好的各段（complete 的段会是唯一的一段）。 */
     assemble?(context: { agent?: Agent; scope?: unknown }): Promise<{ sections?: { name?: string; text?: string }[] }>
   }
-  tools?: { register(def: ToolDef, options?: ToolRegistrationOptions): () => void }
+  tools?: ToolsService
   commands?: { register(def: CommandDef): () => void }
   credentials?: Credentials
   llm?: unknown
