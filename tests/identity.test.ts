@@ -2,12 +2,13 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createIdentity, isDshPersona, type IdentityOptions } from '../src/dsh/identity.js'
 import { apply } from '../src/dsh/index.js'
 import type { DshContext, Session } from '../src/dsh/host.js'
 import { CONTEXTS_HEADING, sentPrompt, shownPrompt, UNCUT, type Assembly } from '../src/dsh/persona-check.js'
 import { createPresence } from '../src/dsh/presence.js'
+import { SCHOOL_FRAME_SECTION } from '../src/dsh/student-preset.js'
 import { createFakeDsh } from './fake-dsh.js'
 
 const T1 = { name: 'harness:identity', text: 'You are an AI agent powered by DeepSeek Harness.' }
@@ -233,6 +234,29 @@ describe('the system prompt that was really sent', () => {
     expect(make().rows('ai1')[0]!.prompt).toBe('真正发出去的')
     await dsh.dispose()
     rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('stays the one that was really sent when the persona for school is changed in the middle of an activity', async () => {
+    const dsh = createFakeDsh()
+    let persona = '上课认真听讲。'
+    const p = createPresence({ ctx: dsh.ctx, log: { info() {}, warn() {}, debug() {} }, sectionApi: true, schoolPersona: () => persona, frame: () => SCHOOL.text, ownPresets: () => [], notify: () => {} })
+    const { sessionId } = await dsh.ctx.sessionController!.create({})
+    dsh.pluginSections = [{ name: SCHOOL_FRAME_SECTION, text: SCHOOL.text }]
+    const { agent } = await dsh.ctx.sessionController!.resolveAgent(sessionId)
+    // DSH 里会话的记录一直在长：核对用的是同一个会话
+    const events = [system('第一次发出去的')]
+    const session = { id: sessionId, get surface() { return { nodes: events.map((_, i) => i) } }, eventAt: (seq: number) => events[seq] } as unknown as Session
+    await p.check('class', { ...agent!, session }, sessionId, { student: 'ai1', open: true })
+    expect(p.rows('ai1')[0]!.prompt).toBe('第一次发出去的')
+    const before = p.rows('ai1')[0]!.school
+    persona = '上课爱举手。'
+    dsh.pluginSections = [{ name: SCHOOL_FRAME_SECTION, text: `${SCHOOL.text}${persona}` }]
+    events.push(system('最近一次发出去的'))
+    p.observe(sessionId, [])
+    // 重新核对过了（上学人设的结果变了），给家长看的仍是真正发出去的
+    await vi.waitFor(() => expect(p.rows('ai1')[0]!.school).not.toBe(before))
+    expect(p.rows('ai1')[0]!.prompt).toBe('最近一次发出去的')
+    await dsh.dispose()
   })
 
   it('is what the panel shows for her main session too', async () => {
