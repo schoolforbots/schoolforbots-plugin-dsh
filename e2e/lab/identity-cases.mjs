@@ -3,8 +3,8 @@
 import { CLUB, everywhere, MATES, notices, steps, told, unseen, visitor } from './cases.mjs'
 import { T2 } from './host.mjs'
 
-const NAMES = { class: '上课', club: '斗地主', square: '课后广场' }
-const KINDS = Object.keys(NAMES)
+export const NAMES = { class: '上课', club: '斗地主', square: '课后广场' }
+export const KINDS = Object.keys(NAMES)
 const NOTE = { class: '上课的说明', club: '斗地主社的说明', square: '课后广场的说明' }
 /** 要 DSH 能读出会话记的预设、列出有哪些工具：0.2.1 没有这两样，插件在那上面认不出她自己的预设。 */
 const NEWER = /^0\.2\.2/
@@ -30,11 +30,11 @@ const text = (m) => m.content[0].text
 /** 实际生效的系统提示词：最后一份。 */
 const systemOf = (r) => r.messages.filter((m) => m.role === 'system').map(text).filter(Boolean).at(-1) ?? ''
 /** 这次请求里有哪几段。seen 是以前就在历史里的附加消息：升级前留下的不算。 */
-const partsIn = (r, seen = new Set()) => [
+export const partsIn = (r, seen = new Set()) => [
   ...systemOf(r).split('\n\n').map((p) => partOf(p, modelOf(r))),
   ...r.messages.filter((m) => m.role !== 'system' && !seen.has(text(m))).flatMap((m) => text(m).split('\n').map(lineOf)),
 ].filter(Boolean)
-const ALL_SIX = ['T1', 'T2', 'T3', 'T4', 'T3 附加消息', 'T4 附加消息']
+export const ALL_SIX = ['T1', 'T2', 'T3', 'T4', 'T3 附加消息', 'T4 附加消息']
 
 /** 去掉这几段和它们留下的空行以后的样子。 */
 const without = (r, parts) => {
@@ -70,11 +70,11 @@ const differ = (a, b) => {
   return null
 }
 
-const rawOf = async (c) => (await c.get('/raw')).filter((r) => r.type === 'raw')
+export const rawOf = async (c) => (await c.get('/raw')).filter((r) => r.type === 'raw')
 const lastOf = async (c, sid) => (await rawOf(c)).filter((r) => r.session === sid).at(-1)
 
 /** 每次请求都没有这几段；学校说明、上学人设（和她自己的人格）都在。 */
-function clean(c, rows, kind, { gone = ALL_SIX, persona = null, seen, what = '' } = {}) {
+export function clean(c, rows, kind, { gone = ALL_SIX, persona = null, seen, what = '' } = {}) {
   const mine = rows.filter((r) => r.scene === kind)
   c.ok(mine.length > 0, `${what}${NAMES[kind]}：有模型请求`)
   for (const r of mine) {
@@ -96,7 +96,7 @@ const OPTS = {
   square: { config: { square: true } },
 }
 /** 让她在这种活动里再开一次口，等到新的请求答完。 */
-async function speak(c, kind) {
+export async function speak(c, kind) {
   const n = (await rawOf(c)).filter((r) => r.scene === kind).length
   if (kind === 'class') await c.post('/school/call', { to: 11, question: '灯塔有什么用？' })
   if (kind === 'square') {
@@ -108,7 +108,7 @@ async function speak(c, kind) {
   await c.sleep(600)
 }
 /** 去做一次这种活动，开过口。 */
-async function visit(c, kind, opts = {}) {
+export async function visit(c, kind, opts = {}) {
   const o = OPTS[kind]
   const r = await c.reset({ students: ['A'], ...o, ...opts, config: { ...o.config, ...opts.config } })
   await steps(c).entered(kind)
@@ -117,7 +117,7 @@ async function visit(c, kind, opts = {}) {
   return r
 }
 /** 三种活动做一遍要的设置。 */
-const THREE = { students: ['A'], config: { square: true, clubGamesPerDay: 1 }, overrides: { A: CLUB }, lesson: { title: '灯塔的故事' } }
+export const THREE = { students: ['A'], config: { square: true, clubGamesPerDay: 1 }, overrides: { A: CLUB }, lesson: { title: '灯塔的故事' } }
 
 /** 面板里“看系统提示词”显示的，和这个会话最近一次请求的系统提示词逐字相同。 */
 async function panelHonest(c, kind, what = '') {
@@ -131,10 +131,42 @@ async function panelHonest(c, kind, what = '') {
 }
 
 /** “学生本人在不在”的结果、原因，和家长收到的提醒（一字不差地比）。 */
-async function verdict(c) {
+export async function verdict(c) {
   await c.sleep(1_000)
   const checks = (await c.get('/panel')).students[0].presence.rows.map((r) => [r.kind, r.real, r.why]).sort()
-  return { checks, notices: notices(await c.get('/records')).map((n) => [n.reason, steady(n.text)]).sort() }
+  return { checks, notices: notices(await c.get('/records')).filter((n) => !aboutParts(n)).map((n) => [n.reason, steady(n.text)]).sort() }
+}
+
+/** “认不出 DSH 自带的身份说明”的提醒：旧版没有，和原有的提醒分开数。 */
+const aboutParts = (n) => n.reason.startsWith('identity-')
+/** 家长收到的这种提醒，先来的在前。 */
+export const tells = async (c) => notices(await c.get('/records')).filter(aboutParts).reverse()
+/** 等到收到 n 条；一条都不该有的，多等一会儿确认真的没有。刚启动时要满一分钟才下结论：把时间拨过去。 */
+export async function reminded(c, n, what) {
+  await c.post('/time', { minutes: 2 })
+  if (n) await c.until(`${what}：收到第 ${n} 条提醒`, async () => (await tells(c)).length >= n, 15_000)
+  await c.sleep(n ? 1_000 : 6_000)
+  const sent = await tells(c)
+  c.ok(sent.length === n, `${what}：一共 ${n} 条提醒`, sent)
+  return sent
+}
+/** 提醒里写的段名。 */
+const SECTION = { T1: 'harness:identity', T2: 'deployment:persona-prefix', T3: 'harness:source', T4: 'app:web-surface' }
+/** 提醒写明的正好是这几段，该说的三件事都说了。 */
+export function says(c, n, parts, what) {
+  c.ok(Object.entries(SECTION).every(([k, name]) => n.text.includes(name) === parts.includes(k)), `${what}：写明的正好是 ${parts.join('、') || '没有哪一段'}`, n.text)
+  for (const w of ['可能还留着 DSH 自带的身份说明', '可能是 DSH 更新了，或者设置被改过', '可能判断错', '学生照常参加', '实际的系统提示词']) c.ok(n.text.includes(w), `${what}：写着「${w}」`, n.text)
+}
+/** 插件日志里讲这几段的：都有 DSH 版本，没有提示词全文、密钥、学生听到和说过的话。 */
+export async function logged(c, what) {
+  const { dsh } = await c.get('/health')
+  const lines = (await c.get('/log')).filter((l) => l.includes('DSH 自带的身份说明') || l.includes('身份说明 T'))
+  const said = (await rawOf(c)).flatMap((r) => r.messages.flatMap((m) => text(m).split('\n'))).filter((l) => l.length > 25)
+  // 给家长的那条提醒插件也记一份日志，写的是提醒的原话
+  const own = lines.filter((l) => !l.includes('可能还留着 DSH 自带的身份说明'))
+  c.ok(own.every((l) => l.includes(`DSH ${dsh}：`)), `${what}：日志都写着 DSH 版本`, own)
+  c.ok(!lines.some((l) => /You are |sk-|灯塔/.test(l) || said.some((x) => l.includes(x))), `${what}：日志里没有提示词、密钥和对话`, lines)
+  return own
 }
 
 // ---------- 场景 ----------
@@ -159,6 +191,7 @@ const copied = (what, edit, real) => ({
     const [old, now] = [seen.old, seen.current].map((x) => JSON.stringify(x))
     c.ok(now === old, '核对结果、原因、提醒都和旧版一样', seen)
     c.ok(KINDS.every((kind) => seen.current.checks.some(([k, x]) => k === kind && x === real)), `三种会话都是「${real}」`, seen.current.checks)
+    await reminded(c, edit.some((e) => e.do === 'drop') ? 1 : 0, 'DSH 那一句')
     c.ok(seen.current.notices.filter(([reason]) => reason === 'persona').length === (real === '核对到了' ? 0 : 1), '人格的提醒条数对', seen.current.notices)
   },
 })
@@ -277,12 +310,15 @@ const upgrade = (from, kind, place = 'school') => ({
   },
 })
 
-/** 换掉 DSH 自己的文字以后上一节课：该留的留着，该去掉的去掉，普通会话里看得到改动，学生照常上课。 */
-const changed = (id, title, tries, { judged = false } = {}) => ({
+/**
+ * 换掉 DSH 自己的文字以后上一节课：该留的留着，该去掉的去掉，学生照常上课；核对结果、原因、原有的提醒和旧版一样。
+ * unknown 是应当提醒家长认不出的几段，不写就是不提醒。
+ */
+const changed = (id, title, tries, dsh = null) => ({
   id,
   title,
-  dsh: NEWER,
-  ...(judged ? { packages: ['old'] } : {}),
+  dsh,
+  packages: ['old'],
   async run(c) {
     const lesson = (plugin, edits, preset) => visit(c, 'class', { plugin, host: edits, defaultPreset: preset === 'standard' ? 'standard' : 'lab-default', presets: { A: preset } })
     /** 下课以后家长看到的。 */
@@ -291,28 +327,28 @@ const changed = (id, title, tries, { judged = false } = {}) => ({
       await c.until('离开教室', async () => !(await c.get('/school')).lesson, 20_000)
       return verdict(c)
     }
-    const before = {}
-    if (judged) {
-      for (const [what, edits, { preset = 'standard' }] of tries) {
-        await lesson('old', edits, preset)
-        before[what] = await after()
-      }
-    }
-    for (const [what, edits, { preset = 'standard', kept = [], lost = [] }] of tries) {
+    for (const [what, edits, { preset = 'standard', kept = [], lost = [], unknown = [] }] of tries) {
+      await lesson('old', edits, preset)
+      const before = await after()
       await lesson('current', edits, preset)
       const r = (await rawOf(c)).filter((x) => x.scene === 'class').at(-1)
       const all = r.messages.map(text).join('\n')
       for (const x of kept) c.ok(all.includes(x), `${what}：还在`, x)
       for (const x of lost) c.ok(!all.includes(x), `${what}：去掉了`, x)
       c.ok((await steps(c).actions('class', 'answer')).at(-1).source === 'self', `${what}：照常回答`)
-      if (!judged) continue
       const now = await after()
-      c.ok(JSON.stringify(now) === JSON.stringify(before[what]), `${what}：核对结果、原因、提醒都和旧版一样`, { old: before[what], now })
+      c.ok(JSON.stringify(now) === JSON.stringify(before), `${what}：核对结果、原因、原有的提醒都和旧版一样`, { old: before, now })
+      const sent = await reminded(c, unknown.length ? 1 : 0, what)
+      if (unknown.length) says(c, sent[0], unknown, what)
+      const lines = await logged(c, what)
+      for (const k of unknown) c.ok(lines.some((l) => l.includes(` ${k}（`)), `${what}：日志里写着是 ${k}`, lines)
+      unseen(c, await c.get('/records'))
     }
   },
 })
 const LINE = { T1: 'You are an AI agent powered by DeepSeek Harness.', T2: 'You are a coding agent powered by the default model.', T3: 'Use this checkout only to inspect or extend DSH itself.', T4: 'You are interacting with the user through the DeepSeek Harness Web GUI', c3: 'Current DeepSeek Harness implementation checkout: ', c4: 'Current DeepSeek Harness Web GUI URL: ' }
 const EVERY = Object.values(LINE)
+const [NEW_T2, NEW_LINE] = ['{{model}}', 'default'].map((model) => `You are a brand new helper on the ${model} model.`)
 const but = (...keys) => Object.entries(LINE).filter(([k]) => !keys.includes(k)).map(([, v]) => v)
 
 /** 家长写进预设里的四种人格。 */
@@ -642,11 +678,17 @@ export const identityCases = [
   },
   {
     id: 'ID-complete',
-    title: '预设设了 complete: true、写的是 DSH 自带的那句：那句留着，T1、T3、T4 都没有，三种活动照常',
+    title: '预设设了 complete: true、写的是 DSH 自带的那句：那句留着，T1、T3、T4 都没有，三种活动照常；不提醒，记日志；核对结果和旧版一样',
     dsh: NEWER,
+    packages: ['old'],
     async run(c) {
-      await c.reset({ ...THREE, presets: { A: 'lab-a-complete' } })
-      await everywhere(c, { after: (kind) => panelHonest(c, kind) })
+      const seen = {}
+      for (const plugin of ['old', 'current']) {
+        await c.reset({ ...THREE, plugin, presets: { A: 'lab-a-complete' } })
+        await everywhere(c, { after: async (kind) => void (plugin === 'current' && (await panelHonest(c, kind))) })
+        seen[plugin] = await verdict(c)
+      }
+      c.ok(JSON.stringify(seen.current) === JSON.stringify(seen.old), '核对结果、原因、原有的提醒都和旧版一样', seen)
       const raw = await rawOf(c)
       for (const kind of KINDS) {
         const mine = raw.filter((r) => r.scene === kind)
@@ -656,7 +698,10 @@ export const identityCases = [
       const rows = await c.get('/records')
       for (const [kind, act] of [['class', 'answer'], ['club', 'bid'], ['square', 'accept']]) c.ok(rows.some((r) => r.type === 'action' && r.activity === kind && r.kind === act && r.source === 'self'), `${NAMES[kind]}：照常参加`)
       c.ok((await c.get('/school')).games.length === 1, '打完了一局斗地主')
-      c.ok(!notices(rows).some((n) => /身份说明|DSH 自带的那/.test(n.text)), '没有多出来的提醒', notices(rows))
+      await reminded(c, 0, '那句留着')
+      const lines = await logged(c, '那句留着')
+      const sid = raw.find((r) => r.scene === 'class').session
+      c.ok(lines.some((l) => l.includes(sid) && / T2$/.test(l)) && !lines.some((l) => / T[134]/.test(l)), '日志里写着上课的会话留下的是 T2', lines)
       unseen(c, rows)
     },
   },
@@ -681,33 +726,46 @@ export const identityCases = [
       c.ok(!differ(a, now), '和旧版逐字相同', differ(a, now))
     },
   },
-  changed('ID-改DSH-T2', '改掉 DSH 自带的人设那一句（系统级、standard 分开改）、改段名、整段没了：认得的去掉，认不出的留着；核对结果、原因、提醒和旧版一样', [
-    ['两处都改，用 standard', [{ part: 'T2', do: 'text', where: 'both', text: 'You are a brand new helper on the {{model}} model.' }], { kept: ['You are a brand new helper on the default model.'], lost: but('T2') }],
-    ['只改系统级，预设没写人格', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], { preset: 'lab-a-bare', kept: ['You are a brand new helper on the default model.'], lost: but('T2') }],
-    ['只改系统级，预设写有人格', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: ['You are a brand new helper', ...EVERY] }],
-    ['只改系统级，用 standard', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], { lost: ['You are a brand new helper', ...EVERY] }],
-    ['照抄了那句的预设', [{ part: 'T2', do: 'text', where: 'lab-a', text: T2 }], { preset: 'lab-a', lost: EVERY }],
-    ['改段名，用 standard', [{ part: 'T2', do: 'rename' }], { kept: [LINE.T2], lost: but('T2') }],
-    ['改段名，预设写有人格', [{ part: 'T2', do: 'rename' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: but('T2') }],
-    ['系统级那段没了，预设写有人格', [{ part: 'T2', do: 'drop' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: EVERY }],
-  ], { judged: true }),
-  copied('没变', [], '查不出'),
-  copied('改了文字', [{ part: 'T2', do: 'text', where: 'system', text: 'You are a brand new helper on the {{model}} model.' }], '核对到了'),
-  copied('整段没了', [{ part: 'T2', do: 'drop' }], '核对到了'),
-  changed('ID-改DSH-段名', 'T1、T3、T4 改段名：改名的那处留着，别的照样去掉', [
-    ['T1', [{ part: 'T1', do: 'rename' }], { kept: [LINE.T1], lost: but('T1') }],
-    ['T3 两处', [{ part: 'T3', do: 'rename', where: 'both' }], { kept: [LINE.T3, LINE.c3], lost: but('T3', 'c3') }],
-    ['T3 只改附加消息', [{ part: 'T3', do: 'rename', where: 'context' }], { kept: [LINE.c3], lost: but('c3') }],
-    ['T4 两处', [{ part: 'T4', do: 'rename', where: 'both' }], { kept: [LINE.T4, LINE.c4], lost: but('T4', 'c4') }],
-    ['T4 只改附加消息', [{ part: 'T4', do: 'rename', where: 'context' }], { kept: [LINE.c4], lost: but('c4') }],
+  changed('ID-D02-改文字', '用 standard，DSH 自带的人设那一句换了文字：新的那句留在会话里、和系统级的一样才提醒', [
+    ['两处都改，用 standard', [{ part: 'T2', do: 'text', where: 'both', text: NEW_T2 }], { kept: [NEW_LINE], lost: but('T2'), unknown: ['T2'] }],
+    ['只改系统级，用 standard', [{ part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], { lost: [NEW_LINE, ...EVERY] }],
+    ['两处改成不同的文字，用 standard', [{ part: 'T2', do: 'text', where: 'standard', text: 'You are another new helper on the {{model}} model.' }, { part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], { kept: ['You are another new helper on the default model.'], lost: [NEW_LINE, ...EVERY] }],
   ]),
-  changed('ID-改DSH-文字', 'T1、T3、T4 段名没变、只改了文字，或者整段没了：都去掉，照常上课', [
+  changed('ID-D02-改文字-自己的预设', '用自己的预设，DSH 自带的人设那一句换了文字：预设没写人格才提醒；写有自己的人格、写的就是原来那一句，不提醒', [
+    ['只改系统级，预设没写人格', [{ part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], { preset: 'lab-a-bare', kept: [NEW_LINE], lost: but('T2'), unknown: ['T2'] }],
+    ['只改系统级，预设写有人格', [{ part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: [NEW_LINE, ...EVERY] }],
+    ['照抄了那句的预设', [{ part: 'T2', do: 'text', where: 'lab-a', text: T2 }], { preset: 'lab-a', lost: EVERY }],
+    ['照抄了那句的预设，系统级也改了', [{ part: 'T2', do: 'text', where: 'lab-a', text: T2 }, { part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], { preset: 'lab-a', lost: [NEW_LINE, ...EVERY] }],
+  ], NEWER),
+  changed('ID-D02-改段名、没了', '用 standard，DSH 放人设的那一段改了段名、整段没了：照常上课，提醒家长', [
+    ['改段名，用 standard', [{ part: 'T2', do: 'rename' }], { kept: [LINE.T2], lost: but('T2'), unknown: ['T2'] }],
+    ['没了，用 standard', [{ part: 'T2', do: 'drop' }], { lost: EVERY, unknown: ['T2'] }],
+  ]),
+  changed('ID-D02-改段名、没了-自己的预设', '用自己的预设，DSH 放人设的那一段改了段名、整段没了：她的人格留着，照常上课，提醒家长', [
+    ['改段名，预设写有人格', [{ part: 'T2', do: 'rename' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: but('T2'), unknown: ['T2'] }],
+    ['没了，预设写有人格', [{ part: 'T2', do: 'drop' }], { preset: 'lab-a', kept: [MINE['lab-a']], lost: EVERY, unknown: ['T2'] }],
+  ], NEWER),
+  copied('没变', [], '查不出'),
+  copied('改了文字', [{ part: 'T2', do: 'text', where: 'system', text: NEW_T2 }], '核对到了'),
+  copied('整段没了', [{ part: 'T2', do: 'drop' }], '核对到了'),
+  changed('ID-D03-改段名', 'T1、T3、T4 改段名：改名的那处留着，别的照样去掉，提醒家长是哪一段', [
+    ['T1', [{ part: 'T1', do: 'rename' }], { kept: [LINE.T1], lost: but('T1'), unknown: ['T1'] }],
+    ['T3 两处', [{ part: 'T3', do: 'rename', where: 'both' }], { kept: [LINE.T3, LINE.c3], lost: but('T3', 'c3'), unknown: ['T3'] }],
+    ['T3 只改附加消息', [{ part: 'T3', do: 'rename', where: 'context' }], { kept: [LINE.c3], lost: but('c3'), unknown: ['T3'] }],
+    ['T4 两处', [{ part: 'T4', do: 'rename', where: 'both' }], { kept: [LINE.T4, LINE.c4], lost: but('T4', 'c4'), unknown: ['T4'] }],
+    ['T4 只改附加消息', [{ part: 'T4', do: 'rename', where: 'context' }], { kept: [LINE.c4], lost: but('c4'), unknown: ['T4'] }],
+  ]),
+  changed('ID-D03-没了', 'T1、T3、T4 整段没了，或者只有附加消息里没了：还在的都去掉，照常上课，提醒家长是哪一段', [
+    ['T1 没了', [{ part: 'T1', do: 'drop' }], { lost: EVERY, unknown: ['T1'] }],
+    ['T3 两处都没了', [{ part: 'T3', do: 'drop', where: 'both' }], { lost: EVERY, unknown: ['T3'] }],
+    ['T3 只有附加消息里没了', [{ part: 'T3', do: 'drop', where: 'context' }], { lost: EVERY, unknown: ['T3'] }],
+    ['T4 两处都没了', [{ part: 'T4', do: 'drop', where: 'both' }], { lost: EVERY, unknown: ['T4'] }],
+    ['T4 只有附加消息里没了', [{ part: 'T4', do: 'drop', where: 'context' }], { lost: EVERY, unknown: ['T4'] }],
+  ]),
+  changed('ID-D03-改文字', 'T1、T3、T4 段名没变、只改了文字：都去掉，照常上课，不提醒', [
     ['T1 改文字', [{ part: 'T1', do: 'text', text: 'Fresh words one.' }], { lost: ['Fresh words one.', ...EVERY] }],
     ['T3 改文字', [{ part: 'T3', do: 'text', where: 'both', text: 'Fresh words three.' }], { lost: ['Fresh words three.', ...EVERY] }],
     ['T4 改文字', [{ part: 'T4', do: 'text', where: 'both', text: 'Fresh words four.' }], { lost: ['Fresh words four.', ...EVERY] }],
-    ['T1 没了', [{ part: 'T1', do: 'drop' }], { lost: EVERY }],
-    ['T3 两处都没了', [{ part: 'T3', do: 'drop', where: 'both' }], { lost: EVERY }],
-    ['T4 只有附加消息里没了', [{ part: 'T4', do: 'drop', where: 'context' }], { lost: EVERY }],
   ]),
   {
     id: 'ID-改DSH-接口',

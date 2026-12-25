@@ -1429,6 +1429,8 @@ export const cases = [
       for (const mode of ['error', 'empty', 'hang']) {
         await c.post('/knobs', { scenes: { square: mode } })
         const before = (await s.actions('square', 'decline')).length
+        // 上一次拒绝以后她可能正离开又回来：这会儿真的在广场上，才收得到邀请
+        await c.until(`在广场上（${mode}）`, async () => (await c.get('/school')).connected.square.includes(11), 60_000)
         await c.post('/school/invite', { to: 11, from: MATES[0] })
         await c.until(`拒绝了邀请（${mode}）`, async () => (await s.actions('square', 'decline')).length > before, 45_000)
       }
