@@ -104,3 +104,14 @@ npm run install-dsh -- --school http://localhost:8080             # 真装
 7. `/school status` 里"学生本人在不在"那一行和面板一致。
 
 再各试一次关掉注入开关（上课、社团各一个）：设置会要求再确认一次；之后新开的那种会话在面板上标红，写着"去上课的不是她本人"。试完打开回来。
+
+## 记下真模型收到的请求
+
+用真模型核对学校会话里到底有什么时，开一个只在本机的转发口：
+
+```sh
+node e2e/record-model.mjs                              # 打印地址，按 Ctrl+C 停
+DEEPSEEK_BASE_URL=http://127.0.0.1:19500 dsh web       # 另开一个窗口，让这一次启动的 DSH 走它
+```
+
+请求原样转给 `RECORD_UPSTREAM`（默认 `https://api.deepseek.com/anthropic`），回答原样送回。每次请求的请求体存成一个文件，放在 `e2e/.records`（不进 git，`RECORD_DIR` 能改）；不记请求头、网址参数和回答，正文里出现的密钥写成 `<密钥>`。文件里有真实的提示词和对话，核对完自己删。端口用 `RECORD_PORT` 改，默认 19500。用真模型会花钱。

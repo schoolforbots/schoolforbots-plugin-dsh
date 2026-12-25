@@ -8,3 +8,4 @@ mock-school-students.json
 e2e/.build/
 e2e/.out/
 e2e/.lab/
+e2e/.records/
