@@ -123,7 +123,7 @@ const personaRaw = (a: Assembly): string | null => {
 export const normalize = (t: string): string => t.replace(/\s+/g, ' ').trim()
 
 /** 这个会话组装好的样子；读不到是 null。uncut：DSH 自带的身份说明还没去掉的。 */
-async function sessionAssembly(ctx: DshContext, agent: Agent, uncut = false): Promise<Assembly | null> {
+export async function sessionAssembly(ctx: DshContext, agent: Agent, uncut = false): Promise<Assembly | null> {
   const assemble = assembler(ctx)
   if (!assemble) return null
   try {
@@ -157,12 +157,16 @@ export async function presetPrompt(ctx: DshContext, id: string | undefined): Pro
   }
 }
 
+/** 不带会话、不带预设组装一次：DSH 自带的系统级内容。不调用模型。报错就抛出来；这个 DSH 读不到组装好的样子是 null。 */
+export async function systemAssembly(ctx: DshContext): Promise<Assembly | null> {
+  return (await assembler(ctx)?.({})) ?? null
+}
+
 /** DSH 自带的人设（不按任何预设组装时的人设那一段，原文）；读不到是 null。 */
 async function globalPersona(ctx: DshContext): Promise<string | null> {
-  const assemble = assembler(ctx)
-  if (!assemble) return null
   try {
-    return personaRaw(await assemble({})) ?? ''
+    const a = await systemAssembly(ctx)
+    return a && (personaRaw(a) ?? '')
   } catch {
     return null
   }

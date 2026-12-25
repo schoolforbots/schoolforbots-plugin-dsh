@@ -56,6 +56,16 @@ try {
   Schema = null
 }
 
+/** 现在跑着的 DSH 是哪个版本（写日志用）；读不到是 null。 */
+async function dshVersion(): Promise<string | null> {
+  try {
+    const v: unknown = (await import('@deepseek-ai/dsh-app-boot' as string)).getDshRuntimeVersion?.()
+    return typeof v === 'string' && v ? v : null
+  } catch {
+    return null
+  }
+}
+
 // 插件页上的配置页（浏览器半边，src/client/）只能改 .volatile() 的字段：改了马上生效，不重新加载插件。
 // 学校地址、状态文件地址、预设 id 改了要重新加载，不做成 volatile，只能在 cordis.yml 里改。
 // 老版本的 Schemastery 没有 volatile()：退回普通字段。
@@ -314,8 +324,10 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
   const clubFrameOf = (student: string) => app?.school.clubPromptFor(student) ?? ''
   const squareFrameOf = (student: string) => app?.school.squareSessionPrompt(student) ?? ''
   // 学校会话里去掉 DSH 自带的“写代码的助手”身份；普通会话不动
-  const identity = createIdentity({ ctx, log, state: () => store.state })
+  const identity = createIdentity({ ctx, log, state: () => store.state, alerts, version: dshVersion, enrolled: (student) => store.state.students.some((x) => x.aiId === student) })
   identity.attach(ctx)
+  void identity.start()
+  ctx.effect(() => () => identity.stop())
   // 学生本人在不在：每开一个会话核对一次（学校说明那一段在不在、本人人格、记忆、上学人设），面板和 /school 状态里看得到
   const presence = createPresence({
     ctx,
@@ -333,7 +345,11 @@ export function apply(ctx: DshContext, rawConfig: Partial<AppConfig> = {}) {
     file: joinPath(store.dir, 'presence.json'),
     inSchoolWorkspace: () => config.sessionPlace !== 'student',
   })
-  const checkFrame = (kind: SessionKind) => (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => presence.check(kind, agent, sid, info)
+  const checkFrame = (kind: SessionKind) => async (agent: Agent, sid: string, info: { student: string; preset?: string; open: boolean; excuse?: Excuse }) => {
+    // 先看 DSH 自带的身份说明这次认不认得出：核对不了的，这次活动一段都不去掉，面板上照样看得到
+    if (info.open) await identity.prepare(agent, sid, info.student)
+    return presence.check(kind, agent, sid, info)
+  }
   // 她在学校别处的事：每个学校会话里都附（每条在每个会话里只附一次）
   const awareOf = (kind: SessionKind) => (student: string, sid: string, brings: readonly string[] = []) => (app ? app.school.awareFor(student, kind, sid, brings) : null)
   const brain = createBrain({
