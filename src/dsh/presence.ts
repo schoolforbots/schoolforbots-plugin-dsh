@@ -95,8 +95,6 @@ export interface PresenceOptions {
   ownPresets: () => string[]
   /** 学生自己的预设（设置里填的、她自己的会话用的）：找她的人设从这里取。没有是 null。 */
   studentPreset?: (student: string) => string | null
-  /** 这个会话的人设那一段是 DSH 自带的那一句、被去掉了：那一句的原文（identity.ts）。 */
-  removedPersona?: (sid: string) => string | null
   notify: (student: string, text: string) => void
   /** 按原因去重的提醒。不给就不提醒人格和记忆。 */
   alerts?: Alerts
@@ -307,7 +305,6 @@ export function createPresence(o: PresenceOptions) {
         unread: info.excuse === 'unread',
         // 没指定预设、又是退到默认的：默认预设不能当成她自己的
         fallback: info.excuse === 'default' && !info.preset,
-        removedPersona: () => o.removedPersona?.(sid) ?? null,
       })
       const checked = o.schoolPersona(info.student)
       const check = await look()

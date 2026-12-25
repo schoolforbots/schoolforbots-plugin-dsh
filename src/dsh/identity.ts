@@ -11,7 +11,7 @@
 // 哪些是学校会话看插件存档里的会话名单，不看会话里有没有学校说明（重启后说明可能在消息里）：
 // 家长关掉注入开关的（没有 open）、让给家长的不算。归档后名单里就没有了，可是最后一步可能还在跑，所以见过的另外记着。
 import type { Agent, DshContext, Logger, Session } from './host.js'
-import { PERSONA_SECTION, sectionText, sentPrompt, type Assembly, type Part } from './persona-check.js'
+import { PERSONA_SECTION, sectionText, sentPrompt, UNCUT, type Assembly, type Part } from './persona-check.js'
 import type { PluginState } from './store.js'
 
 /** 按段名去掉的三段。 */
@@ -36,8 +36,8 @@ export interface IdentityOptions {
 export function createIdentity(o: IdentityOptions) {
   /** 组装过的学校会话：归档以后名单里没有了，还认得出。 */
   const seen = new Set<string>()
-  /** 每个学校会话最近一次组装去掉的几段（系统提示词里的）：代号 → 原文、代入变量以后的文字。 */
-  const removed = new Map<string, Map<string, { raw: string; text: string }>>()
+  /** 每个学校会话最近一次组装去掉的几段（系统提示词里的）：代号 → 代入变量以后的文字。 */
+  const removed = new Map<string, Map<string, string>>()
   /** 记过日志的，不重复记。 */
   const logged = new Set<string>()
 
@@ -68,10 +68,10 @@ export function createIdentity(o: IdentityOptions) {
   /** 去掉以后的样子：新的对象和数组（DSH 自己的服务还会接着往里加），传进来的不改。 */
   function strip(sid: string, a: Assembly): Assembly {
     const vars = a.variables ?? {}
-    const gone = new Map<string, { raw: string; text: string }>()
+    const gone = new Map<string, string>()
     const sections = a.sections?.filter((s) => {
       const code = BY_NAME[String(s.name)] ?? (s.name === PERSONA_SECTION && isDshPersona(s, vars) ? 'T2' : null)
-      if (code) gone.set(code, { raw: String(s.text ?? ''), text: sectionText(s, vars) })
+      if (code) gone.set(code, sectionText(s, vars))
       return !code
     })
     removed.set(sid, gone)
@@ -86,10 +86,14 @@ export function createIdentity(o: IdentityOptions) {
     attach(ctx: DshContext): void {
       ctx.on(
         'system-prompt/assemble',
-        async (_assembly: Assembly, context: { agent?: Agent } | undefined, next: () => Promise<Assembly>) => {
+        async (_assembly: Assembly, context: { agent?: Agent; [UNCUT]?: true } | undefined, next: () => Promise<Assembly>) => {
           const assembly = await next()
+          // 核对学生本人时要没去掉的：和没有这个改动时一样比
+          if (context?.[UNCUT]) return assembly
+          const sid = String(context?.agent?.session?.id ?? context?.agent?.id ?? '')
+          // 让给家长了、出错了，这一次什么都没去掉：以前去掉过的不算
+          removed.delete(sid)
           try {
-            const sid = String(context?.agent?.session?.id ?? context?.agent?.id ?? '')
             return sid && isSchool(sid) ? strip(sid, assembly) : assembly
           } catch (error) {
             once('error', `学校会话里没能去掉 DSH 自带的身份说明，照原样用，不影响她参加活动：${(error as Error)?.message ?? error}`)
@@ -99,15 +103,13 @@ export function createIdentity(o: IdentityOptions) {
         { prepend: true },
       )
     },
-    /** 这个会话的人设那一段是 DSH 自带的那一句，被去掉了：返回它的原文；没有去掉是 null。 */
-    removedPersona: (sid: string): string | null => removed.get(sid)?.get('T2')?.raw ?? null,
     /** 系统提示词真正写进会话了：去掉过的几段要是还在里面（别的插件加回来的、预设设了 complete），记日志。 */
     onSessionEvent(session: Session | undefined, event: { type?: string } | undefined): void {
       if (event?.type !== 'system/message' || !session?.id) return
       const gone = removed.get(session.id)
       const sent = gone?.size ? sentPrompt(session)?.split('\n\n') : null
       if (!gone || !sent) return
-      for (const [code, { text }] of gone) {
+      for (const [code, text] of gone) {
         if (text.trim() && sent.includes(text)) once(`${session.id} ${code}`, `学校会话 ${session.id} 实际的系统提示词里还有 DSH 自带的身份说明 ${code}`)
       }
     },
