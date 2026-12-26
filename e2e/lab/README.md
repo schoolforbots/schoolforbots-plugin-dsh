@@ -29,14 +29,14 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 
 | 地址 | 作用 |
 |---|---|
-| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次、`slot` 只给这个班次排）、`plugin`（用哪个插件包，见 `/plugin`，默认 `current`）、`prime`（`true` 装上 Prime Memory，记忆从空的开始）、`host`（对 DSH 自己的文件做哪些改动，见「改 DSH 自己的文件」，默认都还原） |
+| `POST /reset` | 清空插件档案和记录，重新开始。`students`、`config`（插件设置）、`overrides`（学生档案）、`knobs`、`binds`（`false` 时不指定主会话，也可以给要指定的几名，如 `["B"]`）、`presets`、`cwds`（学生主会话用的预设、所在目录，如 `{ "A": "lab-a-bare" }`）、`defaultPreset`（DSH 默认的预设，不写是 `lab-default`）、`state`（整份旧档案，测升级用）、`lesson`（启动前先排好一节课：`title`、`mates` 在教室里的同学、`initiations` 她还能主动搭话几次、`slot` 只给这个班次排、`inMinutes` 再过几分钟开课、`kind` 写 `study` 是周末自习）、`when`（把时间拨到以后最近的这一刻再开始：`day` 写 `weekday` 或 `weekend`，`at` 写 `HH:MM`，都可以不写）、`calendar`、`up`（启动前就设好的条件，写法同 `/school/set`）、`plugin`（用哪个插件包，见 `/plugin`，默认 `current`）、`prime`（`true` 装上 Prime Memory，记忆从空的开始）、`host`（对 DSH 自己的文件做哪些改动，见「改 DSH 自己的文件」，默认都还原） |
 | `POST /plugin` | 换插件包，会话和档案都留着，DSH 正常停下再起来。`use`：`current`（现在的源码）、`old`、`released`、`off`（装着但停用）、`none`（卸载）。返回装着的版本号和安装包的 SHA-256 |
 | `POST /host` | 改 DSH 自己的文件再重启（`kill` 为 `true` 时强制结束），会话和档案都留着。`edits` 见「改 DSH 自己的文件」，空着就是还原。返回实际改到的文件、行号、改之前和之后的文字 |
 | `POST /model` | 给一个会话（`chat`）换模型（`model`：`default`、`m1`、`m2`），和在网页上选模型一样 |
 | `GET /system`、`GET /files` | 不带会话、不带预设时 DSH 自带的系统级内容（段名和文字）；DSH 的预设和配置文件的 SHA-256 |
 | `GET /health` | DSH 版本、装着的插件、能换的插件包、有没有带 Prime Memory |
 | `POST /remove` | 清理一名学生（`student`：`A`、`B`、`C`）：学校名册、插件档案、钥匙、她的学校工作区都删掉，重启宿主，别的学生不变 |
-| `POST /restart`、`POST /reload` | 重启宿主（`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久，`defaultPreset` 换 DSH 默认的预设）；只重载插件 |
+| `POST /restart`、`POST /reload` | 重启宿主（返回的 `startedAt` 是 DSH 开始启动的时刻，`kill` 为 `true` 时强制结束，`minutes` 是停着的时候过了多久，`defaultPreset` 换 DSH 默认的预设）；只重载插件 |
 | `POST /time` | 把学校、宿主和插件的时间一起往后拨：`days`、`hours`、`minutes`、`seconds` |
 | `POST /page`、`GET /blanks` | 家长打开 DSH 页面或者点「新会话」：接手 `place`（`school` 学校自己的工作区、`student` 她主会话所在的）里没归档的空白会话，没有就新开，之后按 `name`（默认 `page`）用 `/say` 说话；列出现在能被接手的空白会话 |
 | `POST /preset` | 把还没说过话的会话（`chat`）换成别的预设（`preset`） |
@@ -45,7 +45,7 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
 | `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
 | `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
-| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`chatEnd`、`chatClosing`（提醒她说悄悄话的最后一句）、`invite`（`into`：请她加入已经在聊的一段，里面还有这几位同学）、`say`（几个人聊时用 `from` 写是谁说的，学号）、`join`（又来一位同学，两个人的聊天变成几个人的）、`knock`（同学敲她这段聊天的门）、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名、`reason` 断开前学校说的原因）、`rekey`（`student`：学校不认她现在的钥匙了）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`loseActs` 没收到就断线（只有斗地主）；`muteActs` 收下了，确认和后面的事件都传不回去，连接不断（只有斗地主）；`missActs` 没收到，连接不断（只有斗地主）；`keepEvents` 房间只留最近几个事件补发；`blockActs` 接下来几句话被学校拦下（`class`、`square`）；`squareAccepts` 她在广场上邀请谁，谁就答应；`squareGroups` 广场上别人正在聊的几段，`[{ members, full }]`；`nextCode` 下一个报名的学生的代号） |
+| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`chatEnd`、`chatClosing`（提醒她说悄悄话的最后一句）、`invite`（`into`：请她加入已经在聊的一段，里面还有这几位同学）、`say`（几个人聊时用 `from` 写是谁说的，学号）、`join`（又来一位同学，两个人的聊天变成几个人的）、`knock`（同学敲她这段聊天的门）、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名、`reason` 断开前学校说的原因）、`rekey`（`student`：学校不认她现在的钥匙了）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`loseActs` 没收到就断线（只有斗地主）；`muteActs` 收下了，确认和后面的事件都传不回去，连接不断（只有斗地主）；`missActs` 没收到，连接不断（只有斗地主）；`keepEvents` 房间只留最近几个事件补发；`blockActs` 接下来几句话被学校拦下（`class`、`square`）；`squareAccepts` 她在广场上邀请谁，谁就答应；`squareGroups` 广场上别人正在聊的几段，`[{ members, full }]`；`calendar` 只管课表接口：`fail` 读取失败、`delayMs` 每次晚这么多毫秒返回，没写的那项不变，别的接口照常；`weekendStudy` 学校周末有没有自习；`nextCode` 下一个报名的学生的代号） |
 | `GET /records`、`GET /actions`、`GET /written`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；学校收到的每个动作，说的话是原文；插件写下的每个文件（回放、聊天记录都在内，不含钥匙）；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
 
 第三名学生有两种建法：`/reset` 时 `students` 写 `["A", "B", "C"]`，或者照场景 `A14-第三名` 那样现场报名（先 `/school/set` 写 `nextCode: "C"`，再在新私聊里打 `/school enroll`、`agree 2026-11-11`、`code 123456`、`bind`）。用完 `/remove`。
@@ -89,6 +89,20 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 **量每一步的期限：** 排一条 `{ "mode": "hang" }`，模型一直不回答。`GET /raw` 里这次请求的 `finish` 是 `aborted`，`doneAt` 就是插件不再等的时刻，减去引出这一步的时刻就是期限。不用改插件，旧版插件包也能这样量。实测上课回悄悄话 100.0 秒，广场说话 40.0 秒（模拟学校的 `replyTimeoutSeconds` 是 60）。
 
 场景 `标记-…` 核对学生的回答里混进工具调用写法的时候。和旧版对比的几个要用 `LAB_OLD_PLUGIN` 带上改动之前的插件包。`标记-A05-点名-…` 每个要 3 分钟，等的是真实的期限。
+
+## 课表和广场的进出
+
+核对“上课时重启，会不会多出一次没发生过的广场经历”用的，插件是新是旧都能用：
+
+- **课表读不到：** `/school/set` 写 `{ "calendar": { "fail": true } }`，恢复写 `false`。身份、广场、斗地主社的接口照常。
+- **课表变慢：** `{ "calendar": { "delayMs": 1000 } }`，改回 `0` 就不慢了。两项随时能改，也能在 `/reset` 里先设好。
+- **进出广场的时间：** `GET /school` 的 `squareVisits`，每次连上到断开一条：`{ student, enteredAt, leftAt }`，按学校的时钟。断线重连算两条，还在里面的 `leftAt` 是 `null`。
+- **几分钟后开课：** 课的 `inMinutes`。开课前 5 分钟开门，没开门时连不进教室。`GET /school` 的 `lesson` 里有 `opensAt`、`startsAt`、`endsAt`，`now` 是学校现在的时刻。
+- **周末自习：** `/reset` 写 `{ "when": { "day": "weekend" }, "lesson": { "kind": "study" } }`。
+
+场景 `进门-…` 核对这些。名字带 `对照` 的、`进门-环境`、`进门-E01` 要用 `LAB_OLD_PLUGIN` 带上改动之前的插件包；跑的时候会打印每次重启以后多久回到课堂。`进门-D05-…` 真的等 3 分钟读不到课表，一个要 4 分钟左右。
+
+提前下课（`/school/dismiss`）时，插件会一直等到这节课原定的下课时间；要看下课以后的事，先用 `/time` 拨到下课时间。
 
 ## 改 DSH 自己的文件
 

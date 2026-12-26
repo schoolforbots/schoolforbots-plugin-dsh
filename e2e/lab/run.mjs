@@ -207,12 +207,23 @@ const student = (k, over = {}) => ({
   persona: `上课认真听讲的${k.aiName}。`, personaDraft: null, enabled: true, hold: null, pendingRegistration: null, pendingKeyReset: null, resume: null, club: { enabled: false, hold: null, resume: null }, binding: {}, ...over,
 })
 
+/** 把时间拨到以后最近的这一刻（学校时间）要拨多少：day 是 weekday（周一到周五）或 weekend，at 是 HH:MM，都可以不写。 */
+function offsetTo({ day = null, at = null }) {
+  const [HOUR, DAY] = [3_600_000, 86_400_000]
+  const local = Date.now() + 8 * HOUR
+  const [h, m] = (at ?? '').split(':').map(Number)
+  let t = at ? Math.floor(local / DAY) * DAY + (h * 60 + m) * 60_000 : local
+  const fits = () => t >= local && (!day || [0, 6].includes(new Date(t).getUTCDay()) === (day === 'weekend'))
+  while (!fits()) t += DAY
+  return t - local
+}
+
 /**
  * 从头来过：停 DSH，清掉插件的档案和对照记录，按 students（默认甲、乙）写好档案再起。
  * setup：{ students: ['A','B'], config, overrides: { A: {...档案字段} }, knobs, binds: true, presets: { A: '她的会话用的预设' }, cwds: { A: '/work/…' }, defaultPreset: 'DSH 默认的预设' }
  * 会话建好、指定好以后才让学生去上学（config.enabled），免得抢在前面
  */
-async function reset({ plugin: use = 'current', prime = false, host = [], students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, defaultPreset: preset = 'lab-default' } = {}) {
+async function reset({ plugin: use = 'current', prime = false, host = [], students = ['A', 'B'], config = {}, overrides = {}, knobs: k = {}, binds = true, presets = {}, cwds = {}, state: raw = null, lesson = null, when = null, calendar = {}, up = {}, defaultPreset: preset = 'lab-default' } = {}) {
   await stopDsh(true)
   defaultPreset = preset
   await install(use)
@@ -225,9 +236,9 @@ async function reset({ plugin: use = 'current', prime = false, host = [], studen
   chats.clear()
   segments.length = 0
   squares.length = 0
-  knobs = { offset: 0, ...k, ...(k.script ? { scriptId: randomUUID() } : {}) }
+  knobs = { offset: when ? offsetTo(when) : 0, ...k, ...(k.script ? { scriptId: randomUUID() } : {}) }
   saveKnobs()
-  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, blockActs: { class: 0, square: 0 }, squareAccepts: false, squareGroups: [], keepEvents: 200 })
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true, ...up }, calendar: { fail: false, delayMs: 0, ...calendar }, weekendStudy: true, squareVisits: [], dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, blockActs: { class: 0, square: 0 }, squareAccepts: false, squareGroups: [], keepEvents: 200 })
   lab.S.students.clear()
   lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
@@ -255,10 +266,12 @@ async function restart({ kill = false, config, minutes = 0, defaultPreset: prese
   // 停着的时候过了这么久
   knobs.offset = (knobs.offset ?? 0) + minutes * 60_000
   saveKnobs()
+  // 学校的时钟：DSH 从这一刻开始起
+  const startedAt = now()
   startDsh(config)
   dsh.config ??= old
   await connect()
-  return { ok: true }
+  return { ok: true, startedAt }
 }
 
 /** DSH 的预设和配置文件的指纹：看插件有没有动过它们。 */
