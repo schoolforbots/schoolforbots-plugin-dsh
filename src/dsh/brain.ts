@@ -443,9 +443,10 @@ export function createBrain(o: BrainOptions) {
     if (disposed || req.deadline - clock.now() < RETRY_MIN_MS) return first
     const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
     // 读不到默认模型：没法在原会话里换回去，开新会话（DSH 用默认模型）
+    if (!next.sel && req.session) return first
     if (!next.sel) dropCurrent(student)
     let again = await step(student, req, next, first.reached && !!next.sel)
-    if (!again.ok && !again.reached && again.why === 'error' && next.sel) {
+    if (!again.ok && !again.reached && again.why === 'error' && next.sel && !req.session) {
       // 原会话换不了模型（比如默认模型的上下文装不下）：开新会话，补上前面的事
       dropCurrent(student)
       again = await step(student, req, next, false)
@@ -459,6 +460,7 @@ export function createBrain(o: BrainOptions) {
   async function pinned(student: string, sid: string): Promise<{ sid: string; agent: Agent }> {
     const agent = await resolveAgent(sid)
     if (!clean(agent, sid, null)) throw new Error('这节课的会话已经不能用了')
+    if (!hideTools(agent, o.tools?.(student) ?? [], openToolSessions.has(sid))) throw new Error('这节课的会话藏不住工具，这一步不送')
     return { sid, agent }
   }
 
@@ -501,7 +503,8 @@ export function createBrain(o: BrainOptions) {
         mustClaim: brings.length > 0,
         choice,
         deadline: req.deadline,
-        wake: () => blanks.wake(agent, sid),
+        // 指定会话的一步：等它空下来的时候家长接手了，就不送了
+        wake: async () => !(req.session && lost.has(sid)) && (await blanks.wake(agent, sid)),
         onReached: () => {
           owesRecap.delete(sid)
           if (opened) opened.first = false

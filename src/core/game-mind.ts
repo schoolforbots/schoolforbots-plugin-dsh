@@ -3,6 +3,7 @@
 //
 // 牌桌只管什么时候问、给多少时间；会话怎么开、换、归档，工具按阶段放开哪些，都是宿主的事。
 
+import { dropBroken, hasToolMarkup } from './markup.js'
 import { cutText } from './student-number.js'
 import type { StepReply } from './turn.js'
 
@@ -44,9 +45,11 @@ export const AFTER_MS = 60_000
 /** 赛前准备最多等多久（和赛后合计最多 90 秒，同桌在等）。 */
 export const BEFORE_MS = 30_000
 
-/** 回答里最后一行以前的部分：AI 写的想法（没写是空串）。太长的截短，names 是同桌的名字，不从中间切。 */
+/** 回答里最后一行以前的部分：AI 写的想法（没写、里面有工具调用的写法，都是空串）。太长的截短，names 是同桌的名字，不从中间切。 */
 export function thoughtOf(text: string | null | undefined, names: Iterable<string> = []): string {
   if (!text) return ''
   const lines = text.split(/\r?\n/).map((x) => x.trim()).filter(Boolean)
-  return cutText(lines.slice(0, -1).join(' '), 300, names)
+  const thought = lines.slice(0, -1)
+  if (hasToolMarkup(thought.join('\n'))) return ''
+  return dropBroken(cutText(thought.join(' '), 300, names))
 }

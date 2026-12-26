@@ -160,6 +160,7 @@ export class SquareAttendance {
   closeUp(): void {
     this.visitNo++
     this.memory.conv = null
+    this.memory.lost = 0
     this.last?.untold()
   }
 
@@ -325,6 +326,7 @@ export class SquareAttendance {
       if (this.memory.conv) this.last?.drop()
       if (!here) return
       this.memory.conv = null
+      this.memory.lost = 0
       here = false
       this.last?.untold()
       try {

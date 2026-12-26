@@ -24,6 +24,7 @@ import { clubLogRow, renderLogRow, type GameDetail } from './club-log.js'
 import { ClubRecorder, LessonRecorder, REPLAY_FORMAT, type ReplayLine } from './replay.js'
 import { dayText, gameBody, gameName, renderGame, type ClubGameRecord } from './doudizhu.js'
 import { AFTER_MS, type ProxyMove } from './game-mind.js'
+import { dropBroken, hasToolMarkup, markupLog } from './markup.js'
 import type { GameJournal } from './game-journal.js'
 import { DEFAULT_CLASS_SETTINGS } from './classroom.js'
 import { liveStatus, type LiveStatus } from './live-status.js'
@@ -487,6 +488,7 @@ export class School {
           })(),
           onNotice: (n) => (n.kind === 'blocked' ? this.alert(s, `课上有一句话被老师拦下了：${n.text}`) : this.alert(s, n.text)),
           log: (m) => this.host.log.debug?.(`[${s.aiName}] ${m}`),
+          onMarkup: (m) => this.host.log.info(`[${s.aiName} · 上课]`, m),
         }
       },
       onSummary: (summary, sessionId) => {
@@ -1148,7 +1150,10 @@ export class School {
       return
     }
     const reply = stepOf(await mind.step({ prompt: squareLeavePrompt(text), context: '', deadline: clock.now() + 90_000 }).catch(() => null))
-    const wrote = (reply.text ?? '').replace(SQUARE_QUIET, '').trim()
+    // 写成了工具调用的：当作没写，不再问
+    const markup = hasToolMarkup(reply.text)
+    if (markup) this.host.log.info(tag, markupLog('离开广场写小结', false))
+    const wrote = markup ? '' : (reply.text ?? '').replace(SQUARE_QUIET, '').trim()
     // 照抄同学原话的那几句不留；提到的同学每句带一次学号
     const id = squareId(visit.at)
     const chats = squareVisitChats(s.diary, visit)
@@ -1163,7 +1168,7 @@ export class School {
     const all = [...people, ...seen.filter((p) => p.studentId !== s.studentId)]
     const names = [...new Set([...(heard?.names ?? []), ...[...all, ...me].flatMap(calledAs).map(bareName)])]
     // 先认出是谁、补好学号，最后才截短：先截的话，不认得的人可能只剩半个名字，正好和另一位同学一样
-    const summary = heard && !heard.done ? cutText(numberIn(withoutQuotes(wrote, { ...heard, names, lesson }), all, 'sentence', me), SQUARE_SUMMARY_MAX, names) : ''
+    const summary = heard && !heard.done ? dropBroken(cutText(numberIn(withoutQuotes(wrote, { ...heard, names, lesson }), all, 'sentence', me), SQUARE_SUMMARY_MAX, names)) : ''
     forget((s.heard ??= []), id)
     if (!summary) {
       this.save()
