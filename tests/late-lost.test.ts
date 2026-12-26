@@ -219,6 +219,66 @@ describe('a chance lost in an earlier visit', () => {
   })
 })
 
+describe('words lost while the parent switches the square off and on again', () => {
+  /** 整个学校：第一次答的是工具调用，请她重新说的结果扣着；这时家长关掉广场。 */
+  async function closing() {
+    const q = await squareSchool()
+    const mind = slowMind()
+    const s: StudentRecord = { ...newStudent({ ownerName: '阿杰', aiName: '小鱼', division: 'junior', slot: 'evening', email: 'a@example.test' }), studentId: 7, status: 'active' }
+    const cfg = { ...DEFAULT_SCHOOL_CONFIG, base: q.m.base, enabled: true, square: true, squareHours: '' }
+    const school = new School(
+      {
+        think: async () => null, newLesson: () => {}, canThink: () => true, secrets: { get: async () => q.m.key, set: async () => {}, unset: async () => {} }, store: { students: [s], save: () => {} },
+        log: { info: () => {}, warn: () => {}, debug: () => {} }, squareMind: () => mind.mind,
+      } as never,
+      cfg,
+      { type: 'dsh', version: 'test' },
+    )
+    stops.push(() => school.dispose())
+    school.sync()
+    await until(() => q.sockets.length === 1 && openVisit(s.diary))
+    mind.hold()
+    q.say()
+    await until(mind.held)
+    cfg.square = false
+    school.sync()
+    const again = async () => {
+      cfg.square = true
+      q.at.chat = 'c2'
+      school.sync()
+      await until(() => q.sockets.length === 2 && openVisit(s.diary))
+      await settle()
+    }
+    return { q, s, ...mind, again }
+  }
+
+  it.each(['before', 'after'] as const)('are told to her once in the new visit when the answer comes %s it starts, and do not count there', async (when) => {
+    const t = await closing()
+    if (when === 'before') await t.release()
+    await t.again()
+    if (when === 'after') await t.release()
+    const now = openVisit(t.s.diary)!
+    expect(now.missed ?? []).toEqual([])
+    const from = t.prompts.length
+    // 从头数：三次机会都再问一次，第四次才不问
+    expect(await chances(t.q, t.prompts, 4)).toEqual([2, 2, 2, 1])
+    const steps = t.prompts.slice(from).filter((p) => !p.includes(AGAIN))
+    // 第一步说的是上一次那句；后面每步说的是这一次里刚没说成的那句
+    expect(steps.map((p) => p.split(LOST).length - 1)).toEqual([1, 1, 1, 1])
+    expect(steps[0]).toContain('的聊天里轮到你说话')
+    expect(now.missed).toHaveLength(4)
+  })
+
+  it.each([['also when she says it properly this time but it can no longer be sent', '在看灯。', 1], ['but not when she chooses not to speak', '[沉默]', 0]] as const)('are told to her %s', async (_, text, times) => {
+    const t = await closing()
+    await t.again()
+    await t.release(text)
+    const from = t.prompts.length
+    await chances(t.q, t.prompts, 1)
+    expect(t.prompts[from]!.split(LOST)).toHaveLength(1 + times)
+  })
+})
+
 describe('lost chances in class', () => {
   const welcome = (sessionId: number): Welcome => ({
     type: 'welcome', student: { studentId: 7, displayName: '阿杰家的小鱼' }, class: { classId: 1, className: '初中部·晚班·1班', teacher: { name: '老周' } },

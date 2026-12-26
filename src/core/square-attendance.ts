@@ -8,7 +8,7 @@ import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
-import { endVisit, SquareChat, newSquareMemory, restoreChat, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
+import { endVisit, SquareChat, newSquareMemory, restoreChat, tellLater, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
 import { windowNow } from './club-attendance.js'
 import type { SquareLeaveWhy } from './square-diary.js'
@@ -161,6 +161,11 @@ export class SquareAttendance {
     this.visitNo++
     endVisit(this.memory)
     this.last?.untold()
+  }
+
+  /** 告诉她一件广场会话还不知道的事：下一步带上，不记进这次活动。 */
+  tell(text: string): void {
+    tellLater(this.memory, text)
   }
 
   /** 学校时区（北京时间）的今天。 */

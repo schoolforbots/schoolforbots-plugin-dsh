@@ -139,6 +139,12 @@ export interface SquareMemory {
 
 export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map(), queue: Promise.resolve(), news: [], waiting: new Map(), lost: 0, visit: 0 })
 
+/** 记一件广场会话还不知道的事：下一步带上，只带一次。 */
+export function tellLater({ news }: SquareMemory, text: string): void {
+  news.push(text)
+  if (news.length > MAX_NEWS) news.splice(0, news.length - MAX_NEWS)
+}
+
 /** 这一次广场活动结束了：再去是新的一次，从头数。 */
 export function endVisit(m: SquareMemory): void {
   m.conv = null
@@ -165,6 +171,8 @@ export interface SquareChatDeps {
   onConv?: (c: StoredChat | null) => void
   /** 同学找她，她没有回答，或者插件没有转交（一句话写明是谁、什么事）。 */
   onMissed?: (text: string) => void
+  /** 离开广场以后才知道有一句没发出去：这份聊天可能已经不用了（家长关掉广场又打开），由宿主告诉她现在的那一次。 */
+  onLate?: (text: string) => void
   /** 正要发一句话（有结果了给 null）：存下来，重启后知道有一句不确定发出去没有。 */
   onSending?: (text: string | null) => void
   /** 同学说过的话、同学的名字：存小结时对照用（见 quotes.ts）。 */
@@ -291,9 +299,7 @@ export class SquareChat {
 
   /** 记一件广场会话还不知道的事。 */
   private tell(text: string): void {
-    const news = this.d.memory.news
-    news.push(text)
-    if (news.length > MAX_NEWS) news.splice(0, news.length - MAX_NEWS)
+    tellLater(this.d.memory, text)
   }
 
   /** 把一句话发给学校。发出去以前先存一笔：没等到确认就断了、重启了，记成不确定，绝不自动重发。 */
@@ -644,7 +650,10 @@ export class SquareChat {
       // 选择不说、不说话直接离开的，是她自己定的；道别的话没发出去的照样算
       if (lost && (r.quiet || (r.end && !r.text) || text?.includes(SILENT))) lost = false
       if (this.stopped || this.conv !== conv) {
-        if (lost) this.missed(`${here}，${MARKUP_LOST}`, true, visit)
+        if (lost) {
+          this.missed(`${here}，${MARKUP_LOST}`, true, visit)
+          if (this.stopped) this.d.onLate?.(`${here}，${MARKUP_LOST}。`)
+        }
         return
       }
       this.keep()

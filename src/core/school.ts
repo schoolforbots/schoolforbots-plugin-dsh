@@ -967,6 +967,8 @@ export class School {
 
   /** 每个学生这一次广场活动的编号（SchoolHost.ready 的 key）。 */
   private readonly squareKey = new Map<string, number>()
+  /** 家长关掉广场以后才知道没发出去的话：再去广场时告诉她。 */
+  private readonly squareLate = new Map<string, string[]>()
 
   private startSquareRunner(s: StudentRecord): void {
     if (this.squareRunners.has(s.aiId) || typeof this.host.squareMind !== 'function') return
@@ -1049,6 +1051,13 @@ export class School {
           v.missed = [...(v.missed ?? []), { at: clock.now(), text }].slice(-20)
           this.save()
         },
+        // 还是这个循环的，它自己会告诉她；家长关掉又打开、换了新的循环，就交给新的
+        onLate: (text) => {
+          const now = this.squareRunners.get(s.aiId)
+          if (now === runner) return
+          if (now) now.tell(text)
+          else this.squareLate.set(s.aiId, [...(this.squareLate.get(s.aiId) ?? []), text])
+        },
         onSession: (sid) => {
           const v = openVisit(s.diary)
           if (!v || v.sids?.includes(sid)) return
@@ -1078,6 +1087,8 @@ export class School {
       },
       log: (m) => this.host.log.info(tag, m),
     })
+    for (const text of this.squareLate.get(s.aiId) ?? []) runner.tell(text)
+    this.squareLate.delete(s.aiId)
     this.squareRunners.set(s.aiId, runner)
     void runner.run()
   }
