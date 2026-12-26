@@ -592,6 +592,69 @@ export const markupCases = [
       c.ok(next.session !== rows[0].session, '下一步换了会话', brief([...rows, next]))
     },
   },
+  {
+    id: '标记-改了工具-小结',
+    title: '最后一次回答以后家长改了「上课可用的工具」：课后小结照样送进这节课的会话，1 次，和基线版相同',
+    packages: ['old'],
+    async run(c) {
+      for (const plugin of ['old', 'current']) {
+        await lesson(c, { plugin, config: { classOpenTools: false }, knobs: { script: { 'chat-reply': [N1] } } })
+        const [r] = await chance(c, `${plugin} 悄悄话`, CLASS(c).回同学, { asks: 1, text: N1, logs: 0 })
+        await c.post('/config', { classTools: 'lab_note：记一条笔记' })
+        await c.sleep(1_000)
+        await c.post('/school/dismiss', {})
+        const sent = async () => (await c.get('/raw')).filter((x) => x.type === 'raw' && x.scene === 'class' && x.fresh.join('\n').includes('课后小结'))
+        await c.until(`${plugin}：送小结`, async () => (await sent()).length, 40_000)
+        await c.sleep(1_500)
+        const rows = await sent()
+        c.ok(rows.length === 1 && rows[0].session === r.session, `${plugin}：小结送进这节课的会话，1 次`, brief([r, ...rows]))
+        c.ok(rows[0].tools.join() === r.tools.join(), `${plugin}：这个会话里能用的工具没变`, [r.tools, rows[0].tools])
+        c.ok(!(await c.get('/panel')).notices.length, `${plugin}：不给家长发提醒`, (await c.get('/panel')).notices)
+      }
+    },
+  },
+  {
+    id: '标记-改了工具-再问',
+    title: '第一次回答还没说完，家长改了「上课可用的工具」：照样在原来的会话里再问一次，能用的工具不变，下一步才换会话',
+    async run(c) {
+      await lesson(c, { config: { classOpenTools: false }, knobs: { script: { 'chat-reply': [{ text: M1, delayMs: 4_000 }, N1, N1] } } })
+      const k = CLASS(c)
+      const go = async () => {
+        await k.回同学.go()
+        await c.sleep(1_500)
+        await c.post('/config', { classTools: 'lab_note：记一条笔记' })
+      }
+      const rows = await chance(c, '改了工具', { ...k.回同学, go }, RETOLD)
+      c.ok(rows.every((r) => !r.tools.includes('lab_note')), '两次都没有刚放开的那个工具', rows.map((r) => r.tools))
+      await k.end()
+      const [next] = await chance(c, '下一步', k.回同学, { asks: 1, text: N1, logs: 0 })
+      c.ok(next.session !== rows[0].session && next.tools.includes('lab_note'), '下一步换了会话，有刚放开的工具', next.tools)
+      c.ok(!(await c.get('/panel')).notices.length, '不给家长发提醒', (await c.get('/panel')).notices)
+    },
+  },
+  {
+    id: '标记-晚到-广场',
+    title: '正在再问时广场关门了：离开以后才到的「没说成」不算进下一次，下一次从头数',
+    async run(c) {
+      const id = await square(c, { knobs: { script: { speak: [M1, { text: M1, delayMs: 6_000 }, M1, M1, M1, M1, M1, N1] } } })
+      const { requests } = read(c)
+      await talk(c, id).go()
+      await c.sleep(2_000)
+      await c.post('/school/disconnect', { where: 'square', reason: 'square_closed' })
+      await c.post('/school/end', { conversationId: id })
+      const left = async () => (await c.get('/state')).students[0].diary.squareVisits[0].leftAt
+      await c.until('离开广场', left, 20_000)
+      const asked = (await requests('speak')).filter((r) => r.again)
+      c.ok(asked.length === 0 || asked[0].doneAt > (await left()), '离开的时候，再问的还没有结果', brief(asked))
+      await c.until('晚到的结果', async () => (await requests('speak')).length === 2, 20_000)
+      await c.sleep(1_000)
+      await c.post('/time', { minutes: 35 })
+      await steps(c).entered('square', 2, 90_000)
+      const next = await meet(c)
+      for (const i of [1, 2]) await chance(c, `下一次没说成 ${i}`, talk(c, next), LOSS)
+      await chance(c, '下一次的第三回还会再问', talk(c, next), RETOLD)
+    },
+  },
   ...['上课', '广场'].flatMap((where) =>
     ['家长接手', '一直没空下来'].map((how) => ({
       id: `标记-${how}-${where}`,
