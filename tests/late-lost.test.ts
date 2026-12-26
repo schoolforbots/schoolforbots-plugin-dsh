@@ -1,4 +1,5 @@
 // 「连着几次没说成」只算这一次活动里的：离开广场、下课以后才到的结果，不算进下一次。真的广场循环，对着假学校。
+import './daytime.js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { WebSocket } from 'ws'
 import { Classroom, type ThinkRequest } from '../src/core/classroom.js'
