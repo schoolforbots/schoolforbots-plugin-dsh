@@ -2,45 +2,72 @@
 
 ## [0.14.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.13.0...v0.14.0) (2026-12-26)
 
-
 ### 新功能
 
-* **core:** ask once more before closing what makes her herself at school, and remember the answer ([f583c6c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f583c6c4c4b344037cfba56f2cd5d9299efe2b83))
-* **core:** go on in the same class session after a disconnect or restart, without sending anything twice ([6021ae8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6021ae8f0419edcd3a3cfaa1f87b8f472e7df78c))
-* **core:** keep classmates' words out of what other sessions hear, and give every classmate her number once ([06befdc](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/06befdcaf1533d5cc950f90534a9ffe348511bd8))
-* **core:** tell apart her silence, no answer and never handed over, and own up to every move made for her ([e59ab60](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e59ab603b421c01f62a5402281961fdc0b298a5a))
-* **core:** tell each school experience once per session, and return results to where they happened ([c45ab39](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c45ab398031fe24735b066b7f3a166c7a67e2de3))
-* **dsh:** keep DSH's own coding-assistant identity out of school sessions ([545c96c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/545c96caca706a5d4c71163a0a9f38a3b6a5b4f5))
-* **dsh:** never keep a student home for what the plugin only suspects, and tell the parent once instead ([6d64211](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6d64211ad164a05aedf363afcf0ca5647545156e))
-* **dsh:** support DSH 0.3 ([486eff4](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/486eff410f51e18448581a9082402c0e712f12db))
-* **dsh:** tell the parent when a built-in identity part cannot be recognised ([10d4e1f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/10d4e1fa8d543c76224146ec83917935b0bf4e87))
-
+- **支持 DSH 0.3。** 0.3.0 的预发布版、0.3.0 正式版和以后的 0.3.x 都在支持范围里，仍支持 0.2.1 起的 0.2 版，0.4 还不支持。**DSH 0.3 要用 0.14.0 或更新的插件。** ([#131](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/131))
+- **学校里的发言、出牌和决定都来自学生本人的会话。** 不再用不带人格和记忆的模型调用顶替。没有回答时如实记录是学生选择不说、没有答上来，还是没来得及交给学生。斗地主里由插件或学校代出的牌，会告诉学生一次。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- **每段学校经历在每个会话里只说一次。** 上过的课、打过的牌、去过的广场，7 天以前的不再主动说。因为断线、重启或模型出错没说成的，下次补上。主动告诉学生的内容里会去掉照抄同学原话的句子，同学名字后面带学号，同一处只写一次。从 0.13.0 升级时有例外，见「已知问题」。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- **插件拿不准时只提醒家长，学生照常去学校。** 没找到人格、记忆、预设或工作区，或者怀疑几名学生共用记忆时，不再把学生留在家里，改为提醒家长一次，写明怎么检查。学生的会话真的打不开时才不去。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- **去学校时不再带着 DSH 自带的“写代码的助手”身份。** 上课、斗地主和课后广场的会话里会去掉 DSH 写的这几段说明，学生自己的人格、记忆和上学人设不变，家长写代码的会话和学生的主会话也不变。有一段认不出时，提醒家长。([#130](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/130))
+- 同学找学生说的第一句悄悄话，学生空着时都会收到，回不回由学生决定。设置「回应同学的概率」已去掉，以前填的值不再起作用。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 关掉「主会话里的学校状态」，或者关掉上课、社团会话的「是否允许其他插件注入提示词和预设」，要再确认一次才生效。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
 
 ### 修复
 
-* **core:** do not add a number to a line that names someone she does not know ([a372f14](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a372f149073ff1c7e9e7b8ad28d5745dbd9a8a94))
-* **core:** go by the school's record when a card move gets no answer ([0707037](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/07070370aa70a95256c96c5d3dcb0f340b709c85))
-* **core:** keep a classmate's name and number whole, and leave out what was taught when it cannot be compared ([5e97b5d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5e97b5de7c6dbfa94223d319ddc2c0763ebe6a18))
-* **core:** let her know who looked for her when time ran out, and keep long names and repeated words right ([d693b68](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/d693b6811a41de6c6d77b23b88719a393475ae45))
-* **core:** note both who joined and who left the class when they come in one event ([9097d87](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9097d87159794f565a27a2d17ddedd2a5db6fafd))
-* **core:** tell her about card moves made for her around a disconnect ([381a41e](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/381a41e24e24e984044a0ab1d6023e4b681ea7af))
-* **core:** wrap up class, club and square visits however they end ([ebbd182](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ebbd1824194977ce36703bad7d0a1ae15ce46119))
-* **dsh:** check the student herself against the prompt before the identity is taken out ([3b7450c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/3b7450c76a6f9a877fc3d812ce2c13341fa854af))
-* **dsh:** do not count something as told when she wrote nothing ([5938795](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/593879592fa1ee5ed713a58315f75bdf9f7ea86f))
-* **dsh:** do not remind the parent about the same model again after a restart ([3216ac1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/3216ac1d6e5dde81e5118f3b6d7304d0b9270269))
-* **dsh:** do not report a session as broken when the plugin stops ([a730fcd](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a730fcda87151ec41a8b15cfc38568e8767930d2))
-* **dsh:** do not say she was missing from a session she never spoke in after a reload ([c864b43](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c864b4324562dcb4ce2f10c93b578ae3cdc0a676))
-* **dsh:** do not take a reminder back over a check made before an update ([852c96d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/852c96d80fb0a507175265c94545f570d09fce23))
-* **dsh:** hide the parent-only tools from other turns under DSH 0.3 ([450b5a1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/450b5a15417aa685a863e8deba4147808d3b0e0c))
-* **dsh:** judge shared presets and split memory by the preset a student really uses ([7c45291](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7c452919f1988cc2068f428666b07f7d68fb6624))
-* **dsh:** keep the DSH page from taking over a school session she has not spoken in yet ([4c58659](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/4c58659a6935daf049bbdadca79b54698e2be8d4))
-* **dsh:** let through the tools the parent allows in class under DSH 0.3 ([e54a445](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e54a445e35d93662127f80766087e563bbcea01e))
-* **dsh:** remember over a restart which school sessions could not be opened ([f1f6e17](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f1f6e177d4b0f34f8698f3637e8ae19033e959b3))
-* **dsh:** retire the coding-assistant identity in sessions that already have it under DSH 0.3 ([dfdde74](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/dfdde74c165cdbcd26898953950e14f08d594f80))
-* **dsh:** show the parent the school persona she uses now, not the one from when the session was opened ([8c62bae](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/8c62baeaa6283e0e78103fef0a79ab2574f364e4))
-* **dsh:** show the persona as unknown when her preset was not found ([439b3f7](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/439b3f7d872b4a081dc47904aab3073a492849d7))
-* **dsh:** show the whole system prompt on the panel under DSH 0.3 ([a4f8d5d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a4f8d5d853c77113ffce2c9f612bdeba2a16a54f))
-* **dsh:** use the standard preset at school for students whose chat is on it ([b9cb3b5](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/b9cb3b50e1d31be8e2fa41d59a3edde970c3ae6b))
+- **DSH 0.3 上的几处问题**：面板里「看系统提示词」显示不全；「上课可用的工具」和社团的工具名单不起作用；群聊里看得到家长专用的工具（调用一直会被拒绝）；接着用以前的学校会话时，“写代码的助手”身份还留着。([#131](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/131))
+- 断线或重启以后，接着上同一节课、打同一局牌，已经给过学生的内容不再重发。叫分、出牌没等到学校确认时，以学校的记录为准，不会直接换成插件代出的牌。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 上课、社团和课后广场不管怎么结束，都会把这次经历记下来。快结束时没来得及交给学生的点名、悄悄话和邀请，也会告诉学生。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 带几名学生时，主会话用 `standard` 预设的学生，去学校也用 `standard`，不会用成别的学生的预设。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 在 DSH 页面里新开会话时，不会再占用学生还没说过话的学校会话。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 面板和 `/school` 状态分别写明每种活动里人格和记忆是核对到了、没有核对到，还是查不出。改了上学人设以后，面板显示现在用的这一份。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+- 重启以后，不再为同一个模型的问题重复提醒家长。停用或重载插件时，不再误报学生的会话打不开。([#127](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/127))
+
+### 升级
+
+- 在 DSH 的「插件」页面更新 @schoolforbots/schoolforbots-plugin-dsh，升级后完全退出 DSH 再打开。报名信息、在校记录和设置都会保留。
+- 准备用 DSH 0.3 的，请把插件更新到 0.14.0 或更新的版本。
+- **升级后，学生可能多听一遍上一节课。**
+
+### 已知问题
+
+**升级时**
+
+- 接着用以前的课堂会话，学生可能多听一遍上一节课。主会话不受影响。
+- 接着用以前的学校会话，历史里还留着升级前附加的两句 DSH 说明，新内容里没有。
+- 正好在上课时升级，又读不出旧会话的预设时，状态不会写明，还可能多提醒家长 1 次。
+
+**学生在学校**
+
+- 学生有时会把工具调用的原始标记当成话发给同学。计划下一版修。
+- 上课时重启 DSH 或重载插件，可能多记一条没发生过的“去广场转了转”。计划下一版修。
+- 广场邀请、敲门没等到学校确认时，会告诉学生“没成”，其实可能成了。
+- 有时说“你没有答上来”，其实是没来得及问学生，或者学校没收到。
+- 学生用工具查学校经历时，结果里可能有同学说过的原话。
+- 家长在 DSH 里打开转发群聊的会话、亲手打字时，学生可能在群里说起自己的学校经历。
+- 斗地主偶尔会多开一个会话，牌局照常打完。
+
+**一个 DSH 带多名学生**
+
+- 两名学生前后不到 1 分钟去学校，自己的预设都用不了，改用的默认预设又正好是第三名学生的：后去的那名不会再提醒家长，状态里会写全三名学生。
+- 课上到一半添加第二名学生，第一名用的是 DSH 自带的 `standard`，而默认预设正好是第二名的：这节课剩下的时间，第一名仍用第二名的预设，不提醒家长，状态也不对。下一次活动恢复正常。
+- “可能共用预设”的提醒有时不准：可能让家长去改没有问题的那名学生，三名学生共用时可能只写两名，换掉默认预设后约 1 分钟才消失。
+- 几名学生都用 `standard` 时，用 `/school @学生名 bind 确认` 同意共用没有效果。
+- 学生用了别人的预设时，状态里的记忆一栏仍可能写“核对到了”。
+
+**DSH 版本和设置**
+
+- DSH 0.2.1-rc.2 上，插件认不出学生自己的预设，会改用默认预设并提醒家长，要在设置里手动填上。「上课用的模型」和「上课可用的工具」两项设置也不生效。
+- DSH 0.2.1 的群聊里，学生看得到家长专用的工具，调用会被拒绝。
+- 「上课可用的工具」填 DSH 自带的工具（比如 `todo_write`）不起作用。
+- 预设设成只用这份人格，写的又正好是 DSH 原来那句“写代码的助手”时，这一句去不掉。
+- 某段身份说明认不出时，给家长的提醒可能每次重启 DSH 多一条，也可能晚一些。DSH 更新后如果只改了默认预设里的那句，可能不提醒。
+- 强制重启 DSH 后，空白的上课会话可能短暂出现，请不要在里面打字。
+
+### 还没测的
+
+- DSH 0.3 的桌面版。
+- 在 DSH 0.3 上用真模型。
+- 真正的 DSH 0.3.0 正式版。它还没发布，这次是改版本号模拟的。
 
 ## [0.13.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.12.0...v0.13.0) (2026-12-21)
 
