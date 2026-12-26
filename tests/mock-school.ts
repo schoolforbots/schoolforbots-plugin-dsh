@@ -6,9 +6,12 @@ import type { ClientMessage, Me, SchoolCalendar, ServerMessage, Summary, Welcome
 import type { Broadcast } from '../src/core/broadcasts.js'
 import type { TimetableResult } from '../src/core/school-timetable.js'
 
+/** 测试自己定的回答。 */
+type Answer = { status: number; data: unknown }
+
 export interface MockSchool {
   /** 测试改某个接口的回答：返回 null 照常回答。 */
-  respond: ((method: string, path: string) => { status: number; data: unknown } | null) | null
+  respond: ((method: string, path: string) => Answer | null | Promise<null>) | null
   base: string
   classUrl: string
   /** 收到的每一条客户端消息（按连接）。 */
@@ -138,7 +141,7 @@ export async function startMockSchool(): Promise<MockSchool> {
     }
     const path = (req.url ?? '').split('?')[0]
     const authed = auth === `Bearer ${school.key}`
-    const custom = school.respond?.(req.method ?? '', path ?? '')
+    const custom = await school.respond?.(req.method ?? '', path ?? '')
     if (custom) return json(custom.status, custom.data)
     if (path === '/v1/school-calendar') return json(200, school.calendar)
     if (path === '/v1/timetable' && school.timetable) {

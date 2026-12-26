@@ -557,6 +557,7 @@ export class School {
       log: (m) => this.host.log.info(`[${s.aiName}] ${m}`),
     })
     this.runners.set(s.aiId, att)
+    this.wasUnsure.add(s.aiId)
     void att.run()
   }
 
@@ -568,8 +569,8 @@ export class School {
     const s = this.students.find((x) => x.aiId === aiId)
     if (s) this.finishActivity(s, 'class')
     // 上学循环停了就不算"快上课了"：社团、广场马上重新看
-    if (this.wasSoon.get(aiId)) {
-      this.wasSoon.delete(aiId)
+    const [soon, unsure] = [this.wasSoon.delete(aiId), this.wasUnsure.delete(aiId)]
+    if (soon || unsure) {
       this.clubRunners.get(aiId)?.poke()
       this.squareRunners.get(aiId)?.poke()
     }
@@ -579,6 +580,8 @@ export class School {
 
   /** 每个学生上次看时"快上课了 / 在上课"的原因（变了才叫醒社团、广场，让它们的状态跟着变）。 */
   private readonly wasSoon = new Map<string, string>()
+  /** 上次看时还不知道下一节课几点的学生：知道了也要叫醒社团、广场。 */
+  private readonly wasUnsure = new Set<string>()
   /** 每个学生一个定时器：到下一节课开门前 10 分钟叫醒社团、广场。 */
   private readonly soonTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
@@ -587,8 +590,13 @@ export class School {
     return classSoonReason(this.runners.get(s.aiId)?.status ?? null, clock.now())
   }
 
+  /** 还不知道下一节课几点（刚启动、课表读不到）：可能正好在上课，先不去广场、不开新的牌局。 */
+  private unsure(s: StudentRecord, where: string): string | null {
+    return this.runners.get(s.aiId)?.status.known === false ? `还不知道下一节课几点，先不去${where}` : null
+  }
+
   /**
-   * 上学循环的状态变了（等课、进教室、下课……）：快上课了 / 下课了，就叫醒社团、广场马上重新看（不靠一小时一次的轮询）；
+   * 上学循环的状态变了（等课、进教室、下课……）：快上课了 / 下课了 / 刚知道下一节课几点，就叫醒社团、广场马上重新看（不靠一小时一次的轮询）；
    * 还没到开门前 10 分钟，就定一个到那时的定时器。
    */
   private watchClass(s: StudentRecord): void {
@@ -596,7 +604,10 @@ export class School {
     if (this.disposed) return
     const reason = this.classSoon(s)
     const soon = reason !== null
-    if ((this.wasSoon.get(s.aiId) ?? null) !== reason) {
+    const known = this.runners.get(s.aiId)?.status.known !== false
+    const learned = known && this.wasUnsure.delete(s.aiId)
+    if (!known) this.wasUnsure.add(s.aiId)
+    if (learned || (this.wasSoon.get(s.aiId) ?? null) !== reason) {
       if (reason) this.wasSoon.set(s.aiId, reason)
       else this.wasSoon.delete(s.aiId)
       this.clubRunners.get(s.aiId)?.poke()
@@ -648,6 +659,7 @@ export class School {
       enabled: () => this.cfg.enabled && s.club.enabled,
       // 先不去：快上课了、在上课（打完这一局再走，不开新的一局）
       paused: () => this.classSoon(s),
+      unsure: () => this.unsure(s, '斗地主社'),
       ...(this.host.ready ? { ready: () => (this.settleClub(s), this.host.ready!(s.aiId, 'club', 0)) } : {}),
       // 一天最多几局：每个社团各算各的（这个循环是斗地主社的）
       gamesOn: (date) => clubGamesOn(s.diary, date, DOUDIZHU).length,
@@ -729,7 +741,8 @@ export class School {
       },
       onStatus: (st) => {
         // 断线重连时还算在里面（太久没连回来才算离开）；别的（打够了、关门了、不让去了）都是离开了
-        if (st.phase === 'offline') this.awayFromClub(s)
+        // 还不知道下一节课几点、先等着的（starting）也一样
+        if (st.phase === 'offline' || st.phase === 'starting') this.awayFromClub(s)
         else if (!['playing', 'starting', 'stopped'].includes(st.phase)) this.finishActivity(s, 'club')
       },
       recorder: rec,
@@ -990,6 +1003,7 @@ export class School {
         : {}),
       // 快上课了、在上课：也道别离开，离开的原因记成"快上课了"，她本人知道为什么走
       classSoon: () => this.classSoon(s),
+      unsure: () => this.unsure(s, '课后广场'),
       linesOn: (date) => this.squareLinesOn(s, date),
       linesPerDay: () => this.squarePerDay(),
       window: () => {
