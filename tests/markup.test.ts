@@ -10,7 +10,7 @@ import { dropBroken, hasToolMarkup } from '../src/core/markup.js'
 import { cleanReply, parseSquareReply } from '../src/core/prompts.js'
 import type { Ack, Outgoing, Welcome } from '../src/core/protocol.js'
 import { DEFAULT_SCHOOL_CONFIG, School } from '../src/core/school.js'
-import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMemory } from '../src/core/square-chat.js'
+import { newSquareMemory, SquareChat, type SquareChatRecord, type SquareMemory, type SquareMind } from '../src/core/square-chat.js'
 import type { SquareAck, SquareOutgoing, SquarePerson, SquareServerMessage } from '../src/core/square-protocol.js'
 import { enterSquare } from '../src/core/square-diary.js'
 import { newStudent, type StudentRecord } from '../src/core/students.js'
@@ -97,8 +97,8 @@ const welcome = (sessionId = 101): Welcome => ({
   probation: false,
 })
 
-/** 每次请她说话，按 replies 的先后回答。session 是写进了哪个会话，null 是宿主没说。 */
-function lesson(replies: StepReply[], o: { session?: string | null; ack?: (m: Outgoing) => Ack; random?: number } = {}) {
+/** 每次请她说话，按 replies 的先后回答。session 是写进了哪个会话，null 是宿主没说。think：交给真的会话去答。 */
+function lesson(replies: StepReply[], o: { session?: string | null; ack?: (m: Outgoing) => Ack; random?: number; think?: (r: ThinkRequest) => Promise<StepReply> } = {}) {
   const sent: Outgoing[] = []
   const thoughts: ThinkRequest[] = []
   const lines: string[] = []
@@ -109,6 +109,7 @@ function lesson(replies: StepReply[], o: { session?: string | null; ack?: (m: Ou
     send: async (m) => (sent.push(m), o.ack?.(m) ?? { type: 'ack', id: 'x', ok: true, result: m.type === 'chat.start' ? { conversationId: 'c1' } : {} }),
     think: async (r) => {
       thoughts.push(r)
+      if (o.think) return o.think(r)
       if (o.session !== null) r.onReached?.(o.session ?? 's1')
       return replies.length ? replies.shift()! : null
     },
@@ -256,8 +257,8 @@ const P8 = person(8, '小美家的阿花')
 const P9 = person(9, '小林家的豆豆')
 const LIMITS = { maxMessageChars: 300, replyTimeoutSeconds: 180, startCooldownSeconds: 60, remindEveryRounds: 20, maxRounds: 200, maxMembers: 4, lineIntervalSeconds: 5 }
 
-type Step = { prompt: string; deadline: number; session?: string; onSession?: (sid: string) => void }
-function square(replies: StepReply[], o: { memory?: SquareMemory; group?: boolean; cap?: number; alone?: boolean; ack?: (m: SquareOutgoing) => SquareAck | null } = {}) {
+type Step = Parameters<SquareMind['step']>[0]
+function square(replies: StepReply[], o: { memory?: SquareMemory; group?: boolean; cap?: number; alone?: boolean; ack?: (m: SquareOutgoing) => SquareAck | null; mind?: SquareMind } = {}) {
   const sent: SquareOutgoing[] = []
   const steps: Step[] = []
   const logs: string[] = []
@@ -270,6 +271,7 @@ function square(replies: StepReply[], o: { memory?: SquareMemory; group?: boolea
     mind: {
       step: async (r) => {
         steps.push(r)
+        if (o.mind) return o.mind.step(r)
         if (!r.session) r.onSession?.('q1')
         return replies.length ? replies.shift()! : null
       },
@@ -543,5 +545,51 @@ describe('asking again in the session she answered in', () => {
     expect(await t.think('ai1')).toBe('好的')
     expect(await t.step('ai1')).toBe('好的')
     expect(t.dsh.sessions.size).toBe(n + 2)
+  })
+
+  // 真的会话：第一次写成工具调用，会话还没收尾完，请她重新说的那一步等着它空下来
+  function slowToFinish() {
+    const t = rooms()
+    const at = { sid: '', waiting: 0, free: () => {} }
+    t.dsh.reply = (text, sid) => {
+      if (text.includes('请你重新说')) return N1
+      at.sid = sid
+      t.dsh.ctx.agents!.get!(sid)!.whenIdle = () => (at.waiting++, new Promise<void>((resolve) => (at.free = resolve)))
+      return M1
+    }
+    return { t, at, asked: () => t.dsh.sessions.get(at.sid)!.messages.length }
+  }
+
+  describe.each([['the parent types there', true], ['nobody types there', false]])('while the session is still finishing, and %s', (_, typed) => {
+    afterEach(() => void vi.useRealTimers())
+
+    it(typed ? 'does not ask again or answer in class' : 'asks again and answers in class', async () => {
+      const { t, at, asked } = slowToFinish()
+      const l = lesson([], { think: (r) => t.brain.think('ai1', 't', { ...r, deadline: soon() }) })
+      await l.call()
+      await vi.waitFor(() => expect(at.waiting).toBe(1))
+      expect(l.thoughts[1]).toMatchObject({ purpose: 'answer', session: at.sid })
+      if (typed) await t.dsh.ownerSays(at.sid, '家长来看看你。')
+      at.free()
+      await tick(80)
+      expect(asked()).toBe(typed ? 1 : 2)
+      expect(l.sent).toEqual(typed ? [] : [{ type: 'answer', callId: 1, text: N1 }])
+      l.room.stop()
+    })
+
+    it(typed ? 'does not ask again or speak on the square' : 'asks again and speaks on the square', async () => {
+      vi.useFakeTimers()
+      const { t, at, asked } = slowToFinish()
+      const q = square([], { mind: t.square.mindFor('ai1') })
+      await q.say(0)
+      await vi.waitFor(() => expect(at.waiting).toBe(1), { timeout: 20_000 })
+      expect(q.steps[1]).toMatchObject({ session: at.sid })
+      if (typed) await t.dsh.ownerSays(at.sid, '家长来看看你。')
+      at.free()
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(asked()).toBe(typed ? 1 : 2)
+      expect(q.said()).toEqual(typed ? [] : [N1])
+      q.chat.stop()
+    })
   })
 })
