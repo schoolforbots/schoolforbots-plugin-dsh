@@ -1,6 +1,7 @@
 // 她的一手发出去了，没等到学校的确认，连接也没有断开：学校可能收下了，也可能没收到。
 // 插件不另交一手，也不重发，断开重连，以学校的记录为准。
 // 谁出的 × 怎么没等到 × 哪种动作，再加上时间不够、连着没有确认、重新连接带来的影响。
+import './daytime.js'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { ACTS, SAID, endWorlds, herTurn, line, nap, times, until, world, type Act, type Lost } from './club-world.js'
 

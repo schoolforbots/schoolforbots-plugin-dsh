@@ -319,13 +319,21 @@ export function createSquareRoom(o: SquareRoomOptions) {
     }
   }
 
-  async function converse(student: string, req: { prompt: string; context: string; deadline: number; onSession?: (sid: string) => void }): Promise<TurnResult> {
+  /** 指定的那个会话（请她在原来的会话里重新说）：不看是不是过了零点，用不了就抛错，不另开。 */
+  async function pinned(sid: string): Promise<{ sid: string; agent: Agent; fresh: boolean }> {
+    if (!ours.has(sid) || lost.has(sid) || blanks.gone(sid)) throw new Error('原来的广场会话已经不能用了')
+    const agent = await agentOf(sid)
+    if (!openTools(agent)) throw new Error('原来的广场会话藏不住机器人校园自己的工具')
+    return { sid, agent, fresh: false }
+  }
+
+  async function converse(student: string, req: { prompt: string; context: string; deadline: number; session?: string; onSession?: (sid: string) => void }): Promise<TurnResult> {
     const none: TurnResult = { text: null, reached: false, ok: false, why: 'timeout' }
     for (let i = 0; ; i++) {
       if (disposed || req.deadline - clock.now() < 2_000) return none
-      const { sid, agent, fresh } = await current(student)
+      const { sid, agent, fresh } = req.session ? await pinned(req.session) : await current(student)
       req.onSession?.(sid)
-      const seat = seats.get(student)!
+      const seat = seats.get(student)
       const head: string[] = []
       if (fresh) {
         const frame = o.frameInSystem?.() && !recordOf(sid)?.frameInMessage ? '' : o.frame(student)
@@ -342,14 +350,15 @@ export function createSquareRoom(o: SquareRoomOptions) {
         notes,
         choice,
         deadline: req.deadline,
-        wake: () => blanks.wake(agent, sid),
+        // 指定会话的一步：等它空下来的时候家长接手了，就不送了
+        wake: async () => !(req.session && lost.has(sid)) && (await blanks.wake(agent, sid)),
         onReached: () => {
-          if (seat.sid === sid) seat.fresh = false
+          if (seat?.sid === sid) seat.fresh = false
         },
       })
       // 设置里填的模型出错：这一步不重试，下一步换 DSH 的默认模型（会话接着用）
       if (r.why === 'error' && r.code !== undefined && choice.custom && choice.sel) o.picker.failed(student, choice.sel, choice.what, r.code)
-      if ((r.why === 'stuck' || r.why === 'send') && !disposed) {
+      if ((r.why === 'stuck' || r.why === 'send') && !disposed && !req.session) {
         o.log.info('广场会话送不进去，换新会话')
         retire(sid)
         if (i === 0) continue

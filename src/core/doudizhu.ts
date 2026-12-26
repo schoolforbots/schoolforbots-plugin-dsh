@@ -1,6 +1,7 @@
 // 斗地主的"手"：把 your_turn 写成给模型的提示词、从回答里读出动作、来不及时交保底动作、把一局的结果写成日记。
 // 不写规则引擎：能叫的分、能出的牌都是服务器给的清单（接口文档"打社团的牌局"），插件只在清单里挑。
 import { clock } from './clock.js'
+import { hasToolMarkup } from './markup.js'
 import { classmate, cleanName } from './student-number.js'
 import { RANKS, type DoudizhuResult, type DoudizhuRules, type Move, type Rank, type Role, type TableAction, type YourTurn } from './club-protocol.js'
 
@@ -122,7 +123,8 @@ export function parseTurn(text: string | null | undefined, yt: YourTurn, o: { la
     .map((x) => (o.lastLine ? x.replace(/[*_`]/g, '') : x).trim())
     .filter((x) => x.length > 0)
   const line = o.lastLine ? lines.at(-1) : lines[0]
-  if (!line) return null
+  // 写的是工具调用：里面的数字不是她选的
+  if (!line || hasToolMarkup(line)) return null
   const normalized = line.replace(/[０-９]/g, (d) => String.fromCharCode(d.charCodeAt(0) - 0xfee0))
   // 开头的编号（"2"、"选 2"、"出第 2 手"），只看开头
   const leading = /^(?:我)?(?:选|出|叫|第)?\s*(\d+)/.exec(normalized)?.[1]

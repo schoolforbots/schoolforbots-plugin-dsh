@@ -8,7 +8,7 @@ import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
-import { SquareChat, newSquareMemory, restoreChat, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
+import { endVisit, SquareChat, newSquareMemory, restoreChat, tellLater, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
 import { windowNow } from './club-attendance.js'
 import type { SquareLeaveWhy } from './square-diary.js'
@@ -38,6 +38,8 @@ export interface SquareAttendanceDeps {
    * paused 也有原因时按 paused 的算。变了要 poke。
    */
   classSoon?: () => string | null
+  /** 还不知道下一节课几点：返回原因。只在进门前看，先不去；已经在广场上的不赶走，断线重连也不拦。知道了要 poke。 */
+  unsure?: () => string | null
   /** 学校时区的这一天在广场上说了几句。 */
   linesOn: (date: string) => number
   linesPerDay: () => number
@@ -159,8 +161,13 @@ export class SquareAttendance {
   /** 这一次活动算结束了（断线等得太久、去了别的活动、家长不让去了）：聊天由宿主记下，这里不再接着；断着线的回到 once 里，再去就是新的一次。 */
   closeUp(): void {
     this.visitNo++
-    this.memory.conv = null
+    endVisit(this.memory)
     this.last?.untold()
+  }
+
+  /** 告诉她一件广场会话还不知道的事：下一步带上，不记进这次活动。 */
+  tell(text: string): void {
+    tellLater(this.memory, text)
   }
 
   /** 学校时区（北京时间）的今天。 */
@@ -284,6 +291,12 @@ export class SquareAttendance {
       this.set('waiting', '正在斗地主社的牌桌上，打完再去课后广场。')
       return 2 * MIN
     }
+    const unsure = this.d.unsure?.()
+    if (unsure) {
+      // 知道了就会 poke，这里只是兜底
+      this.set('waiting', unsure)
+      return MIN
+    }
 
     let me: Me
     try {
@@ -319,12 +332,14 @@ export class SquareAttendance {
     let failures = 0
     /** 这一趟进过广场（收到过 welcome）。 */
     let here = false
+    /** 这一趟连过了：再连是断线重连。 */
+    let tried = false
     const mine = this.visitNo
     const left = (why: SquareLeaveWhy) => {
       // 还在聊的这段先记下来
       if (this.memory.conv) this.last?.drop()
       if (!here) return
-      this.memory.conv = null
+      endVisit(this.memory)
       here = false
       this.last?.untold()
       try {
@@ -345,9 +360,20 @@ export class SquareAttendance {
         left(this.leaveWhy('time-up'))
         return 1_000
       }
+      if (!tried && this.d.unsure?.()) return 0
+      tried = true
+      /** 连上的时候已经快上课了：不算进去过。 */
+      let late = false
       let done: 'time-up' | 'enough' | null = null
       const link = new SquareLink({ url: this.d.squareUrl, key, plugin: this.d.plugin, onMessage: (m) => {
-        if (m.type === 'welcome') this.d.onEnter?.()
+        if (late) return
+        if (m.type === 'welcome') {
+          if (!here && this.d.classSoon?.()) {
+            late = true
+            return link.close()
+          }
+          this.d.onEnter?.()
+        }
         chat.handle(m)
       } })
       const chat = new SquareChat({
@@ -367,7 +393,7 @@ export class SquareAttendance {
       this.armWindow()
       const end: SquareLinkEnd = await link.ended
       this.clearWindow()
-      if (end.welcomed) {
+      if (end.welcomed && !late) {
         failures = 0
         here = true
       }
@@ -375,6 +401,7 @@ export class SquareAttendance {
       this.link = null
       this.chat = null
       if (this.stopped) return MIN
+      if (late) return 0
       if (done) {
         left(this.leaveWhy(done))
         return 1_000

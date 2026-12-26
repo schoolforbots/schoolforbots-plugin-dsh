@@ -7,7 +7,7 @@
 // - 每次模型请求的原始内容写进 /lab/raw.jsonl，由 run.mjs 换成代号和计数后导出。
 // 条件都写在 /lab/knobs.json 里，每次用时现读，改了马上生效。
 import { createHash, randomUUID } from 'node:crypto'
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { LlmAdapter, LlmError } from '@deepseek-ai/dsh-llm'
 
@@ -36,6 +36,12 @@ class LabDate extends RealDate {
   }
 }
 globalThis.Date = LabDate
+
+// knobs.random：学校插件掷骰子、挑随机等待时间用的数固定成这个（0 是每次都掷中、一点不多等），不写就是真的随机。
+// 只管学校插件自己要的数：DSH 启动时也用随机数，一直给同一个，0.2 就起不来
+const realRandom = Math.random.bind(Math)
+const fromPlugin = () => new Error().stack.split('\n')[3]?.includes('schoolforbots-plugin-dsh') ?? false
+Math.random = () => (fromPlugin() ? knobs().random : undefined) ?? realRandom()
 
 // ---------- 假模型 ----------
 
@@ -114,6 +120,67 @@ function classTurn(input) {
   return '你好呀，一起好好听课吧。'
 }
 
+// ---------- 按步骤排好的回答 ----------
+// knobs.script = { "answer": ["第一次点名的回答", "再问时的回答"], "11:speak": [{ mode: "hang" }] }
+// 键是步骤名，前面可以加学号（只管这名学生，先看它）；每一轮取下一条，取完了照平时的答。不写成列表的，每一轮都用它。
+// 一条可以是一句话、null（照平时的答）、{ text, delayMs }、{ tool, args, then }（先调工具，再用 then 答）、{ mode: "hang" | "error" | … }；
+// 都可以加 settleMs：这一轮结束以后宿主还要忙这么久才空下来。
+// 听课（listen）、离开广场的小结（leave）、要不要接受邀请（accept）各是各的步骤，不会用掉给说话排好的回答。
+
+const STEPS = [
+  ['listen', /【现在】(你在听课|这节课下课了)/],
+  ['question', /【现在】这一段讲完了/],
+  ['answer', /【现在】老师点名让你回答/],
+  ['chat-open', /【现在】你可以找同学/],
+  ['chat-last', /这是这段对话的最后一句/],
+  ['chat-reply', /回他一句。/],
+  ['leave', /你刚离开课后广场/],
+  ['invite', /\[不找\]/],
+  ['admit', /\[不同意\]/],
+  ['accept', /\[不去\]/],
+  ['farewell', /道个别，说完就离开/],
+  ['speak', /只输出你要说的话/],
+  ['after', /【赛后】/],
+  ['bid', /轮到你叫分/],
+  ['play', /能出的牌/],
+]
+/** 每个会话最近一步是哪一种。 */
+const lastStep = new Map()
+/**
+ * 这一轮要她做哪一步：只看插件写的话。插件每一步都带着“【机器人校园”开头的一行；没有的是家长或别的插件说的话，不算一步。
+ * 有这一行、又看不出是哪一步的，是接着上一步再问（again）。
+ */
+function stepOf(sid, scene, input) {
+  if (scene === 'main' || !input.includes('【机器人校园')) return { step: null, again: false }
+  const heads = ['【机器人校园 · 课堂】', '【机器人校园 · 课后广场】'].map((h) => input.lastIndexOf(h))
+  const text = input.slice(Math.max(0, ...heads))
+  const step = STEPS.find(([, re]) => re.test(text))?.[0]
+  if (step) lastStep.set(sid, step)
+  return { step: step ?? lastStep.get(sid) ?? null, again: !step }
+}
+
+/** 排好的回答用到第几条：宿主重启以后接着数，换了一份 script 从头数。 */
+function nextScripted(k, student, step) {
+  const key = [`${student}:${step}`, step].find((x) => k.script?.[x] !== undefined)
+  if (!key) return undefined
+  const list = k.script[key]
+  if (!Array.isArray(list)) return list
+  let at = { id: null, used: {} }
+  try {
+    at = JSON.parse(readFileSync(`${DIR}/script.json`, 'utf8'))
+  } catch {
+    // 还没用过
+  }
+  if (at.id !== k.scriptId) at = { id: k.scriptId, used: {} }
+  const i = at.used[key] ?? 0
+  at.used[key] = i + 1
+  writeFileSync(`${DIR}/script.json`, JSON.stringify(at))
+  return list[i]
+}
+
+const HOMES = { '/work/a': 11, '/work/b': 12, '/work/c': 13 }
+const studentIn = (cwd) => Number(/[\\/]school[\\/](\d+)$/.exec(cwd ?? '')?.[1]) || HOMES[cwd] || null
+
 const wait = (ms, signal) =>
   new Promise((resolve, reject) => {
     const t = setTimeout(resolve, ms)
@@ -125,6 +192,8 @@ const turns = new Map()
 const sessions = new Map()
 /** 一个会话是上课、斗地主还是广场：学校的说明可能只在第一条消息里，认出来一次就记住。 */
 const scenes = new Map()
+/** 这一轮结束以后，宿主再忙这么久才算空下来。 */
+const settle = new Map()
 let moves = 0
 const write = (row) => appendFileSync(`${DIR}/raw.jsonl`, `${JSON.stringify(row)}\n`)
 
@@ -151,13 +220,20 @@ class LabAdapter extends LlmAdapter {
     const t = turns.get(sid) ?? { turn: null, fresh: [], requests: 0 }
     t.requests++
     turns.set(sid, t)
+    // 一轮里第一次请求时定下这一步是什么、用哪一条排好的回答，后面的请求（工具用完以后）还是它
+    if (t.requests === 1 || !t.asked) {
+      t.asked = stepOf(sid, scene, input)
+      t.planned = t.asked.step ? nextScripted(k, studentIn(sessions.get(sid)), t.asked.step) : undefined
+      if (typeof t.planned === 'string') t.planned = { text: t.planned }
+    }
+    const plan = t.planned ?? null
     const model = `${o.provider}/${o.model}`
-    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, model, messages: messages.map(rawMessage), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name), toolPrints: (o.tools ?? []).map(printOf) }
+    const row = { type: 'raw', at: LabDate.now(), session: sid, scene, turn: t.turn, request: t.requests, step: t.asked.step, again: t.asked.again, model, messages: messages.map(rawMessage), fresh: t.fresh, first: t.requests === 1, tools: (o.tools ?? []).map((x) => x?.name ?? x?.function?.name), toolPrints: (o.tools ?? []).map(printOf) }
     if (typeof o.system === 'string') row.messages.unshift({ role: 'system', content: [{ type: 'text', text: o.system }] })
     // 每个模型、每种场景都能单独设：knobs.models = { "lab/m1": "error" }，knobs.scenes = { "class": "hang" }
     // knobs.moves = ["error", "ok", …]：斗地主轮到她的第 1、2……步各用哪种，数完了用 knobs.movesRest（不写就正常）
     const move = scene === 'club' && k.moves && /【赛后】|【现在】/.exec([...messages].reverse().map((m) => (m.role === 'user' ? textOf(m) : '')).find((t) => /【赛后】|【现在】/.test(t)) ?? '')?.[0] === '【现在】' ? k.moves[moves++] ?? k.movesRest ?? 'ok' : null
-    const rule = move ?? k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
+    const rule = plan ? (plan.mode || plan.delayMs ? { mode: 'ok', ...plan } : 'ok') : move ?? k.models?.[model] ?? k.scenes?.[scene] ?? k.sessions?.[sid] ?? 'ok'
     // “tool+空内容”这样写的：这一轮第一次请求调工具，后面的请求再用加号后面那种
     const [head, tail] = (typeof rule === 'string' ? rule : rule.mode ?? 'ok').split('+')
     const mode = head === 'tool' && t.requests > 1 ? tail ?? 'ok' : head
@@ -183,6 +259,9 @@ class LabAdapter extends LlmAdapter {
     if (k.replies?.[scene] !== undefined) reply = { text: k.replies[scene] }
     if (k.summary !== undefined && input.includes('你刚离开课后广场')) reply = { text: k.summary }
     if (['empty', 'thinking', 'limit'].includes(mode)) reply = { text: '' }
+    if (plan?.text !== undefined) reply = { text: plan.text }
+    if (plan?.tool && !plan.mode) reply = t.requests === 1 ? { tool: plan.tool, args: plan.args ?? {} } : { text: plan.then ?? reply.text }
+    if (plan?.settleMs) settle.set(sid, plan.settleMs)
     if (mode === 'tool') reply = { tool: rule.tool ?? 'school_memory', args: rule.args ?? {} }
     if (mode === 'silent') reply = { text: '[沉默]' }
     if (mode === 'illegal') reply = { text: '99' }
@@ -245,11 +324,24 @@ export function apply(ctx) {
     if (e.type === 'turn/start') {
       turns.set(sid, { turn: e.data?.turn ?? null, fresh: [], requests: 0 })
       if (!sessions.has(sid)) {
-        sessions.set(sid, true)
+        sessions.set(sid, session?.header?.cwd ?? '')
         write({ type: 'session', at: LabDate.now(), session: sid, cwd: session?.header?.cwd ?? null })
       }
     } else if (e.type === 'user/message') turns.get(sid)?.fresh.push(textOf(e.data?.message ?? e.data))
     else if (e.type === 'turn/end') write({ type: 'turn-end', at: LabDate.now(), session: sid, turn: e.data?.turn ?? null, reason: e.data?.reason?.kind ?? null, code: e.data?.reason?.error?.code ?? null })
+  })
+
+  // settleMs：一轮刚结束，宿主就接着做会话的维护（和自动压缩上下文走同一条路），做完以前会话一直没空下来
+  ctx.on('agent/status', ({ agent, status }) => {
+    const sid = String(agent?.session?.id ?? '')
+    const ms = settle.get(sid)
+    if (!ms || status !== 'idle') return
+    settle.delete(sid)
+    const from = LabDate.now()
+    void agent.runMaintenance((signal) => wait(ms, signal)).then(
+      () => write({ type: 'settled', at: LabDate.now(), session: sid, ms: LabDate.now() - from }),
+      (error) => write({ type: 'settled', at: LabDate.now(), session: sid, error: String(error?.message ?? error) }),
+    )
   })
 
   // 假的记忆插件：按预设分开，每一轮的第一步附一条

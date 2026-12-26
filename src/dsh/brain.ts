@@ -125,6 +125,8 @@ export function createBrain(o: BrainOptions) {
   const chains = new Map<string, Promise<unknown>>()
   /** 已经限好工具的会话：放开了哪些（排好序、逗号连起来）。 */
   const restricted = new WeakMap<Agent, string>()
+  /** 每个会话真正放开了哪些工具（'*' 是全部放开）：请她重新说时照这一份，不看设置后来改成了什么。 */
+  const given = new Map<string, readonly string[] | '*'>()
   const failures = new Map<string, number>()
   /** 这节课已经开过会话的学生：再开新会话时要补上前面的事。 */
   const started = new Set<string>()
@@ -179,7 +181,7 @@ export function createBrain(o: BrainOptions) {
    * 藏掉全局工具，只留 allow 里的。每个 agent 对象只限一次；藏不住返回 false（这个会话不能用来上课）。
    * 已经限过、但放开的名单不一样了，也返回 false：换新会话。
    */
-  function hideTools(agent: Agent, allow: string[], all = false): boolean {
+  function hideTools(agent: Agent, sid: string, allow: readonly string[], all = false): boolean {
     const key = all ? '*' : [...allow].sort().join(',')
     const done = restricted.get(agent)
     if (done !== undefined) return done === key
@@ -190,15 +192,17 @@ export function createBrain(o: BrainOptions) {
       try {
         openAllTools(agent, o.ownTools?.() ?? [])
         restricted.set(agent, key)
+        given.set(sid, '*')
         return true
       } catch (error) {
         o.log.warn('上课会话放开全部工具失败，改回只放开名单里的：', (error as Error)?.message)
-        return hideTools(agent, allow)
+        return hideTools(agent, sid, allow)
       }
     }
+    let allowed = allow
     try {
       // 要当方法调：DSH 的 restrict 里用 this.ctx，单独取出来调用会抛错
-      tools.restrict({ allow })
+      tools.restrict({ allow: [...allow] })
     } catch (error) {
       if (!allow.length) {
         o.log.warn('上课会话藏不住工具，这个会话不用：', (error as Error)?.message)
@@ -208,12 +212,14 @@ export function createBrain(o: BrainOptions) {
       o.log.warn('上课会话放开工具失败，这个会话不放开工具：', (error as Error)?.message)
       try {
         tools.restrict({ allow: [] })
+        allowed = []
       } catch (again) {
         o.log.warn('上课会话藏不住工具，这个会话不用：', (again as Error)?.message)
         return false
       }
     }
     restricted.set(agent, key)
+    given.set(sid, allowed)
     return true
   }
 
@@ -266,7 +272,7 @@ export function createBrain(o: BrainOptions) {
       }
       const all = !!rec.openTools
       if (all) openToolSessions.add(rec.sid)
-      if (!hideTools(agent, allow, all)) {
+      if (!hideTools(agent, rec.sid, allow, all)) {
         retire(rec.sid)
         return null
       }
@@ -300,7 +306,7 @@ export function createBrain(o: BrainOptions) {
     if (existing) {
       try {
         const agent = await resolveAgent(existing)
-        if (clean(agent, existing, p) && hideTools(agent, allow, openToolSessions.has(existing))) return { sid: existing, agent }
+        if (clean(agent, existing, p) && hideTools(agent, existing, allow, openToolSessions.has(existing))) return { sid: existing, agent }
       } catch (error) {
         o.log.info(`上课会话恢复不了（${(error as Error).message}），新开一个`)
       }
@@ -338,7 +344,7 @@ export function createBrain(o: BrainOptions) {
     if (disposed) throw new PluginStopped()
     const agent = await resolveAgent(sid)
     if (!clean(agent, sid, null)) throw new Error('DSH 交回来的不是一个干净的新会话，这一步不答')
-    if (!hideTools(agent, allow, allTools)) throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
+    if (!hideTools(agent, sid, allow, allTools)) throw new Error('上课会话藏不住工具（DSH 版本不支持 tools.restrict），这一步不答')
     const landed = await check(agent, sid, student, p)
     if (open && o.frameInSystem?.() && !landed) frameInMessage.add(sid)
     if (started.has(student)) owesRecap.add(sid)
@@ -443,9 +449,10 @@ export function createBrain(o: BrainOptions) {
     if (disposed || req.deadline - clock.now() < RETRY_MIN_MS) return first
     const next: Choice = benched === false ? { sel: picker.defaultModel(), custom: false, what: '' } : await chooseModel(student)
     // 读不到默认模型：没法在原会话里换回去，开新会话（DSH 用默认模型）
+    if (!next.sel && retelling(req)) return first
     if (!next.sel) dropCurrent(student)
     let again = await step(student, req, next, first.reached && !!next.sel)
-    if (!again.ok && !again.reached && again.why === 'error' && next.sel) {
+    if (!again.ok && !again.reached && again.why === 'error' && next.sel && !retelling(req)) {
       // 原会话换不了模型（比如默认模型的上下文装不下）：开新会话，补上前面的事
       dropCurrent(student)
       again = await step(student, req, next, false)
@@ -455,10 +462,18 @@ export function createBrain(o: BrainOptions) {
     return { ...again, reached: again.reached || first.reached }
   }
 
-  /** 指定的那个会话（下课后把小结送回原会话）：用不了就抛错，不另开。 */
-  async function pinned(student: string, sid: string): Promise<{ sid: string; agent: Agent }> {
+  /** 请她在刚才那个会话里重新说（下课后的小结也送回原会话，但不用她开口）：不另开会话，家长接手了就不送。 */
+  const retelling = (req: ThinkRequest): boolean => !!req.session && req.purpose !== 'listen'
+
+  /** 指定的那个会话（下课后把小结送回原会话，或者请她重新说）：用不了就抛错，不另开。 */
+  async function pinned(req: ThinkRequest, sid: string): Promise<{ sid: string; agent: Agent }> {
     const agent = await resolveAgent(sid)
     if (!clean(agent, sid, null)) throw new Error('这节课的会话已经不能用了')
+    // 重新说的时候，能用的工具和第一次回答时一样：设置这时改了也不换；会话是重新恢复的就照原来那份再限一次
+    if (retelling(req) && !restricted.has(agent)) {
+      const tools = given.get(sid)
+      if (!tools || !hideTools(agent, sid, tools === '*' ? [] : tools, tools === '*')) throw new Error('这节课的会话藏不住工具，不请她重新说')
+    }
     return { sid, agent }
   }
 
@@ -477,7 +492,7 @@ export function createBrain(o: BrainOptions) {
   /** 送一步。short：这一步的课文已经写进会话了，只再送一遍问题。 */
   async function step(student: string, req: ThinkRequest, choice: Choice, short: boolean): Promise<TurnResult> {
     for (let i = 0; ; i++) {
-      const { sid, agent } = req.session ? await pinned(student, req.session) : await sessionFor(student)
+      const { sid, agent } = req.session ? await pinned(req, req.session) : await sessionFor(student)
       if (disposed) return { ...nothing, ok: false, why: 'off' }
       // 这节课中途换了新会话：把前面的事补上
       const main = short && req.again ? req.again : req.text
@@ -501,7 +516,8 @@ export function createBrain(o: BrainOptions) {
         mustClaim: brings.length > 0,
         choice,
         deadline: req.deadline,
-        wake: () => blanks.wake(agent, sid),
+        // 请她重新说的：等会话空下来的时候家长接手了，就不送了
+        wake: async () => !(retelling(req) && lost.has(sid)) && (await blanks.wake(agent, sid)),
         onReached: () => {
           owesRecap.delete(sid)
           if (opened) opened.first = false

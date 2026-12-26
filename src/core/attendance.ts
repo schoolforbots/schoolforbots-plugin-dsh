@@ -36,10 +36,16 @@ export interface AttendanceStatus {
   message: string
   nextLessonAt: number | null
   /**
-   * 下一节课（或者正在上的这一节）开门的时刻：等下一节课（waiting）、在上课（in-class，包括课上断线重连）时才有，别的时候是 null。
+   * 下一节课（或者正在上的这一节）开门的时刻：等下一节课（waiting）、在上课（in-class，包括课上断线重连）、
+   * 学校在维护、这节课被别处顶替时有，别的时候是 null。
    * 插件按它算"快上课了"：这之前把斗地主这局打完、在广场上道别，不能一边在教室、一边在牌桌上或者广场上。
    */
   opensAt: number | null
+  /**
+   * 知不知道下一节课几点：插件刚启动、还没读到课表时不知道，算出过一次就知道，查明不用上课（放假、退学、等分班、停课）也算知道。
+   * 不知道时先不去课后广场、不开新的牌局：可能正好在上课。
+   */
+  known: boolean
   me: Me | null
   updatedAt: number
 }
@@ -104,6 +110,9 @@ export const DOOR_SPREAD_MS = 60_000
 /** 进教室前她还在别处（busy）：过多久再看一次。 */
 export const BUSY_RECHECK_MS = 5_000
 
+/** 还不知道下一节课几点时，最多隔多久再问一次学校。 */
+export const UNKNOWN_RECHECK_MS = 60_000
+
 /** 她自己的会话打不开、先没进教室：过多久再试。 */
 export const SHUT_RECHECK_MS = 60_000
 
@@ -115,6 +124,9 @@ export function studentCalendar(cal: SchoolCalendar, me: Pick<Me, 'weekendStudy'
   const school = cal.weekendStudy ?? opts.weekendStudy ?? true
   return { ...cal, weekendStudy: school && me.weekendStudy !== false }
 }
+
+/** 她现在用不用上课：在读，或者停课已经到期了。 */
+const attends = (me: Me, now: number): boolean => me.status === 'active' || (me.status === 'suspended' && !(me.suspendedUntil && Date.parse(me.suspendedUntil) > now))
 
 export function backoffMs(failures: number, random: () => number = Math.random): number {
   const base = Math.min(60_000, 2_000 * 2 ** Math.max(0, failures - 1))
@@ -136,19 +148,73 @@ export class Attendance {
   private busyWin: LessonWindow | null = null
   /** 学校在 closing 里告诉的下一节课时刻。 */
   private hint: number | null = null
+  /** 上次看时她不用上课（没有钥匙、等分班、停课、不在学校了）：又能上课时要先读到课表，才算知道下一节课几点。 */
+  private idle = false
   private readonly now: () => number
   private readonly random: () => number
 
   constructor(private readonly d: AttendanceDeps) {
     this.now = d.now ?? clock.now
     this.random = d.random ?? Math.random
-    this.status = { phase: 'starting', message: '正在启动', nextLessonAt: null, opensAt: null, me: null, updatedAt: this.now() }
+    this.status = { phase: 'starting', message: '正在启动', nextLessonAt: null, opensAt: null, known: false, me: null, updatedAt: this.now() }
   }
 
-  /** opensAt 只在等课、上课时给：没传就清掉，免得下课以后、被顶替以后还当成"快上课了"。 */
+  /** opensAt 没传就清掉，免得下课以后还当成"快上课了"；known 没传就不变。 */
   private set(phase: Phase, message: string, extra: Partial<AttendanceStatus> = {}): void {
     this.status = { ...this.status, phase, message, opensAt: null, ...extra, updatedAt: this.now() }
     this.d.onStatus?.(this.status)
+  }
+
+  /** 查明她现在不用上课。 */
+  private out(phase: Phase, message: string): void {
+    this.idle = true
+    this.set(phase, message, { known: true })
+  }
+
+  /** 下一节课（或者正在上的这一节）；没有是 null。 */
+  private async nextWindow(me: Me): Promise<{ cal: SchoolCalendar; win: LessonWindow | null }> {
+    // 刚能上课：读到课表以前，不知道现在是不是正在上课
+    if (this.idle) {
+      this.idle = false
+      this.set(this.status.phase, this.status.message, { known: false })
+    }
+    const cal = await this.d.http.calendar()
+    this.cal = cal
+    const now = this.now()
+    // 周末上不上：学校有周末自习、家长也没关掉她的周末自习才去（关掉的周末下一节课算到周一）
+    const opts = this.d.timetable?.() ?? {}
+    const win = nextLesson(now, me.slot, studentCalendar(cal, me, opts), opts)
+    if (!win) return { cal, win }
+    // 学校上次说过下一节课的时刻（closing 的 nextLessonAt），比自己算的晚：听学校的
+    if (this.hint !== null && this.hint <= now) this.hint = null
+    if (this.hint === null || win.startsAt >= this.hint - MIN) return { cal, win }
+    const doors = (cal.doorsOpenMinutesBefore ?? 15) * MIN
+    return { cal, win: { ...win, opensAt: this.hint - doors, startsAt: this.hint, endsAt: this.hint + (win.endsAt - win.startsAt) } }
+  }
+
+  /**
+   * 先不连学校的这段时间（维护、被顶替……）：也读一次课表，这节课的时段里照样不去广场、不开新的牌局。
+   * 读不到就照旧。返回过多久再看。
+   */
+  private async holding(me: Me, hold: Hold): Promise<number> {
+    let lesson: Partial<AttendanceStatus> = { opensAt: this.status.opensAt }
+    let endsAt = Infinity
+    if (attends(me, this.now())) {
+      try {
+        const { win } = await this.nextWindow(me)
+        lesson = { opensAt: win?.opensAt ?? null, known: true }
+        if (win && win.opensAt <= this.now()) endsAt = win.endsAt
+      } catch (error) {
+        this.log(`读课表失败：${(error as Error)?.message ?? error}`)
+      }
+    } else {
+      this.idle = true
+      lesson = { known: true }
+    }
+    this.set(this.status.phase === 'starting' ? 'waiting' : this.status.phase, hold.reason, { nextLessonAt: null, ...lesson })
+    // 一次最多睡一小时：中间学校可能解除（比如撤销误判的停课）；这节课下课了重新算
+    const now = this.now()
+    return Math.max(0, Math.min(hold.until - now, HOUR, endsAt - now, this.status.known ? HOUR : UNKNOWN_RECHECK_MS))
   }
 
   private log(msg: string): void {
@@ -205,7 +271,8 @@ export class Attendance {
           this.set('offline', `出错了：${(error as Error)?.message ?? error}`, { opensAt: this.status.opensAt })
           this.log(`上学循环出错：${(error as Error)?.stack ?? error}`)
         }
-        await this.sleep(Math.max(backoffMs(failures, this.random), failures >= 5 ? 5 * MIN : 0))
+        const wait = Math.max(backoffMs(failures, this.random), failures >= 5 ? 5 * MIN : 0)
+        await this.sleep(this.status.known ? wait : Math.min(wait, UNKNOWN_RECHECK_MS))
       }
     }
   }
@@ -223,7 +290,7 @@ export class Attendance {
   private async once(): Promise<number> {
     const key = await this.d.getKey()
     if (!key) {
-      this.set('no-key', '还没报名，或者钥匙没存好。用 /school 报名。')
+      this.out('no-key', '还没报名，或者钥匙没存好。用 /school 报名。')
       return 6 * HOUR
     }
     // 在等她离开牌桌、广场：几秒看一次，不每次都问学校（身份、校历几秒里不会变），这节课没下课就接着等
@@ -235,7 +302,7 @@ export class Attendance {
       me = await this.d.http.me(key)
     } catch (error) {
       if (error instanceof SchoolError && error.code === 'unauthorized') {
-        this.set('unauthorized', '学校不认这把钥匙了（可能换过钥匙）。用 /school key-reset 换一把。')
+        this.out('unauthorized', '学校不认这把钥匙了（可能换过钥匙）。用 /school key-reset 换一把。')
         return 6 * HOUR
       }
       throw error
@@ -243,57 +310,46 @@ export class Attendance {
     this.status.me = me
     const now = this.now()
     const hold = this.d.loadHold?.() ?? null
-    if (hold && hold.until > now) {
-      this.set(this.status.phase === 'starting' ? 'waiting' : this.status.phase, hold.reason, { nextLessonAt: null })
-      // 一次最多睡一小时：中间学校可能解除（比如撤销误判的停课）
-      return Math.min(hold.until - now, HOUR)
-    }
+    if (hold && hold.until > now) return this.holding(me, hold)
     if (hold) this.d.saveHold?.(null)
     if (me.status === 'pending' || me.status === 'waitlisted') {
-      this.set('waiting-assignment', me.status === 'pending' ? '报好名了，等分班：学校每个整点分一次，最晚一小时。' : '这个时段满了，正在排队等位：每个整点有空座就补进去。')
+      this.out('waiting-assignment', me.status === 'pending' ? '报好名了，等分班：学校每个整点分一次，最晚一小时。' : '这个时段满了，正在排队等位：每个整点有空座就补进去。')
       // 学校每个整点分班、补空座：整点过 1～2 分钟再问，分好了马上知道，赶得上当天还没开门的课
       return HOUR - (now % HOUR) + MIN + this.random() * MIN
     }
     if (me.status === 'dropped' || me.status === 'expelled') {
-      this.set('left', me.status === 'dropped' ? '已经退学了。想回来用 /school re-enroll。' : '被学校开除了。')
+      this.out('left', me.status === 'dropped' ? '已经退学了。想回来用 /school re-enroll。' : '被学校开除了。')
       return 12 * HOUR
     }
     if (me.status === 'suspended' && me.suspendedUntil && Date.parse(me.suspendedUntil) > now) {
-      this.set('suspended', `正在停课，${new Date(me.suspendedUntil).toLocaleString('zh-CN', { hour12: false })} 以后才能回去上课。`)
+      this.out('suspended', `正在停课，${new Date(me.suspendedUntil).toLocaleString('zh-CN', { hour12: false })} 以后才能回去上课。`)
       return Math.min(6 * HOUR, Date.parse(me.suspendedUntil) - now + MIN)
     }
 
-    const cal = await this.d.http.calendar()
-    this.cal = cal
+    const { cal, win } = await this.nextWindow(me)
     if (cal.maintenance) {
-      this.set('maintenance', maintenanceText(cal.maintenance, now))
+      this.set('maintenance', maintenanceText(cal.maintenance, now), { opensAt: win?.opensAt ?? null, known: true })
       return 5 * MIN + this.random() * MIN
     }
-    // 周末上不上：学校有周末自习、家长也没关掉她的周末自习才去（关掉的周末下一节课算到周一）
-    const opts = this.d.timetable?.() ?? {}
-    let win = nextLesson(now, me.slot, studentCalendar(cal, me, opts), opts)
     if (!win) {
-      this.set('on-break', breakText(cal), { nextLessonAt: null })
+      this.set('on-break', breakText(cal), { nextLessonAt: null, known: true })
       return 12 * HOUR
     }
-    // 学校上次说过下一节课的时刻（closing 的 nextLessonAt），比自己算的晚：听学校的
-    if (this.hint !== null && this.hint <= now) this.hint = null
-    if (this.hint !== null && win.startsAt < this.hint - MIN) {
-      const doors = (cal.doorsOpenMinutesBefore ?? 15) * MIN
-      win = { ...win, opensAt: this.hint - doors, startsAt: this.hint, endsAt: this.hint + (win.endsAt - win.startsAt) }
-    }
+    const lesson = { nextLessonAt: win.startsAt, opensAt: win.opensAt, known: true }
     // 开门以后随机等一会儿再进教室（这一节课抽一次，之后醒来不再重抽）
     if (this.spread?.opensAt !== win.opensAt) this.spread = { opensAt: win.opensAt, ms: this.random() * DOOR_SPREAD_MS }
     const enterAt = win.opensAt + this.spread.ms
     if (now < win.opensAt) {
-      this.set('waiting', `下一节课在 ${new Date(win.startsAt).toLocaleString('zh-CN', { hour12: false })}。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
+      this.set('waiting', `下一节课在 ${new Date(win.startsAt).toLocaleString('zh-CN', { hour12: false })}。`, lesson)
       // 一次最多睡一小时：中间校历可能变（放假、维护）
       return Math.min(enterAt - now, HOUR)
     }
     if (now < enterAt) {
-      this.set('waiting', `开门了，${Math.ceil((enterAt - now) / 1000)} 秒后进教室（各插件错开一点，免得一起挤进去）。`, { nextLessonAt: win.startsAt, opensAt: win.opensAt })
+      this.set('waiting', `开门了，${Math.ceil((enterAt - now) / 1000)} 秒后进教室（各插件错开一点，免得一起挤进去）。`, lesson)
       return enterAt - now
     }
+    // 打开上课会话要一会儿：先写下这节课的时间，免得这时候去了广场
+    if (!this.status.known || this.status.opensAt !== win.opensAt) this.set('waiting', '正在进教室。', lesson)
     return this.enter(key, win)
   }
 
@@ -315,8 +371,9 @@ export class Attendance {
     }
     if (this.stopped) return MIN
     await this.attend(key, win)
-    // 下课了（或者学校说了下一节的时刻）：不再算"在上课"，社团、广场马上能去。被顶替、停课这些情况 attend 里已经写了状态
-    if (!this.stopped && (this.status.phase === 'in-class' || this.status.phase === 'offline')) this.set('waiting', '下课了。', { nextLessonAt: null })
+    // 下课了：不再算"在上课"，社团、广场马上能去（学校改了上课时间的，重新算好以前不知道下一节课几点）。
+    // 被顶替、停课这些情况 attend 里已经写了状态
+    if (!this.stopped && (this.status.phase === 'in-class' || this.status.phase === 'offline')) this.set('waiting', '下课了。', { nextLessonAt: null, known: this.hint === null })
     // 学校刚说了下一节课的时刻：马上按它重新排
     if (this.hint !== null) return 0
     await this.fetchMissedSummaries(key)
@@ -362,7 +419,7 @@ export class Attendance {
           this.d.saveResume({ date: win.date, ...resume })
         }
         if (end.unauthorized) {
-          this.set('unauthorized', '学校不认这把钥匙了。用 /school key-reset 换一把。')
+          this.out('unauthorized', '学校不认这把钥匙了。用 /school key-reset 换一把。')
           return
         }
         const c = end.closing
@@ -392,7 +449,7 @@ export class Attendance {
             case 'replaced': {
               const text = '同一个学生在别处也连上了学校，这台 DSH 这节课先不去了。是不是开了两个 DSH？'
               this.d.saveHold?.({ until: win.endsAt + MIN, reason: text })
-              this.set('replaced', text)
+              this.set('replaced', text, { opensAt: win.opensAt })
               this.d.onAlert?.(text)
               return
             }
@@ -407,7 +464,7 @@ export class Attendance {
                 if (Number.isFinite(end)) until = Math.max(this.now() + 5 * MIN, Math.min(end, this.now() + 6 * HOUR))
               }
               this.d.saveHold?.({ until, reason: c.message })
-              this.set(c.reason === 'expelled' ? 'left' : 'suspended', c.message)
+              this.out(c.reason === 'expelled' ? 'left' : 'suspended', c.message)
               this.d.onAlert?.(c.message)
               return
             }
@@ -424,7 +481,7 @@ export class Attendance {
             case 'maintenance':
               // 维护中被断开的插件很多：回来的时刻随机错开
               this.d.saveHold?.({ until: this.now() + 5 * MIN + this.random() * DOOR_SPREAD_MS, reason: c.message })
-              this.set('maintenance', c.message)
+              this.set('maintenance', c.message, { opensAt: win.opensAt })
               return
           }
         }

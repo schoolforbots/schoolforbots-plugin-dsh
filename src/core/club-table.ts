@@ -29,6 +29,7 @@ import { newGameStats, type GameDetail, type GameStats } from './club-log.js'
 import { fallbackTurn, gameRecord, moveText, parseTurn, progressText, renderGame, rulesText, turnPrompt, type ClubGameRecord, type TurnAction } from './doudizhu.js'
 import { AFTER_MS, BEFORE_MS, thoughtOf, type GameMind, type ProxyMove } from './game-mind.js'
 import { bySchool, memoryStore, SentMoves, type Mover, type SentStore } from './sent-moves.js'
+import { hasToolMarkup, markupLog } from './markup.js'
 import { stepOf } from './turn.js'
 import { journalLandlord, journalOver, journalStep, newJournal, renderJournal, type GameJournal } from './game-journal.js'
 import { fence, SILENT } from './prompts.js'
@@ -776,6 +777,7 @@ export class ClubTable {
       const names = this.gameSeats.flatMap(calledAs).map(bareName)
       let text = this.d.mind ? stepOf(await this.d.mind.turn({ gameId: yt.gameId, prompt: turnPrompt(yt, this.rules, reason, { thought: true, noRules: true }), rules: `【斗地主社 · 规则】\n${rulesText(this.rules)}`, ...(sofar ? { sofar } : {}), names, deadline })).text : null
       const fromMind = text !== null
+      const markup = hasToolMarkup(text)
       const thought = fromMind ? thoughtOf(text, names) : ''
       if (thought && this.journal?.gameId === yt.gameId) this.journal.thoughts[yt.turn] = thought
       if (!fromMind && (!this.d.mind || deadline - this.now() >= 1_500)) {
@@ -783,11 +785,12 @@ export class ClubTable {
         text = await this.d.ask({ purpose: 'turn', prompt: turnPrompt(yt, this.rules, reason), deadline })
       }
       const now = this.current(key)
+      const action = now && parseTurn(text, now, { lastLine: fromMind })
+      if (markup) this.log(markupLog(yt.phase === 'bid' ? '叫分' : '出牌', !!now && !action && attempt < 2))
       if (!now) return
-      const action = parseTurn(text, now, { lastLine: fromMind })
       if (!action) {
         if (text === null) break // 来不及了或者模型出错：交保底
-        reason = `没看懂你的回答「${cutText(text.trim(), 30, names)}」。${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`
+        reason = `${markup ? '你刚才写的是工具调用的写法，没有当成你的选择。' : `没看懂你的回答「${cutText(text.trim(), 30, names)}」。`}${now.phase === 'bid' ? '只回一个能叫的数字。' : '只回清单里的编号，或者"不要"。'}`
         continue
       }
       const ack = await this.submit(now, action, 'self')
