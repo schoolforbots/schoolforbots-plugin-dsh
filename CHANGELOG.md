@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.14.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.13.0...v0.14.0) (2026-12-26)
+
+
+### 新功能
+
+* **core:** ask once more before closing what makes her herself at school, and remember the answer ([f583c6c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f583c6c4c4b344037cfba56f2cd5d9299efe2b83))
+* **core:** go on in the same class session after a disconnect or restart, without sending anything twice ([6021ae8](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6021ae8f0419edcd3a3cfaa1f87b8f472e7df78c))
+* **core:** keep classmates' words out of what other sessions hear, and give every classmate her number once ([06befdc](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/06befdcaf1533d5cc950f90534a9ffe348511bd8))
+* **core:** tell apart her silence, no answer and never handed over, and own up to every move made for her ([e59ab60](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e59ab603b421c01f62a5402281961fdc0b298a5a))
+* **core:** tell each school experience once per session, and return results to where they happened ([c45ab39](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c45ab398031fe24735b066b7f3a166c7a67e2de3))
+* **dsh:** keep DSH's own coding-assistant identity out of school sessions ([545c96c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/545c96caca706a5d4c71163a0a9f38a3b6a5b4f5))
+* **dsh:** never keep a student home for what the plugin only suspects, and tell the parent once instead ([6d64211](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/6d64211ad164a05aedf363afcf0ca5647545156e))
+* **dsh:** support DSH 0.3 ([486eff4](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/486eff410f51e18448581a9082402c0e712f12db))
+* **dsh:** tell the parent when a built-in identity part cannot be recognised ([10d4e1f](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/10d4e1fa8d543c76224146ec83917935b0bf4e87))
+
+
+### 修复
+
+* **core:** do not add a number to a line that names someone she does not know ([a372f14](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a372f149073ff1c7e9e7b8ad28d5745dbd9a8a94))
+* **core:** go by the school's record when a card move gets no answer ([0707037](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/07070370aa70a95256c96c5d3dcb0f340b709c85))
+* **core:** keep a classmate's name and number whole, and leave out what was taught when it cannot be compared ([5e97b5d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/5e97b5de7c6dbfa94223d319ddc2c0763ebe6a18))
+* **core:** let her know who looked for her when time ran out, and keep long names and repeated words right ([d693b68](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/d693b6811a41de6c6d77b23b88719a393475ae45))
+* **core:** note both who joined and who left the class when they come in one event ([9097d87](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/9097d87159794f565a27a2d17ddedd2a5db6fafd))
+* **core:** tell her about card moves made for her around a disconnect ([381a41e](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/381a41e24e24e984044a0ab1d6023e4b681ea7af))
+* **core:** wrap up class, club and square visits however they end ([ebbd182](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ebbd1824194977ce36703bad7d0a1ae15ce46119))
+* **dsh:** check the student herself against the prompt before the identity is taken out ([3b7450c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/3b7450c76a6f9a877fc3d812ce2c13341fa854af))
+* **dsh:** do not count something as told when she wrote nothing ([5938795](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/593879592fa1ee5ed713a58315f75bdf9f7ea86f))
+* **dsh:** do not remind the parent about the same model again after a restart ([3216ac1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/3216ac1d6e5dde81e5118f3b6d7304d0b9270269))
+* **dsh:** do not report a session as broken when the plugin stops ([a730fcd](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a730fcda87151ec41a8b15cfc38568e8767930d2))
+* **dsh:** do not say she was missing from a session she never spoke in after a reload ([c864b43](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/c864b4324562dcb4ce2f10c93b578ae3cdc0a676))
+* **dsh:** do not take a reminder back over a check made before an update ([852c96d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/852c96d80fb0a507175265c94545f570d09fce23))
+* **dsh:** hide the parent-only tools from other turns under DSH 0.3 ([450b5a1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/450b5a15417aa685a863e8deba4147808d3b0e0c))
+* **dsh:** judge shared presets and split memory by the preset a student really uses ([7c45291](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/7c452919f1988cc2068f428666b07f7d68fb6624))
+* **dsh:** keep the DSH page from taking over a school session she has not spoken in yet ([4c58659](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/4c58659a6935daf049bbdadca79b54698e2be8d4))
+* **dsh:** let through the tools the parent allows in class under DSH 0.3 ([e54a445](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e54a445e35d93662127f80766087e563bbcea01e))
+* **dsh:** remember over a restart which school sessions could not be opened ([f1f6e17](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/f1f6e177d4b0f34f8698f3637e8ae19033e959b3))
+* **dsh:** retire the coding-assistant identity in sessions that already have it under DSH 0.3 ([dfdde74](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/dfdde74c165cdbcd26898953950e14f08d594f80))
+* **dsh:** show the parent the school persona she uses now, not the one from when the session was opened ([8c62bae](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/8c62baeaa6283e0e78103fef0a79ab2574f364e4))
+* **dsh:** show the persona as unknown when her preset was not found ([439b3f7](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/439b3f7d872b4a081dc47904aab3073a492849d7))
+* **dsh:** show the whole system prompt on the panel under DSH 0.3 ([a4f8d5d](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/a4f8d5d853c77113ffce2c9f612bdeba2a16a54f))
+* **dsh:** use the standard preset at school for students whose chat is on it ([b9cb3b5](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/b9cb3b50e1d31be8e2fa41d59a3edde970c3ae6b))
+
 ## [0.13.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 ### 新功能
