@@ -655,6 +655,99 @@ export const markupCases = [
       await chance(c, '下一次的第三回还会再问', talk(c, next), RETOLD)
     },
   },
+  {
+    id: '标记-关了又开-广场',
+    title: '等她重说时家长关掉广场又很快打开，重说的还是工具调用：她在新的那次广场里得知没有发出去，正好 1 次',
+    async run(c) {
+      const id = await square(c, { knobs: { script: { speak: [M1, { text: M1, delayMs: 8_000 }, N1, N1] } } })
+      const { requests, actions, logged } = read(c)
+      await talk(c, id).go()
+      await c.until('第一次回答', async () => (await requests('speak')).length === 1)
+      await c.sleep(1_000)
+      await c.post('/config', { square: false })
+      const visits = async () => (await c.get('/state')).students[0].diary.squareVisits
+      await c.until('离开广场', async () => (await visits())[0].leftAt && !(await c.get('/school')).connected.square.length)
+      await c.post('/school/end', { conversationId: id })
+      await c.post('/config', { square: true })
+      const reopened = (await c.get('/school')).now
+      const late = await c.until('重说的结果', async () => (await requests('speak'))[1], 20_000)
+      c.ok(late.again && late.reply === M1 && late.doneAt > reopened, '重新打开以后，重说的才有结果，还是工具调用', [reopened, brief([late]), late.doneAt])
+      await steps(c).entered('square', 2, 60_000)
+      await c.sleep(1_000)
+      const next = await meet(c)
+      for (const i of [1, 2]) await chance(c, `新的一次第 ${i} 句`, talk(c, next), { asks: 1, text: N1, logs: 0 })
+      const fresh = (await requests()).filter((r) => r.first && r.at > late.doneAt).map((r) => r.fresh.join('\n'))
+      c.ok(count(fresh.join('\n'), LOST) === 1, '在新的这次里得知没有发出去，正好 1 次', fresh)
+      c.ok(!/你选择不说|你回：/.test(fresh.join('\n')), '没有写成她选择不说，也没有写成她说过', fresh)
+      const all = await visits()
+      c.ok(all.length === 2 && !all[1].missed?.length, '不记进新的这次活动', all)
+      c.ok((await actions('say')).every((a) => a.text === N1) && (await logged()).length === 2, '学校没收到标记，日志 2 条', await actions('say'))
+    },
+  },
+  {
+    id: '标记-家长在打字-小结',
+    title: '课后小结在等会话空下来，家长正好在里面打字：小结照样送进这节课的会话，1 次，不给家长发提醒，和基线版相同',
+    packages: ['old'],
+    async run(c) {
+      const seen = {}
+      for (const plugin of ['old', 'current']) {
+        await lesson(c, { plugin, knobs: { script: { 'chat-reply': [{ text: N1, settleMs: 7_000 }] } } })
+        const [r] = await chance(c, `${plugin} 悄悄话`, CLASS(c).回同学, { asks: 1, text: N1, logs: 0 })
+        // 会话还在忙：小结先等着，家长的话也排着
+        await c.post('/school/dismiss', {})
+        await c.sleep(2_000)
+        const raw = async () => (await c.get('/raw')).filter((x) => x.session === r.session)
+        c.ok(!(await raw()).some((x) => x.type === 'settled'), `${plugin}：家长打字时，会话还没空下来`)
+        await c.say(r.session, '家长来看看你。', { wait: false })
+        const sent = async () => (await c.get('/raw')).filter((x) => x.type === 'raw' && x.scene === 'class' && x.fresh.join('\n').includes('课后小结'))
+        await c.until(`${plugin}：送小结`, async () => (await sent()).length, 40_000)
+        // 送不到的话插件会再试几次：等过去再数
+        await c.sleep(15_000)
+        const rows = await sent()
+        const parent = (await raw()).filter((x) => x.type === 'raw' && x.fresh.join('\n').includes('家长来看看你。'))
+        seen[plugin] = { 小结: rows.map((x) => x.session === r.session), 家长的话: parent.length, 提醒: (await c.get('/panel')).notices.map((n) => n.text) }
+        c.note(`${plugin}：${JSON.stringify(seen[plugin])}`)
+        c.ok(rows.length === 1 && rows[0].session === r.session, `${plugin}：小结送进这节课的会话，1 次`, brief([r, ...rows]))
+        c.ok(parent.length === 1, `${plugin}：家长的话也得到回答`, brief(parent))
+        c.ok(!seen[plugin].提醒.length, `${plugin}：不给家长发提醒`, seen[plugin].提醒)
+      }
+      c.ok(JSON.stringify(seen.old) === JSON.stringify(seen.current), '和基线版相同', seen)
+    },
+  },
+  {
+    id: '标记-重连再问',
+    title: '广场上没说成以后断线重连，同一句话再问她几次：和基线版比，没有更多',
+    packages: ['old'],
+    async run(c) {
+      // 基线版会把工具调用当成话发出去，算说成了：它的「没说成」用没有回答来造
+      const again = {}
+      const EMPTY = { mode: 'empty' }
+      for (const [name, plugin, first, then] of [
+        ['基线版，没有回答，重连后答了', 'old', [EMPTY], [N1]],
+        ['现在，没有回答，重连后答了', 'current', [EMPTY], [N1]],
+        ['现在，两次都是工具调用，重连后答了', 'current', [M1, M1], [N1]],
+        ['现在，重连后还是工具调用', 'current', [M1, M1], [M1, M1]],
+      ]) {
+        const id = await square(c, { plugin, knobs: { script: { speak: [...first, ...then, N1, N1] } } })
+        const { requests, actions } = read(c)
+        await talk(c, id).go()
+        await c.until(`${name}：没说成`, async () => (await requests('speak')).length === first.length, 30_000)
+        await c.sleep(1_000)
+        const before = (await requests('speak')).length
+        c.ok(before === first.length && !(await actions('say')).length, `${name}：断线前问了 ${first.length} 次，没说成`, brief(await requests('speak')))
+        await c.post('/school/disconnect', { where: 'square' })
+        await steps(c).entered('square', 2, 60_000)
+        await c.sleep(8_000)
+        const after = (await requests('speak')).slice(before)
+        // 请她重新说的那次，算在同一次机会里
+        again[name] = after.filter((r) => !r.again).length
+        c.note(`${name}：断线前请求 ${before} 次；重连后就同一句又问 ${again[name]} 次，另外请她重新说 ${after.length - again[name]} 次；学校收到 ${(await actions('say')).length} 句`)
+        c.ok(after.length - again[name] === (then[0] === M1 ? 1 : 0), `${name}：写成工具调用的才请她重新说，1 次`, brief(after))
+      }
+      const [base, ...now] = Object.values(again)
+      c.ok(now.every((n) => n <= base), '重连后再问的次数没有比基线版多', again)
+    },
+  },
   ...['上课', '广场'].flatMap((where) =>
     ['家长接手', '一直没空下来'].map((how) => ({
       id: `标记-${how}-${where}`,

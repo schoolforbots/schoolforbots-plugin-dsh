@@ -4,8 +4,9 @@ import { alertCases } from './identity-alert-cases.mjs'
 import { identityCases } from './identity-cases.mjs'
 import { markupCases } from './markup-cases.mjs'
 import { doorCases } from './door-cases.mjs'
+import { sameCases } from './same-cases.mjs'
 
-const cases = [...school, ...identityCases, ...alertCases, ...markupCases, ...doorCases]
+const cases = [...school, ...identityCases, ...alertCases, ...markupCases, ...doorCases, ...sameCases]
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
