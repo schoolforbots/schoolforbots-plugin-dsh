@@ -133,9 +133,18 @@ export interface SquareMemory {
   waiting: Map<string, string>
   /** 这次广场里连着几次机会因为写成了工具调用没说成；学校收到她的一句话、离开广场就从头数。 */
   lost: number
+  /** 第几次广场活动（endVisit 加一）：离开以后才到的结果，不算进下一次。短暂断线还是同一次。 */
+  visit: number
 }
 
-export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map(), queue: Promise.resolve(), news: [], waiting: new Map(), lost: 0 })
+export const newSquareMemory = (): SquareMemory => ({ conv: null, declinedUntil: new Map(), nextInviteAt: 0, seen: new Map(), queue: Promise.resolve(), news: [], waiting: new Map(), lost: 0, visit: 0 })
+
+/** 这一次广场活动结束了：再去是新的一次，从头数。 */
+export function endVisit(m: SquareMemory): void {
+  m.conv = null
+  m.lost = 0
+  m.visit++
+}
 
 export interface SquareChatDeps {
   send: (m: SquareOutgoing) => Promise<SquareAck>
@@ -305,11 +314,11 @@ export class SquareChat {
     }
   }
 
-  /** 有人找她、轮到她说话，她却没有回答，或者插件没有转交：下一步告诉她，也记进这次广场活动。logged：日志已经写过了。 */
-  private missed(text: string, logged = false): void {
+  /** 有人找她、轮到她说话，她却没有回答，或者插件没有转交：下一步告诉她，也记进这次广场活动。logged：日志已经写过了；visit：是哪一次活动里的事，那一次已经结束的只告诉她，不记进后来的那次。 */
+  private missed(text: string, logged = false, visit = this.d.memory.visit): void {
     this.tell(`${text}。`)
     if (!logged) this.log(`广场：${text}`)
-    this.d.onMissed?.(text)
+    if (visit === this.d.memory.visit) this.d.onMissed?.(text)
   }
 
   /**
@@ -590,6 +599,7 @@ export class SquareChat {
     let again = false
     // 这次机会里写过工具调用的写法，最后也没有说出去
     let lost = false
+    const { visit } = this.d.memory
     try {
       const left = this.d.linesLeft()
       if (left <= 0) {
@@ -631,10 +641,10 @@ export class SquareChat {
           }
         }
       }
-      // 选择不说、不说话直接离开的，是她自己定的
-      if (lost && (r.quiet || r.end || text?.includes(SILENT))) lost = false
+      // 选择不说、不说话直接离开的，是她自己定的；道别的话没发出去的照样算
+      if (lost && (r.quiet || (r.end && !r.text) || text?.includes(SILENT))) lost = false
       if (this.stopped || this.conv !== conv) {
-        if (lost) this.missed(`${here}，${MARKUP_LOST}`, true)
+        if (lost) this.missed(`${here}，${MARKUP_LOST}`, true, visit)
         return
       }
       this.keep()
@@ -659,7 +669,7 @@ export class SquareChat {
         }
         if (ack.ok) {
           lost = false
-          this.d.memory.lost = 0
+          if (visit === this.d.memory.visit) this.d.memory.lost = 0
           conv.lines.push({ from: 'me', name: '', text: r.text, at: this.now() })
           // 会话里说的这句它自己知道（想的时候别人又说了话：按顺序下次一起给它）
           if (viaMind && conv.shown === n && conv.lines.length === n + 1) conv.shown = conv.lines.length
@@ -694,7 +704,7 @@ export class SquareChat {
       if (last) this.leave()
     } finally {
       this.speaking = false
-      if (lost) this.d.memory.lost++
+      if (lost && visit === this.d.memory.visit) this.d.memory.lost++
     }
     if (again && !this.stopped && this.conv === conv) this.speakSoon((this.limits?.lineIntervalSeconds ?? 5) * SEC, undefined, true)
   }

@@ -380,6 +380,44 @@ describe('tool-call markup on the square', () => {
     t.chat.stop()
   })
 
+  it.each<[string, string, string | null, number, number]>([
+    ['a goodbye the school turned down', '再见[结束]', 'no_conversation', 0, 1],
+    ['a goodbye the school blocked', '再见[结束]', 'blocked', 0, 1],
+    ['a goodbye that went out', '再见[结束]', null, 2, 0],
+    ['only the goodbye mark', '[结束]', null, 1, 1],
+    ['silence', '[沉默]', null, 1, 1],
+    ['a goodbye when the connection dropped', '再见[结束]', 'disconnected', 1, 1],
+    ['a goodbye the school never confirmed', '再见[结束]', 'timeout', 1, 1],
+  ])('counts what she said the second time: %s', async (_, second, code, before, after) => {
+    vi.useFakeTimers()
+    const memory = newSquareMemory()
+    memory.lost = before
+    const t = square([M1, second], { memory, ack: (m) => (code && m.type === 'chat.reply' ? { type: 'ack', id: 'x', ok: false, error: { code, message: '' } } : null) })
+    await t.say()
+    expect(t.steps[1]!.session).toBe('q1')
+    expect(memory.lost).toBe(after)
+    t.chat.stop()
+  })
+
+  it.each<[string, string, number]>([['a goodbye', '再见[结束]', 1], ['only the goodbye mark', '[结束]', 0], ['the choice not to join in', '[不说]', 0]])('counts %s the second time when the chat was over by then', async (_, second, lost) => {
+    vi.useFakeTimers()
+    const replies: StepReply[] = [M1]
+    const t = square(replies)
+    const { step } = (t.chat as unknown as { d: { mind: { step: (r: Step) => Promise<StepReply> } } }).d.mind
+    ;(t.chat as unknown as { d: { mind: { step: (r: Step) => Promise<StepReply> } } }).d.mind.step = (r) => {
+      if (r.session) {
+        t.chat.handle({ type: 'chat.ended', conversationId: 'c1', reason: 'peer_left' } as SquareServerMessage)
+        replies.push(second)
+      }
+      return step(r)
+    }
+    await t.say()
+    expect(t.said()).toEqual([])
+    expect(t.memory.lost).toBe(lost)
+    expect(t.missed).toHaveLength(lost)
+    t.chat.stop()
+  })
+
   it('declines an invitation, turns away a knock and looks for no one, without asking again', async () => {
     vi.useFakeTimers()
     const expiresAt = new Date(Date.now() + 60_000).toISOString()

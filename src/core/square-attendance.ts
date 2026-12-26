@@ -8,7 +8,7 @@ import { clock } from './clock.js'
 import { backoffMs, schoolMidnight, type Hold } from './attendance.js'
 import { SchoolError, type SchoolHttp } from './http.js'
 import type { Me, PluginInfo } from './protocol.js'
-import { SquareChat, newSquareMemory, restoreChat, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
+import { endVisit, SquareChat, newSquareMemory, restoreChat, unsureLine, type SquareChatDeps, type SquareMemory, type StoredChat } from './square-chat.js'
 import { SquareLink, type SquareLinkEnd } from './square-link.js'
 import { windowNow } from './club-attendance.js'
 import type { SquareLeaveWhy } from './square-diary.js'
@@ -159,8 +159,7 @@ export class SquareAttendance {
   /** 这一次活动算结束了（断线等得太久、去了别的活动、家长不让去了）：聊天由宿主记下，这里不再接着；断着线的回到 once 里，再去就是新的一次。 */
   closeUp(): void {
     this.visitNo++
-    this.memory.conv = null
-    this.memory.lost = 0
+    endVisit(this.memory)
     this.last?.untold()
   }
 
@@ -325,8 +324,7 @@ export class SquareAttendance {
       // 还在聊的这段先记下来
       if (this.memory.conv) this.last?.drop()
       if (!here) return
-      this.memory.conv = null
-      this.memory.lost = 0
+      endVisit(this.memory)
       here = false
       this.last?.untold()
       try {

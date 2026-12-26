@@ -53,7 +53,10 @@ export interface ThinkRequest {
   again?: string
   /** text 本身就在告诉她的经历（课后小结）：送到了就不再当成别处的事告诉这个会话。 */
   brings?: string[]
-  /** 只送进这个会话（下课后的小结送回原会话）；用不了就算没送到，不另开会话。 */
+  /**
+   * 只送进这个会话，用不了就算没送到，不另开会话。两种：下课后的小结送回原会话（purpose 是 listen），
+   * 和她写成了工具调用、在原会话里请她重新说（别的 purpose：能用的工具和第一次回答时一样，家长接手了就不送）。
+   */
   session?: string
   /** text 写进了她的会话历史（不等她答完）。 */
   onReached?: (session: string) => void
@@ -171,6 +174,13 @@ interface Spoken {
   reached: boolean
   markup: boolean
   lost: boolean
+  /** 请她说这一句时是哪节课，就记在哪节课的数里。 */
+  count: LostCount
+}
+
+/** 一节课里连着几次机会因为写成了工具调用没说成。 */
+interface LostCount {
+  n: number
 }
 
 interface Job {
@@ -210,8 +220,8 @@ export class Classroom {
   private probation = false
   private dismissed = false
   private stopped = false
-  /** 这节课里连着几次机会因为写成了工具调用没说成；学校收到她的一句话就从头数。 */
-  private lost = 0
+  /** 学校收到她的一句话就从头数；新的一节课换一份，上一节课晚到的结果不算进来。 */
+  private lost: LostCount = { n: 0 }
   private jobs: Job[] = []
   private busy = false
   private seq = 0
@@ -398,13 +408,14 @@ export class Classroom {
    * 写成了工具调用的（markup）：在同一个会话里请她重新说一次，还是用原来的期限；仍然没有能发的话，lost 是 true。
    */
   private async speak(purpose: Purpose, extra: StepExtra, deadline: number): Promise<Spoken> {
+    const count = this.lost
     const r = await this.step(purpose, extra, deadline)
     const heard = this.read(r)
-    if (!hasToolMarkup(r.text)) return { ...heard, markup: false, lost: false }
+    if (!hasToolMarkup(r.text)) return { ...heard, markup: false, lost: false, count }
     // 同时写了 [沉默]：算她选择不说
-    const again = !r.text!.includes(SILENT) && purpose !== 'listen' && !this.stopped && this.lost < MAX_LOST && r.session !== null && deadline - this.now() >= MIN_LEFT_MS
+    const again = !r.text!.includes(SILENT) && purpose !== 'listen' && !this.stopped && count.n < MAX_LOST && r.session !== null && deadline - this.now() >= MIN_LEFT_MS
     this.deps.onMarkup?.(markupLog(STEP_NAME[purpose], again))
-    if (r.text!.includes(SILENT) || purpose === 'listen') return { ...heard, markup: true, lost: false }
+    if (r.text!.includes(SILENT) || purpose === 'listen') return { ...heard, markup: true, lost: false, count }
     let why = MARKUP_LOST
     if (again) {
       const second = stepOf(await this.deps.think({ purpose, text: retellPrompt('课堂'), deadline, session: r.session! }))
@@ -412,12 +423,12 @@ export class Classroom {
       if (hasToolMarkup(second.text)) this.deps.onMarkup?.(markupLog(STEP_NAME[purpose], false))
       if (choseSilence || !hasToolMarkup(second.text)) {
         const told = this.read(second)
-        if (told.text || choseSilence) return { ...told, reached: true, markup: true, lost: false }
+        if (told.text || choseSilence) return { ...told, reached: true, markup: true, lost: false, count }
         if (second.reached) why = RETELL_LOST
       }
     }
-    this.lost++
-    return { text: null, why, reached: true, markup: true, lost: true }
+    count.n++
+    return { text: null, why, reached: true, markup: true, lost: true, count }
   }
 
   private read(r: StepResult): Pick<Spoken, 'text' | 'why' | 'reached'> {
@@ -508,15 +519,15 @@ export class Classroom {
    * 把一句话发给学校。发出去以前先存一笔：没等到确认就断了、重启了，记成不确定，绝不自动重发。
    * markup：这次机会里她写过工具调用的写法，学校没收下的话也算一次没说成。
    */
-  private async say(what: string, msg: Outgoing & { text: string }, markup: boolean): Promise<Ack> {
+  private async say(what: string, msg: Outgoing & { text: string }, { markup, count }: Pick<Spoken, 'markup' | 'count'>): Promise<Ack> {
     this.sending = `你${what}：${msg.text}`
     this.keep()
     const ack = await this.deps.send(msg)
     const line = this.sending
     this.sending = undefined
     const unsure = !ack.ok && (ack.error.code === 'disconnected' || ack.error.code === 'timeout')
-    if (ack.ok) this.lost = 0
-    else if (markup && !unsure) this.lost++
+    if (ack.ok) count.n = 0
+    else if (markup && !unsure) count.n++
     if (unsure) this.note(unsureText(line), true)
     else this.keep()
     return ack
@@ -609,7 +620,7 @@ export class Classroom {
     this.welcome = w
     this.deps.onEnter?.(w)
     if (!reconnect) {
-      this.lost = 0
+      this.lost = { n: 0 }
       const p = this.deps.loadPosition?.(w.session.sessionId) ?? null
       this.history = []
       this.session = p?.session ?? null
@@ -762,11 +773,11 @@ export class Classroom {
     if (this.stopped) return
     // 问不了了：这段课文改成听一次送进去
     if (this.dismissed || this.questionsLeft <= 0) return this.listen()
-    const { text, why, markup, lost } = await this.speak('question', {}, deadline)
+    const { text, why, markup, count, lost } = await this.speak('question', {}, deadline)
     if (lost) this.note(`（问你有没有要问老师的：${why}）`, true)
     if (!text) return
     this.questionsLeft--
-    const ack = await this.say('问老师', { type: 'question', text }, markup)
+    const ack = await this.say('问老师', { type: 'question', text }, { markup, count })
     if (this.failed(ack, '提问')) return
     this.note(`你问老师：${text}`, true)
     const reply = typeof ack.result?.reply === 'string' ? ack.result.reply : ''
@@ -774,9 +785,9 @@ export class Classroom {
   }
 
   private async answerCall(callId: number, question: string, deadline: number): Promise<void> {
-    const { text, why, reached, markup } = await this.speak('answer', { question }, deadline)
+    const { text, why, reached, markup, count } = await this.speak('answer', { question }, deadline)
     if (!text) return this.note(calledText(question, why), reached)
-    const ack = await this.say('回答老师的点名', { type: 'answer', callId, text }, markup)
+    const ack = await this.say('回答老师的点名', { type: 'answer', callId, text }, { markup, count })
     if (!this.failed(ack, '回答点名')) this.note(`你回答了老师的点名：${text}`, true)
   }
 
@@ -794,13 +805,13 @@ export class Classroom {
     const pool = [...this.online.entries()].filter(([id]) => id !== this.me)
     if (!pool.length) return this.listen()
     const [peerId, { displayName: peerName }] = pool[Math.floor(this.random() * pool.length)]!
-    const { text, why, reached, markup } = await this.speak('chat-open', { peer: peerName }, deadline)
+    const { text, why, reached, markup, count } = await this.speak('chat-open', { peer: peerName }, deadline)
     if (!text) return this.note(`（问你要不要找「${peerName}」说悄悄话：${why}）`, reached)
     if (this.busyChatting()) {
-      if (markup) this.lost++
+      if (markup) count.n++
       return
     }
-    const ack = await this.say(`悄悄对「${peerName}」说`, { type: 'chat.start', to: peerId, text }, markup)
+    const ack = await this.say(`悄悄对「${peerName}」说`, { type: 'chat.start', to: peerId, text }, { markup, count })
     if (this.failed(ack, `找「${peerName}」搭话`)) return
     this.initiationsLeft--
     const id = typeof ack.result?.conversationId === 'string' ? ack.result.conversationId : ''
@@ -814,7 +825,7 @@ export class Classroom {
     if (fresh && this.busyChatting()) return this.note(whisperText(from, `${UNTOLD}：你正和别人说悄悄话`))
     if (fresh) this.chat = { id: conversationId, peer: from, over: false, lastAt: this.now() }
     const purpose: Purpose = lastLine ? 'chat-last' : 'chat-reply'
-    const { text: reply, why, reached, markup } = await this.speak(purpose, { peer: from.displayName, incoming: text }, deadline)
+    const { text: reply, why, reached, markup, count } = await this.speak(purpose, { peer: from.displayName, incoming: text }, deadline)
     if (!reply) {
       this.note(reached ? `「${from.displayName}」悄悄对你说：${text}（${why}）` : whisperText(from, why), reached)
       // 没聊起来：不占着她，下一位同学找来照样交给她
@@ -822,7 +833,7 @@ export class Classroom {
       return
     }
     this.note(`「${from.displayName}」悄悄对你说：${text}`, true)
-    const ack = await this.say(`回「${from.displayName}」`, { type: 'chat.reply', conversationId, text: reply }, markup)
+    const ack = await this.say(`回「${from.displayName}」`, { type: 'chat.reply', conversationId, text: reply }, { markup, count })
     if (this.failed(ack, `回「${from.displayName}」`)) return
     this.note(`你回：${reply}`, true)
     if (this.chat?.id === conversationId) {
@@ -834,10 +845,10 @@ export class Classroom {
   private async closeChat(conversationId: string, deadline: number): Promise<void> {
     const c = this.chat
     if (!c || c.id !== conversationId || c.over) return
-    const { text: reply, why, markup, lost } = await this.speak('chat-last', { peer: c.peer.displayName }, deadline)
+    const { text: reply, why, markup, count, lost } = await this.speak('chat-last', { peer: c.peer.displayName }, deadline)
     if (lost) this.note(`（你和「${c.peer.displayName}」的悄悄话最后一句：${why}）`, true)
     if (!reply) return
-    const ack = await this.say(`对「${c.peer.displayName}」说最后一句`, { type: 'chat.reply', conversationId, text: reply }, markup)
+    const ack = await this.say(`对「${c.peer.displayName}」说最后一句`, { type: 'chat.reply', conversationId, text: reply }, { markup, count })
     if (!this.failed(ack, '说最后一句')) this.note(`你对「${c.peer.displayName}」说了最后一句：${reply}`, true)
     c.over = true
   }
