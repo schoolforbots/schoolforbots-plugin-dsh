@@ -225,9 +225,9 @@ async function reset({ plugin: use = 'current', prime = false, host = [], studen
   chats.clear()
   segments.length = 0
   squares.length = 0
-  knobs = { offset: 0, ...k }
+  knobs = { offset: 0, ...k, ...(k.script ? { scriptId: randomUUID() } : {}) }
   saveKnobs()
-  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, keepEvents: 200 })
+  Object.assign(lab.S, { lesson: null, lessons: [], maintenance: null, casts: [], games: [], said: [], names: [], tableMates: [], squareMates: [], nobodyBids: false, dealDelayMs: 150, handSize: 3, turnSeconds: { bid: 30, play: 30 }, up: { class: true, club: true, square: true }, dropAcks: { class: 0, club: 0, square: 0 }, holdAcks: { class: 0, club: 0, square: 0 }, loseActs: { club: 0 }, muteActs: { club: 0 }, missActs: { club: 0 }, blockActs: { class: 0, square: 0 }, squareAccepts: false, squareGroups: [], keepEvents: 200 })
   lab.S.students.clear()
   lab.control.clear()
   mkdirSync(PLUGIN_DIR, { recursive: true })
@@ -448,7 +448,8 @@ const ROUTES = {
   'POST /config': configure,
   'GET /knobs': () => knobs,
   'POST /knobs': (b) => {
-    knobs = { ...knobs, ...b }
+    // 换了一份排好的回答：从第一条数起
+    knobs = { ...knobs, ...b, ...(b.script ? { scriptId: randomUUID() } : {}) }
     for (const k of Object.keys(knobs)) if (knobs[k] === null) delete knobs[k]
     saveKnobs()
     return knobs
@@ -480,6 +481,10 @@ const ROUTES = {
   'GET /told': () => (existsSync(`${PLUGIN_DIR}/told.json`) ? JSON.parse(readFileSync(`${PLUGIN_DIR}/told.json`, 'utf8')) : null),
   'GET /school': () => lab.control.state(),
   'GET /records': records,
+  /** 学校收到的每个动作，说的话是原文（合成的学生，只在测试环境里）。 */
+  'GET /actions': () => jsonl(`${DIR}/actions.jsonl`),
+  /** 插件写下的每个文件（路径 → 内容）：档案、告知记录、上课和牌局的回放、广场聊天记录……放钥匙的那个不给。 */
+  'GET /written': () => Object.fromEntries(readdirSync(PLUGIN_DIR, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name !== 'secrets.json').map((f) => [`${f.parentPath}/${f.name}`.slice(PLUGIN_DIR.length + 1), readFileSync(`${f.parentPath}/${f.name}`, 'utf8')])),
   'GET /raw': () => jsonl(`${DIR}/raw.jsonl`),
   'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
   /** 打开 DSH 网页要的登录参数（每次重启都会变）。 */

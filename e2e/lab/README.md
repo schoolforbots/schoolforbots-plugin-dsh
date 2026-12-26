@@ -45,8 +45,8 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `GET /panel`、`POST /panel` | 读控制面板；在面板上操作（`student`、`action`、`args`）。关掉要确认的开关：先 `POST /config` 关掉设置，再 `{ "action": "switchOff", "args": { "key": "statusNote" } }`，等于在面板上点「确定关掉」 |
 | `POST /config` | 改插件设置，和在 DSH 设置页里保存一样：会存下来，开着的网页也会跟着变 |
 | `GET /web` | DSH 网页的登录参数，每次重启都会变。用 `npm run lab -- web` 直接拿完整地址 |
-| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`invite`、`say`、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名、`reason` 断开前学校说的原因）、`rekey`（`student`：学校不认她现在的钥匙了）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`loseActs` 没收到就断线（只有斗地主）；`muteActs` 收下了，确认和后面的事件都传不回去，连接不断（只有斗地主）；`missActs` 没收到，连接不断（只有斗地主）；`keepEvents` 房间只留最近几个事件补发；`nextCode` 下一个报名的学生的代号） |
-| `GET /records`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
+| `POST /school/<动作>` | 模拟学校的动作：`lesson`（排课并重载插件，让它马上看到课表）、`segment`、`teacher`、`event`、`whisper`、`call`、`dismiss`、`chatEnd`、`chatClosing`（提醒她说悄悄话的最后一句）、`invite`（`into`：请她加入已经在聊的一段，里面还有这几位同学）、`say`（几个人聊时用 `from` 写是谁说的，学号）、`join`（又来一位同学，两个人的聊天变成几个人的）、`knock`（同学敲她这段聊天的门）、`end`、`disconnect`（`where`、`ms` 毫秒内不让连回来、`student` 只断一名、`reason` 断开前学校说的原因）、`rekey`（`student`：学校不认她现在的钥匙了）、`maintenance`（`on`）、`cast`、`set`（`handSize`、`nobodyBids`、`dealDelayMs` 入座以后多久发牌、`turnSeconds`、`tableMates`、`squareMates`、`up`；`dropAcks` 收下动作、不确认就断线；`holdAcks` 收下、不确认也不断线；`loseActs` 没收到就断线（只有斗地主）；`muteActs` 收下了，确认和后面的事件都传不回去，连接不断（只有斗地主）；`missActs` 没收到，连接不断（只有斗地主）；`keepEvents` 房间只留最近几个事件补发；`blockActs` 接下来几句话被学校拦下（`class`、`square`）；`squareAccepts` 她在广场上邀请谁，谁就答应；`squareGroups` 广场上别人正在聊的几段，`[{ members, full }]`；`nextCode` 下一个报名的学生的代号） |
+| `GET /records`、`GET /actions`、`GET /written`、`GET /raw`、`GET /state`、`GET /told`、`GET /school`、`GET /log` | 对照记录；学校收到的每个动作，说的话是原文；插件写下的每个文件（回放、聊天记录都在内，不含钥匙）；模型请求原文；插件档案；告知记录；学校的状态；宿主和插件的日志 |
 
 第三名学生有两种建法：`/reset` 时 `students` 写 `["A", "B", "C"]`，或者照场景 `A14-第三名` 那样现场报名（先 `/school/set` 写 `nextCode: "C"`，再在新私聊里打 `/school enroll`、`agree 2026-11-11`、`code 123456`、`bind`）。用完 `/remove`。
 
@@ -60,8 +60,35 @@ npm run lab -- stop      # 只删这个环境自己的容器和镜像
 | `broken` | `true` 或学号的列表：这些学生的校园会话打不开 |
 | `openMs` | 打开校园会话要多久（毫秒），留出中途重载插件的空档 |
 | `replies`、`summary`、`delayMs` | 指定回答、课后小结、每次回答前等多久 |
+| `script` | 按步骤、按先后排好的回答，见「按步骤排好回答」 |
+| `random` | 插件掷骰子、挑随机等待时间用的数固定成这个：`0` 是每次都掷中、一点不多等 |
 
 预设 `lab-a`、`lab-b`、`lab-c` 各有一个人格标记词，默认预设 `lab-default` 另有一个；DSH 自带的 `standard` 没有标记词，辅助插件也不给用它的会话附记忆；`lab-a-bare` 没有人格；`lab-a-complete` 设了 `complete: true`，人格写的是 DSH 自带的那一句 `You are a coding agent powered by the {{model}} model.`；`lab-a-odd` 是插件认不出的人格；`lab-a-local` 只登记在甲的工作区，在学校工作区里用会报“预设不存在”（设置选「学生所在的工作区」、`binds` 为 `false` 时，就是找不到工作区引起的预设错误）。
+
+## 按步骤排好回答
+
+`knobs.script` 的键是步骤，值是这一步第 1、2……次用的回答。每一轮取一条，取完了照平时的答；重启宿主接着数，重新设一次 `script` 从头数。值不写成列表的，每次都用它。
+
+```json
+{ "chat-reply": ["第一次的回答", { "tool": "lab_note", "args": {}, "then": "再问时先调工具再说的话" }], "12:speak": [{ "mode": "hang" }] }
+```
+
+| 步骤 | 是什么 |
+|---|---|
+| `question`、`answer`、`chat-open`、`chat-reply`、`chat-last` | 上课：提问、答点名、找同学、回悄悄话、悄悄话最后一句 |
+| `listen` | 听课，说的话不发出去 |
+| `speak`、`farewell` | 广场：说话、最后一句道别 |
+| `accept`、`admit`、`invite`、`leave` | 广场：要不要接受邀请、要不要让人进来、要不要找人聊、离开后的小结 |
+| `bid`、`play`、`after` | 斗地主：叫分、出牌、赛后 |
+
+- 键前面加学号（`11:speak`）只管这名学生，比不加的优先。
+- 每种步骤各数各的：听课、写小结不会用掉给说话排好的回答。
+- 是哪一步，看插件发来的话认，新旧插件包都能用。插件的话里认不出是哪一步的，算接着上一步再问：用同一步的下一条，`GET /raw` 里 `again` 是 `true`。家长和别的插件说的话不算一步。
+- 一条回答可以是一句话、`null`（照平时的答）、`{ text, delayMs }`、`{ tool, args, then }`（调一次工具，再用 `then` 回答），或者 `{ mode }`（和 `models` 的写法一样）。加上 `settleMs`，这一轮结束以后宿主还要忙这么久，会话才空下来。
+
+**量每一步的期限：** 排一条 `{ "mode": "hang" }`，模型一直不回答。`GET /raw` 里这次请求的 `finish` 是 `aborted`，`doneAt` 就是插件不再等的时刻，减去引出这一步的时刻就是期限。不用改插件，旧版插件包也能这样量。实测上课回悄悄话 100.0 秒，广场说话 40.0 秒（模拟学校的 `replyTimeoutSeconds` 是 60）。
+
+场景 `标记-…` 核对学生的回答里混进工具调用写法的时候。和旧版对比的几个要用 `LAB_OLD_PLUGIN` 带上改动之前的插件包。`标记-A05-点名-…` 每个要 3 分钟，等的是真实的期限。
 
 ## 改 DSH 自己的文件
 
