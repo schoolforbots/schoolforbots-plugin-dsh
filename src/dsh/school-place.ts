@@ -13,7 +13,7 @@
 // 旧的照常按数量归档；当天广场的进度由新会话的第一条消息补上）。
 import { mkdirSync } from 'node:fs'
 import { join, resolve as resolvePath } from 'node:path'
-import { service, type DshContext, type Logger, type WorkspaceRegistry } from './host.js'
+import { service, type DshContext, type Logger, type Workspace, type WorkspaceRegistry } from './host.js'
 import type { StudentPresets } from './student-preset.js'
 
 export const SCHOOL_WORKSPACE_TITLE = '机器人校园·插件自用（别在这里聊天）'
@@ -86,6 +86,25 @@ export interface SchoolPlaceOptions {
   students?: () => string[]
 }
 
+function directory(reg: WorkspaceRegistry, ws: Workspace): string | undefined {
+  if (ws.defaultEnvironmentId === undefined) return ws.path
+  try {
+    return reg.environments?.mainDirectory(ws.defaultEnvironmentId)
+  } catch {
+    // 一项登记损坏时，继续找别的工作区，不拿旧路径猜。
+    return undefined
+  }
+}
+
+function registered(reg: WorkspaceRegistry | undefined, path: string) {
+  if (!reg) return null
+  for (const ws of reg.list()) {
+    const dir = directory(reg, ws)
+    if (dir && samePath(dir, path)) return { ws, path: dir }
+  }
+  return null
+}
+
 export function createSchoolPlaces(o: SchoolPlaceOptions) {
   /** 登记过的学校工作区：目录 → 工作区。 */
   const own = new Map<string, { id: string; path: string }>()
@@ -111,12 +130,15 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     if (!reg) throw new Error('这个 DSH 没有工作区服务（要用桌面版或 dsh web）')
     mkdirSync(at.dir, { recursive: true })
     const known = own.get(at.dir)
-    if (known && reg.list().some((w) => w.id === known.id)) return known
+    if (known && reg.list().some((w) => w.id === known.id && samePath(directory(reg, w) ?? '', known.path))) return known
     if (known) o.log.info('学校自己的工作区不在 DSH 的工作区名单里了（可能被移除了），重新登记')
     own.delete(at.dir)
-    const ws = reg.list().find((w) => samePath(w.path, at.dir)) ?? (await reg.create(at.dir, at.title))
+    const existing = registered(reg, at.dir)
+    const ws = existing?.ws ?? (await reg.create(at.dir, at.title))
+    const path = existing?.path ?? directory(reg, ws)
+    if (!path) throw new Error('DSH 没有返回学校工作区的目录')
     if (ws.title !== at.title) await ws.setTitle?.(at.title).catch(() => undefined)
-    const got = { id: ws.id, path: ws.path }
+    const got = { id: ws.id, path }
     own.set(at.dir, got)
     return got
   }
@@ -125,8 +147,8 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
   function studentPlace(student: string): Place | null {
     const w = o.presets.workspace(student)
     if (!w) return null
-    const ws = registry()?.list().find((x) => samePath(x.path, w.path))
-    return ws ? { id: ws.id, path: ws.path, student: true } : null
+    const found = registered(registry(), w.path)
+    return found ? { id: found.ws.id, path: found.path, student: true } : null
   }
 
   /** 不知道她在哪：后台再看一眼主会话在哪个目录，看到了让上学循环重新看一遍。 */
@@ -178,8 +200,8 @@ export function createSchoolPlaces(o: SchoolPlaceOptions) {
     async at(student: string, path: string): Promise<Place | null> {
       const own = ownOf(student)
       if (own && samePath(own.dir, path)) return ownPlace(student)
-      const ws = registry()?.list().find((x) => samePath(x.path, path))
-      return ws ? { id: ws.id, path: ws.path, student: true } : null
+      const found = registered(registry(), path)
+      return found ? { id: found.ws.id, path: found.path, student: true } : null
     },
     /** 学校自己的工作区里她单独的位置（定下的工作区中途没了时改到这里）。 */
     own: ownPlace,
