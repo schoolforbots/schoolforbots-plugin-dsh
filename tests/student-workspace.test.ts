@@ -171,6 +171,73 @@ async function homeIn(dsh: FakeDsh, path: string, title = '我的项目'): Promi
 
 const ofKind = (dsh: FakeDsh, prefix: string) => [...dsh.sessions].filter(([, s]) => s.title?.startsWith(prefix))
 
+// DSH 0.4 exposes the directory on the default environment, not the workspace.
+function useEnvironments(dsh: FakeDsh) {
+  const reg = dsh.ctx.workspaceRegistry!
+  const { list, create } = reg
+  const view = (w: { id: string; title?: string }) => ({ id: w.id, title: w.title, defaultEnvironmentId: 'env-' + w.id })
+  reg.list = () => list().map(view)
+  reg.create = async (...args) => view(await create(...args))
+  reg.environments = {
+    mainDirectory(id) {
+      const w = dsh.workspaces.find((w) => 'env-' + w.id === id)
+      if (!w) throw new Error('missing environment')
+      return w.path
+    },
+  }
+  return reg
+}
+
+describe('DSH 0.4 workspace environments', () => {
+  it('keeps each school directory across activities and reuses an existing registration', async () => {
+    const h = harness({ students: ['ai1', 'ai2'] })
+    const reg = useEnvironments(h.dsh)
+    const path = join(schoolDirOf(h.dir), '7')
+    const ws = await reg.create(path)
+    expect(await h.places.where('ai1')).toMatchObject({ id: ws.id, path })
+    expect(await h.places.where('ai2')).toMatchObject({ path: join(schoolDirOf(h.dir), '8') })
+    expect(await h.think()).toBe('好的')
+    expect(await h.game()).toBe('好的')
+    expect(await h.step()).toBe('好的')
+    expect([...h.dsh.sessions.values()].map((s) => s.workspaceId)).toEqual([ws.id, ws.id, ws.id])
+    expect(reg.list()).toHaveLength(2)
+  })
+
+  it('finds the bound home even with a broken unrelated environment, including mid-activity', async () => {
+    const h = harness({ mode: 'student' })
+    const reg = useEnvironments(h.dsh)
+    const path = h.dir + '-home'
+    const home = await homeIn(h.dsh, path)
+    h.bindings.get('ai1')!.home = home.sid
+    const list = reg.list
+    reg.list = () => [{ id: 'gone', defaultEnvironmentId: 'missing', path }, ...list()]
+    const expected = { id: home.wsId, path, student: true }
+    expect(await h.places.where('ai1')).toEqual(expected)
+    expect(await h.places.at('ai1', path)).toEqual(expected)
+  })
+
+  it('does not cache a workspace without a readable directory', async () => {
+    const h = harness()
+    const reg = useEnvironments(h.dsh)
+    const environments = reg.environments
+    reg.environments = undefined
+    await expect(h.places.where('ai1')).rejects.toThrow()
+    reg.environments = environments
+    expect(await h.places.where('ai1')).toMatchObject({ path: join(schoolDirOf(h.dir), '7') })
+    expect(reg.list()).toHaveLength(1)
+  })
+
+  it('checks the directory again if a cached workspace changes its main folder', async () => {
+    const h = harness()
+    useEnvironments(h.dsh)
+    const before = await h.places.where('ai1')
+    h.dsh.workspaces[0]!.path = join(h.dir, 'elsewhere')
+    const after = await h.places.where('ai1')
+    expect(after?.path).toBe(join(schoolDirOf(h.dir), '7'))
+    expect(after?.id).not.toBe(before?.id)
+  })
+})
+
 describe('one school workspace of her own for every kind of session', () => {
   it('opens class, game and square sessions in the same workspace of hers, titled by kind, day and name', async () => {
     const h = harness()

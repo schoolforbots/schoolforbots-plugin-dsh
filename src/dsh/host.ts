@@ -72,12 +72,15 @@ export interface SessionController {
 
 export interface Workspace {
   id: string
-  path: string
+  path?: string
+  defaultEnvironmentId?: string
   title?: string
   setTitle?(title: string): Promise<unknown>
 }
 
 export interface WorkspaceRegistry {
+  /** DSH 0.4 的 sessionController.create 用默认环境的主目录作为 cwd。 */
+  environments?: { mainDirectory(id: string): string }
   list(): Workspace[]
   create(path: string, title?: string): Promise<Workspace>
   /** 归档一个会话：侧边栏不再显示，能取消归档；stopActivity 时先停掉它还在跑的事。 */

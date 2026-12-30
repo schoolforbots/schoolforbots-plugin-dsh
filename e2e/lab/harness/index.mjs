@@ -275,10 +275,12 @@ export function apply(ctx) {
 
   // 宿主开不了会话、预设只在她自己的工作区里能用
   const controller = ctx.sessionController
+  const directory = (w) => w.defaultEnvironmentId === undefined ? w.path : ctx.workspaceRegistry.environments.mainDirectory(w.defaultEnvironmentId)
   const create = controller.create.bind(controller)
   controller.create = async (req, ...rest) => {
     const k = knobs()
-    const path = ctx.workspaceRegistry.list().find((w) => w.id === req?.workspaceId)?.path ?? ''
+    const workspace = ctx.workspaceRegistry.list().find((w) => w.id === req?.workspaceId)
+    const path = workspace ? directory(workspace) : ''
     const student = /[\\/]school[\\/](\d+)$/.exec(path)?.[1] ?? null
     if (student && (k.broken === true || k.broken?.includes?.(student))) throw Object.assign(new Error('测试环境让会话打不开'), { code: 'lab/broken' })
     if (student && k.badPresets?.includes(req.agentPreset)) throw Object.assign(new Error(`Invalid agent preset: ${req.agentPreset}`), { code: 'agent-preset/invalid' })
@@ -354,12 +356,12 @@ export function apply(ctx) {
         return send(200, { ok: true })
       }
       if (req.url === '/workspace') {
-        const had = ctx.workspaceRegistry.list().find((w) => w.path === b.path)
+        const had = ctx.workspaceRegistry.list().find((w) => directory(w) === b.path)
         const w = had ?? (await ctx.workspaceRegistry.create(b.path, b.title ?? b.path))
-        return send(200, { id: w.id, path: w.path })
+        return send(200, { id: w.id, path: directory(w) })
       }
       // 每个工作区有哪些会话、哪些归档了（页面挑空白会话时看的就是这两样）
-      if (req.url === '/workspaces') return send(200, { items: ctx.workspaceRegistry.list().map((w) => ({ id: w.id, path: w.path, sessions: [...w.sessionIds] })), archived: [...ctx.workspaceRegistry.archivedSessionIds] })
+      if (req.url === '/workspaces') return send(200, { items: ctx.workspaceRegistry.list().map((w) => ({ id: w.id, path: directory(w), sessions: [...w.sessionIds] })), archived: [...ctx.workspaceRegistry.archivedSessionIds] })
       if (req.url === '/preset') {
         const agent = get(b.session) ?? (await resolveAgent(b.session)).agent
         return send(200, { preset: await ctx.agentPresets.select(agent, b.preset) })
