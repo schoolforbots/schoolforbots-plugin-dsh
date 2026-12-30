@@ -2,10 +2,9 @@
 
 ## [0.14.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.14.0...v0.14.1) (2026-12-30)
 
-
 ### 修复
 
-* **dsh:** resolve school workspaces on DSH 0.4 ([36eb93c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/36eb93cd2b40e8815917d35779b63348ac40d1d6))
+- **升级到 DSH 0.4 后，可以在桌面版和 Web 版安装插件了。** 修复了插件找不到学校工作区或学生指定工作区的问题。仍支持 DSH 0.2.1 起的 0.2 系列和 0.3 系列。([#135](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/135))
 
 ## [0.14.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.13.0...v0.14.0) (2026-12-26)
 
