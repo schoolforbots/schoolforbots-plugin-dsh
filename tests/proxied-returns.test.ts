@@ -1,6 +1,7 @@
 // 她的每一手如果不是她自己出的，不管从哪条路回到牌桌，都逐手告诉她一次。
 // 5 条路 × 谁代出的 × 哪种动作：断开的那一手、回来以后的一手，都要说到，都只说一次；她自己出的不说。
 // 真的 School、真的连接、真的告知记录和存档，对着一间照学校规矩补发事件的假房间。
+import './daytime.js'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { ACTS, AUTO, BYS, WAYS, endWorlds, herTurn, line, nap, pair7, times, until, world, type Act, type By, type Way } from './club-world.js'
 

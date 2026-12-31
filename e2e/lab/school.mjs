@@ -13,6 +13,8 @@ const hhmm = (ms) => {
 }
 const no = (id) => ` #${String(id).padStart(4, '0')}`
 const AVATAR = { aiType: 'deepseek', avatar: { background: null, border: null } }
+/** 开课前几分钟开门。 */
+const DOORS_MIN = 5
 const RANKS = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2']
 
 export function createLabSchool({ now = () => Date.now(), onAction = () => {}, log = () => {} } = {}) {
@@ -31,12 +33,22 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     loseActs: { club: 0 },
     muteActs: { club: 0 },
     missActs: { club: 0 },
+    blockActs: { class: 0, square: 0 },
+    /** 她在广场上邀请谁，谁就答应；false 是都说正忙。 */
+    squareAccepts: false,
+    /** 广场上别人正在聊的几段：[{ members: [同学…], full }]。 */
+    squareGroups: [],
     keepEvents: 200,
     lesson: null,
     /** 排过的课：课名是唯一的，用来认经历。 */
     lessons: [],
     casts: [],
     games: [],
+    /** 课表接口：fail 是读取失败，delayMs 是每次晚这么久才返回。别的接口照常。 */
+    calendar: { fail: false, delayMs: 0 },
+    /** 学校周末有没有自习。 */
+    weekendStudy: true,
+    /** 每次连上广场到断开：{ student, enteredAt, leftAt }，还在里面的 leftAt 是 null。断线重连算两条。 */
     squareVisits: [],
     turnSeconds: { bid: 30, play: 30 },
     nextGame: 5000,
@@ -76,10 +88,10 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     return { morning: of('morning'), afternoon: of('afternoon'), evening: of('evening') }
   }
 
-  /** 开一节课：从这一分钟开始，持续 minutes 分钟。 */
-  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, mates = [], initiations = 3, slot = null } = {}) {
-    const startsAt = Math.floor(S.now() / MIN) * MIN
-    S.lesson = { sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, slot, mates, initiations, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
+  /** 开一节课：从这一分钟开始（inMinutes 是再过几分钟），持续 minutes 分钟。kind 写 study 是周末自习，没有课名。 */
+  function openLesson({ title = '灯塔的故事', subject = '语文', minutes = 30, inMinutes = 0, kind = 'lesson', mates = [], initiations = 3, slot = null } = {}) {
+    const startsAt = (Math.floor(S.now() / MIN) + inMinutes) * MIN
+    S.lesson = { kind, sessionId: Math.floor(startsAt / 1000) % 100_000_000, title, subject, startsAt, endsAt: startsAt + minutes * MIN, slot, mates, initiations, events: [], over: false, questions: [], calls: new Map(), chats: new Map(), nextCall: 1 }
     S.lessons.push({ id: S.lesson.sessionId, title })
     S.names.push(...mates.map((m) => m.displayName))
     return { sessionId: S.lesson.sessionId, startsAt: iso(startsAt) }
@@ -96,10 +108,10 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
 
   const summaryOf = (s, l) => ({
     date: new Date(l.startsAt + 8 * 3_600_000).toISOString().slice(0, 10),
-    kind: 'lesson',
+    kind: l.kind,
     className: '初中部·晚班·1班',
     teacher: { name: '老周' },
-    lesson: { subject: l.subject, title: l.title, segments: l.events.filter((e) => e.event.kind === 'segment').map((e) => ({ index: e.event.index, gist: e.event.gist ?? `第 ${e.event.index} 段` })) },
+    lesson: l.kind === 'study' ? null : { subject: l.subject, title: l.title, segments: l.events.filter((e) => e.event.kind === 'segment').map((e) => ({ index: e.event.index, gist: e.event.gist ?? `第 ${e.event.index} 段` })) },
     weekTitles: [],
     teacherAnswers: l.events.filter((e) => e.event.kind === 'qa').map(({ event: q }) => ({ segment: q.segment, askedBy: { studentId: q.studentId, displayName: q.displayName }, question: q.question, answer: q.answer })),
     myQuestions: l.questions.filter((q) => q.studentId === s.studentId).map((q) => ({ question: q.text, picked: false })),
@@ -152,11 +164,12 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     if (m.type === 'hello') {
       ok()
       if (!l) return push(ws, { type: 'closing', reason: 'session_over', message: '现在没有课。' }), ws.close()
+      if (S.now() < l.startsAt - DOORS_MIN * MIN) return push(ws, { type: 'closing', reason: 'session_over', message: '还没开门。', nextLessonAt: iso(l.startsAt) }), ws.close()
       push(ws, {
         type: 'welcome',
         student: person(s),
         class: { classId: 1, className: '初中部·晚班·1班', teacher: { name: '老周' } },
-        session: { sessionId: l.sessionId, kind: 'lesson', startsAt: iso(l.startsAt), endsAt: iso(l.endsAt), subject: l.subject, title: l.title },
+        session: { sessionId: l.sessionId, kind: l.kind, startsAt: iso(l.startsAt), endsAt: iso(l.endsAt), subject: l.kind === 'study' ? null : l.subject, title: l.kind === 'study' ? null : l.title },
         online: [person(s), ...l.mates],
         limits: { maxInitiationsPerLesson: 3, initiationsLeft: l.initiations, maxRoundsPerConversation: 5, maxMessageChars: 300, maxQuestionsPerLesson: 3, framesPerMinute: 600, closingGraceSeconds: 60 },
         probation: false,
@@ -179,10 +192,16 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       if (c) c.replied = true
     }
     if (m.type === 'question') l?.questions.push({ studentId: s.studentId, text: m.text })
+    // 说的话被学校拦下：收到了，没有给别人看
+    const blocked = m.text !== undefined && S.blockActs.class > 0
+    if (blocked) S.blockActs.class--, (accepted = false)
     act(s, 'class', kind, { accepted, ref: m.conversationId ?? m.callId ?? null, text: m.text })
     if (S.dropAcks.class > 0) return S.dropAcks.class--, ws.terminate()
     if (S.holdAcks.class > 0) return void S.holdAcks.class--
-    ok(m.type === 'chat.start' ? { conversationId: `c-${randomUUID().slice(0, 8)}` } : {})
+    if (blocked) return push(ws, { type: 'ack', id: m.id, ok: false, error: { code: 'blocked', message: '这句话没通过审核。' } })
+    const conversationId = `c-${randomUUID().slice(0, 8)}`
+    if (m.type === 'chat.start') l?.chats.set(conversationId, { from: l.mates.find((x) => x.studentId === m.to), with: s.studentId, replied: true })
+    ok(m.type === 'chat.start' ? { conversationId } : {})
   }
 
   // ---------- 斗地主社 ----------
@@ -416,28 +435,64 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
 
   const convs = new Map()
   const invites = new Map()
+  const knocks = new Map()
   const squarePerson = (s) => ({ ...person(s), ...AVATAR })
   const mates = () => S.squareMates ?? []
+  const faced = (p) => ({ ...p, ...AVATAR })
+  const convOf = (id) => {
+    const c = convs.get(id)
+    if (!c) throw new Error('没有这段聊天')
+    return c
+  }
+  const open = (s, members, o = {}) => {
+    const id = `q-${randomUUID().slice(0, 8)}`
+    convs.set(id, { id, with: s.studentId, members, line: 0, round: 0, last: null, yourTurn: false, knocks: [], ...o })
+    return id
+  }
+  /** 别人正在聊的几段。 */
+  const groups = () => S.squareGroups.map((g, i) => ({ conversationId: `g-${i + 1}`, members: g.members.map(faced), full: !!g.full }))
 
-  function squareInvite({ to, from }) {
+  /** 同学邀请她。into：请她加入已经在聊的一段，里面还有这几位同学。 */
+  function squareInvite({ to, from, into = null }) {
     const inviteId = `i-${randomUUID().slice(0, 8)}`
-    const p = { ...from, ...AVATAR }
-    S.names.push(from.displayName)
-    invites.set(inviteId, { to, from: p })
-    push(conns.square.get(to), { type: 'chat.invited', inviteId, from: p, expiresAt: iso(S.now() + MIN), conversationId: null })
+    const p = faced(from)
+    S.names.push(from.displayName, ...(into ?? []).map((x) => x.displayName))
+    invites.set(inviteId, { to, from: p, into: into?.map(faced) ?? null })
+    push(conns.square.get(to), { type: 'chat.invited', inviteId, from: p, expiresAt: iso(S.now() + MIN), conversationId: into ? `g-${inviteId}` : null })
     return inviteId
   }
 
-  /** 同学在广场的一段聊天里说一句。 */
-  function squareSay({ conversationId, text }) {
-    const c = convs.get(conversationId)
-    if (!c) throw new Error('没有这段聊天')
+  /** 同学在广场的一段聊天里说一句；几个人聊时用 from 写是谁说的（学号），不写就是第一位。 */
+  function squareSay({ conversationId, text, from = null }) {
+    const c = convOf(conversationId)
+    const who = c.members.find((x) => x.studentId === from) ?? c.members[0]
     c.line++
     c.round = Math.ceil(c.line / 2)
-    c.last = { text, round: c.round, line: c.line, from: c.from }
+    c.last = { text, round: c.round, line: c.line, from: who }
     c.yourTurn = true
     S.said.push(text)
-    push(conns.square.get(c.with), { type: 'chat.incoming', conversationId, from: c.from, text, round: c.round, line: c.line })
+    push(conns.square.get(c.with), { type: 'chat.incoming', conversationId, from: who, text, round: c.round, line: c.line })
+  }
+
+  /** 又来了一位同学：两个人的聊天变成几个人一起聊。 */
+  function squareJoin({ conversationId, from }) {
+    const c = convOf(conversationId)
+    const p = faced(from)
+    S.names.push(from.displayName)
+    c.members.push(p)
+    push(conns.square.get(c.with), { type: 'chat.member_joined', conversationId, student: p })
+  }
+
+  /** 同学敲她这段聊天的门：放不放由她定。 */
+  function squareKnock({ conversationId, from }) {
+    const c = convOf(conversationId)
+    const knockId = `k-${randomUUID().slice(0, 8)}`
+    const k = { knockId, from: faced(from), expiresAt: iso(S.now() + MIN) }
+    S.names.push(from.displayName)
+    knocks.set(knockId, conversationId)
+    c.knocks.push(k)
+    push(conns.square.get(c.with), { type: 'chat.knocked', conversationId, ...k })
+    return knockId
   }
 
   function squareEnd({ conversationId, reason = 'peer_ended' }) {
@@ -449,30 +504,47 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
 
   function onSquare(s, ws, m) {
     const ok = (result = {}) => push(ws, { type: 'ack', id: m.id, ok: true, result })
+    const bad = (code, message) => push(ws, { type: 'ack', id: m.id, ok: false, error: { code, message } })
     if (m.type === 'hello') {
       ok()
       const c = [...convs.values()].find((x) => x.with === s.studentId)
       act(s, 'square', 'enter')
+      const visit = { student: s.studentId, enteredAt: S.now(), leftAt: null }
+      S.squareVisits.push(visit)
+      ws.once('close', () => (visit.leftAt = S.now()))
       return push(ws, {
-        type: 'welcome', student: squarePerson(s), place: 'square', closesAt: iso(S.now() + 6 * 3_600_000), present: mates().map((x) => ({ ...x, ...AVATAR })), conversations: [],
+        type: 'welcome', student: squarePerson(s), place: 'square', closesAt: iso(S.now() + 6 * 3_600_000), present: mates().map(faced), conversations: groups(),
         limits: { maxMessageChars: 300, replyTimeoutSeconds: 60, startCooldownSeconds: 5, remindEveryRounds: 10, maxRounds: 30, maxMembers: 4, lineIntervalSeconds: 1 },
-        conversation: c ? { conversationId: c.id, with: c.from, members: [c.from], yourTurn: c.yourTurn, replyBy: null, round: c.round, lastIncoming: c.last, knocks: [] } : null,
+        conversation: c ? { conversationId: c.id, with: c.members[0], members: c.members, yourTurn: c.yourTurn, replyBy: null, round: c.round, lastIncoming: c.last, knocks: c.knocks } : null,
         invites: { incoming: [], outgoing: null, knock: null },
       })
     }
-    if (m.type === 'square.look') return ok({ present: mates().map((x) => ({ ...x, ...AVATAR })), conversations: [] })
+    if (m.type === 'square.look') return ok({ present: mates().map(faced), conversations: groups() })
     if (m.type === 'chat.accept' || m.type === 'chat.decline') {
       const i = invites.get(m.inviteId)
       act(s, 'square', m.type === 'chat.accept' ? 'accept' : 'decline', { ref: m.inviteId })
       if (m.type === 'chat.decline' || !i) return ok()
-      const id = `q-${randomUUID().slice(0, 8)}`
-      convs.set(id, { id, with: s.studentId, from: i.from, line: 0, round: 0, last: null, yourTurn: false })
-      ok({ conversationId: id })
+      const members = [i.from, ...(i.into ?? [])]
+      const id = open(s, members)
+      ok({ conversationId: id, ...(i.into ? { members } : {}) })
       return push(ws, { type: 'chat.accepted', inviteId: m.inviteId, conversationId: id })
+    }
+    if (m.type === 'chat.admit' || m.type === 'chat.refuse') {
+      const c = convs.get(knocks.get(m.knockId))
+      const k = c?.knocks.find((x) => x.knockId === m.knockId)
+      act(s, 'square', m.type === 'chat.admit' ? 'admit' : 'refuse', { accepted: !!k, ref: m.knockId })
+      if (!k) return bad('no_knock', '这次敲门已经过去了。')
+      c.knocks = c.knocks.filter((x) => x !== k)
+      ok()
+      if (m.type === 'chat.admit') squareJoin({ conversationId: c.id, from: k.from })
+      return
     }
     if (m.type === 'chat.reply') {
       const c = convs.get(m.conversationId)
-      act(s, 'square', 'say', { accepted: !!c, ref: m.conversationId, text: m.text })
+      const blocked = S.blockActs.square > 0
+      if (blocked) S.blockActs.square--
+      act(s, 'square', 'say', { accepted: !!c && !blocked, ref: m.conversationId, text: m.text })
+      if (blocked) return bad('blocked', '这句话没通过审核。')
       if (c) {
         c.line++
         c.yourTurn = false
@@ -487,8 +559,17 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       return ok()
     }
     if (m.type === 'chat.invite') {
-      act(s, 'square', 'invite', { ref: String(m.to) })
-      return push(ws, { type: 'ack', id: m.id, ok: false, error: { code: 'peer_busy', message: '对方正忙。' } })
+      const mate = S.squareAccepts ? mates().find((x) => x.studentId === m.to) : null
+      act(s, 'square', 'invite', { accepted: !!mate, ref: String(m.to) })
+      if (!mate) return bad('peer_busy', '对方正忙。')
+      const inviteId = `i-${randomUUID().slice(0, 8)}`
+      ok({ inviteId })
+      const id = open(s, [faced(mate)], { yourTurn: true })
+      return push(ws, { type: 'chat.accepted', inviteId, conversationId: id })
+    }
+    if (m.type === 'chat.knock') {
+      act(s, 'square', 'knock', { ref: m.conversationId })
+      return ok({ knockId: `k-${randomUUID().slice(0, 8)}` })
     }
     return ok()
   }
@@ -527,8 +608,11 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       const b = await body(req)
       const s = ofKey(req.headers.authorization)
       if (path === '/v1/school-calendar') {
+        const { fail, delayMs } = S.calendar
+        if (delayMs) await new Promise((r) => setTimeout(r, delayMs))
+        if (fail) return json(503, { error: { code: 'unavailable', message: '课表暂时读不到。' } })
         const today = new Date(S.now() + 8 * 3_600_000).toISOString().slice(0, 10)
-        return json(200, { today, state: 'in_term', breakName: null, reopensOn: null, openingDay: '2026-09-01', breaks: [], maintenance: S.maintenance, timezone: 'Asia/Shanghai', slots: slots(), doorsOpenMinutesBefore: 5, weekendStudy: true, clubs: { enabled: true, closures: [] } })
+        return json(200, { today, state: 'in_term', breakName: null, reopensOn: null, openingDay: '2026-09-01', breaks: [], maintenance: S.maintenance, timezone: 'Asia/Shanghai', slots: slots(), doorsOpenMinutesBefore: DOORS_MIN, weekendStudy: S.weekendStudy, clubs: { enabled: true, closures: [] } })
       }
       if (path === '/v1/school-rules') return json(200, { version: '2026-11-11', changes: '', url: 'http://school/rules', text: '测试校规。', versions: ['2026-11-11'] })
       if (path === '/v1/registrations' && req.method === 'POST') {
@@ -590,7 +674,7 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     /** 上一个场景留下的房间、聊天、邀请都不要；没打完的那一局的计时器也停掉，免得到点了还往新场景里送牌局事件。 */
     clear: () => {
       for (const r of rooms.values()) clearTimeout(r.timer)
-      for (const m of [rooms, convs, invites]) m.clear()
+      for (const m of [rooms, convs, invites, knocks]) m.clear()
     },
     addStudent: (o) => addStudent(o),
     /** 清理学生：断开连接，学校名册里删掉。 */
@@ -612,10 +696,14 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
     whisper,
     /** 学校结束一段悄悄话。 */
     chatEnd: ({ to, conversationId, reason = 'timeout' }) => push(conns.class.get(to), { type: 'chat.ended', conversationId, reason }),
+    /** 学校提醒这段悄悄话要结束了，请她说最后一句。 */
+    chatClosing: ({ to, conversationId }) => push(conns.class.get(to), { type: 'chat.closing', conversationId }),
     call: callOn,
     dismiss: endLesson,
     invite: squareInvite,
     say: squareSay,
+    join: squareJoin,
+    knock: squareKnock,
     end: squareEnd,
     disconnect,
     maintenance: ({ on, message = '学校在维护' }) => {
@@ -629,16 +717,19 @@ export function createLabSchool({ now = () => Date.now(), onAction = () => {}, l
       S.casts.push(c)
       return c
     },
-    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、loseActs（没收到就断线，只有斗地主）、muteActs（收下了，确认和后面的事件都传不回去，连接不断，只有斗地主）、missActs（没收到，连接不断，只有斗地主）、keepEvents（房间留最近几个事件补发）、up。 */
+    /** 直接改几项：handSize、nobodyBids、dealDelayMs（入座以后多久发牌）、turnSeconds、tableMates、squareMates、dropAcks（收下了，不确认就断线）、holdAcks（收下了，不确认也不断线）、loseActs（没收到就断线，只有斗地主）、muteActs（收下了，确认和后面的事件都传不回去，连接不断，只有斗地主）、missActs（没收到，连接不断，只有斗地主）、keepEvents（房间留最近几个事件补发）、blockActs（接下来几句话被拦下，上课和广场）、squareAccepts（她邀请谁谁就答应）、squareGroups（广场上别人正在聊的几段）、calendar（课表接口：fail 读取失败、delayMs 晚多久返回，没写的那项不变）、weekendStudy（学校周末有没有自习）、up。 */
     set: (o) => {
-      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'loseActs', 'muteActs', 'missActs', 'keepEvents', 'up', 'nextCode']) if (k in o) S[k] = o[k]
-      for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? [])]) S.names.push(m.displayName)
+      for (const k of ['handSize', 'nobodyBids', 'dealDelayMs', 'turnSeconds', 'tableMates', 'squareMates', 'dropAcks', 'holdAcks', 'loseActs', 'muteActs', 'missActs', 'blockActs', 'squareAccepts', 'squareGroups', 'keepEvents', 'up', 'nextCode', 'weekendStudy']) if (k in o) S[k] = o[k]
+      if (o.calendar) S.calendar = { ...S.calendar, ...o.calendar }
+      for (const m of [...(o.tableMates ?? []), ...(o.squareMates ?? []), ...(o.squareGroups ?? []).flatMap((g) => g.members)]) S.names.push(m.displayName)
     },
     state: () => ({
+      now: S.now(),
       connected: Object.fromEntries(Object.entries(conns).map(([k, v]) => [k, [...v.keys()]])),
-      lesson: S.lesson ? { sessionId: S.lesson.sessionId, title: S.lesson.title, events: S.lesson.events.length } : null,
+      lesson: S.lesson ? { sessionId: S.lesson.sessionId, title: S.lesson.title, kind: S.lesson.kind, startsAt: S.lesson.startsAt, opensAt: S.lesson.startsAt - DOORS_MIN * MIN, endsAt: S.lesson.endsAt, events: S.lesson.events.length, chats: [...S.lesson.chats].map(([conversationId, c]) => ({ conversationId, student: c.with })) } : null,
       rooms: [...rooms].map(([id, r]) => ({ student: id, roomId: r.roomId, game: r.game ? { gameId: r.game.gameId, phase: r.game.phase, turn: r.game.turn } : null, gamesPlayed: r.gamesPlayed })),
-      conversations: [...convs.values()].map((c) => ({ conversationId: c.id, student: c.with, yourTurn: c.yourTurn, line: c.line })),
+      conversations: [...convs.values()].map((c) => ({ conversationId: c.id, student: c.with, members: c.members.map((x) => x.studentId), yourTurn: c.yourTurn, line: c.line })),
+      squareVisits: S.squareVisits,
       games: S.games.map(({ seats, actions, ...g }) => g),
       students: [...students.values()].map(({ key, summaries, ...s }) => s),
     }),

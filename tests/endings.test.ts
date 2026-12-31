@@ -1,5 +1,6 @@
 // 上课、打牌、课后广场的每一种结束方式都收尾：先记下还没记的经历，再给家长发该发的提醒；同一次活动只收一次。
 // 每种都用"聊到一半"和"没看到记忆"一起测：真的 School、真的核对和提醒（presence、alerts），对着假学校。
+import './daytime.js'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'

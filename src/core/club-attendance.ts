@@ -39,6 +39,11 @@ export interface ClubAttendanceDeps {
    * 坐在牌桌上但还没开打的，poke 时离开牌桌。变了要 poke。
    */
   paused?: () => string | null
+  /**
+   * 还不知道下一节课几点：返回原因。先不开新的一局，正在打的照常打完；还坐在牌桌上的（断线、重启回来）照样回去。
+   * 不算离开社团。知道了要 poke。
+   */
+  unsure?: () => string | null
   /** 去社团前先把下一局的会话真正打开：打不开返回 false，先不去，一分钟后再试。还坐在牌桌上（重连）时不问。 */
   ready?: () => Promise<boolean>
   /** 学校时区的这一天已经打了几局。 */
@@ -221,6 +226,12 @@ export class ClubAttendance {
       return Math.min(hold.until - now, HOUR)
     }
     if (hold) this.d.saveHold(null)
+    const unsure = this.d.unsure?.()
+    if (unsure && !this.d.loadResume()) {
+      // 和刚启动时一样等着：知道了就会 poke，这里只是兜底
+      this.set('starting', unsure)
+      return MIN
+    }
 
     let me: Me
     try {
@@ -305,7 +316,7 @@ export class ClubAttendance {
       // 每次判断都读当前的设置：配置页上改了局数、时间段，打完这一局就按新的来
       const wantMore = () => {
         if (this.stopped || !this.d.enabled()) return false
-        if (this.d.paused?.()) return false
+        if (this.d.paused?.() || this.d.unsure?.()) return false
         if (this.d.restingOn?.(today())) return false
         if (this.d.gamesOn(today()) >= this.d.gamesPerDay()) return false
         const win = this.d.window()

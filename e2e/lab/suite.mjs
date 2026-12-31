@@ -2,8 +2,11 @@
 import { cases as school } from './cases.mjs'
 import { alertCases } from './identity-alert-cases.mjs'
 import { identityCases } from './identity-cases.mjs'
+import { markupCases } from './markup-cases.mjs'
+import { doorCases } from './door-cases.mjs'
+import { sameCases } from './same-cases.mjs'
 
-const cases = [...school, ...identityCases, ...alertCases]
+const cases = [...school, ...identityCases, ...alertCases, ...markupCases, ...doorCases, ...sameCases]
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -56,7 +59,7 @@ for (const c of cases.filter((x) => !want.length || want.some((w) => named(x, w)
     continue
   }
   try {
-    await c.run({ post, get, until, sleep, ok, reset: (o) => post('/reset', o ?? {}), say: (chat, text = '今天过得怎么样？', o = {}) => post('/say', { chat, text, ...o }) })
+    await c.run({ post, get, until, sleep, ok, note: (text) => console.log(`     ${c.id}：${text}`), reset: (o) => post('/reset', o ?? {}), say: (chat, text = '今天过得怎么样？', o = {}) => post('/say', { chat, text, ...o }) })
     results.push({ id: c.id, ok: true })
     console.log(`通过 ${c.id} ${c.title}（${checks.length} 处核对，${((Date.now() - t) / 1000).toFixed(0)} 秒）`)
   } catch (error) {

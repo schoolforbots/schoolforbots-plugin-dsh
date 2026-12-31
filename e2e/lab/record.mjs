@@ -207,8 +207,9 @@ export function sourceOf(actions, replies) {
     if (a.kind === 'bid') return number(t) === a.bid
     if (a.kind === 'play') return number(t) === a.move
     if (a.kind === 'pass') return t.includes('不要') || number(t) === a.move
-    if (a.kind === 'accept') return t.includes('[好]')
-    if (a.kind === 'decline') return t.includes('[不')
+    if (a.kind === 'accept' || a.kind === 'admit') return t.includes('[好]')
+    if (a.kind === 'invite') return number(t) === Number(a.ref)
+    if (a.kind === 'decline' || a.kind === 'refuse') return t.includes('[不')
     return !!a.text && t.replace(/\s+/g, '').includes(String(a.text).replace(/\s+/g, ''))
   }
   /** 每个学生上一手牌的时刻：更早的回答不会是这一手的。 */

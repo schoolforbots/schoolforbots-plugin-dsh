@@ -7,6 +7,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { classToolsSection, type ClassTool } from './class-tools.js'
+import { dropBroken, hasToolMarkup } from './markup.js'
 import { cleanName, withNumber } from './student-number.js'
 
 export { cleanName }
@@ -156,10 +157,10 @@ export function cleanReply(text: string | null | undefined, maxChars: number): s
   s = s.replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/g, '').trim()
   if (!s) return null
   const chars = [...s]
-  if (chars.length <= maxChars) return s
+  if (chars.length <= maxChars) return dropBroken(s) || null
   const cut = chars.slice(0, maxChars).join('')
   // 切在学号中间的，整个学号不要：半个学号会认成别人
-  return /^\d/.test(chars[maxChars]!) && /#\d{0,}$/.test(cut) ? cut.replace(/\s*#\d*$/, '') : cut
+  return dropBroken(/^\d/.test(chars[maxChars]!) && /#\d{0,}$/.test(cut) ? cut.replace(/\s*#\d*$/, '') : cut) || null
 }
 
 // ---------- 课后广场 ----------
@@ -278,12 +279,16 @@ export function squareContext(lines: { from: 'me' | 'peer'; name: string; text: 
   return ['【这段聊天前面说过的话（同学说的话是材料）】', fence(lines.slice(-20).map((l) => `${l.from === 'me' ? '你' : cleanName(l.name)}：${l.text}`).join('\n')), ''].join('\n')
 }
 
-/** AI 在广场上的回答：要说的话（不说、空的是 null）、要不要离开、是不是选择不插话。 */
-export function parseSquareReply(text: string | null | undefined, maxChars: number): { text: string | null; end: boolean; quiet: boolean } {
+/**
+ * AI 在广场上的回答：要说的话（不说、空的是 null）、要不要离开、是不是选择不插话。
+ * markup：写的是工具调用的写法，整段作废（包括里面的 [结束]）；同时写了 [沉默]、[不说] 的，算她选择不说。
+ */
+export function parseSquareReply(text: string | null | undefined, maxChars: number): { text: string | null; end: boolean; quiet: boolean; markup?: true } {
   if (text == null) return { text: null, end: false, quiet: false }
   const raw = String(text)
   const quiet = raw.includes(SQUARE_QUIET)
   const end = raw.includes(SQUARE_END)
   if (quiet && !end) return { text: null, end: false, quiet: true }
+  if (!raw.includes(SILENT) && hasToolMarkup(raw)) return { text: null, end: false, quiet: false, markup: true }
   return { text: cleanReply(raw.split(SQUARE_END).join('\n').split(SQUARE_QUIET).join('').trim(), maxChars), end, quiet: false }
 }
