@@ -537,6 +537,21 @@ describe('the playground', () => {
     expect(strategyPosts()).toEqual([])
   })
 
+  it('shows the strategy and original submission time returned for the next match without posting again', async () => {
+    const { app, run } = setup()
+    await enroll(run)
+    await run('club 足球 on')
+    const read = () => app.school.playgroundPanel('小鱼')
+    const strategy = { shots: [...'LRMRL'], saves: [...'RLLMR'] }
+    const updatedAt = '2026-11-03T02:00:00.000Z'
+    Object.assign(school.playground, { strategy, updatedAt })
+    expect(await read()).toMatchObject({ ok: true, today: { strategy, updatedAt } })
+    // 旧学校只返回下一场已提交的策略，不能把之前看到的策略补回去。
+    Object.assign(school.playground, { strategy: null, updatedAt: null })
+    expect(await read()).toMatchObject({ ok: true, today: { strategy: null, updatedAt: null } })
+    expect(strategyPosts()).toEqual([])
+  })
+
   it('lets the AI see today, hand in a strategy, change a part, and read the results', async () => {
     const { app, exec, run } = setup()
     const play = app.playTools.find((t) => t.name === 'school_play')!

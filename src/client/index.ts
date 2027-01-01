@@ -1607,7 +1607,7 @@ function PlaygroundSection(props: { s: PanelStudent; act: Act; busy: boolean }) 
           right: h(Btn, { onClick: () => void load() }, '刷新'),
           note: !t
             ? undefined
-            : `${t.schedule}，学校按交的策略替学生踢；随时都能交、能改，交的算下一场（${t.nextMatch}），没交就不参加那一场。对手由学校在全校配。你和学生聊天时，它也可以用工具自己改、自己练。`,
+            : `${t.schedule}，下一场是${t.nextMatch}。学校支持沿用策略时，仍有参赛资格的社员首次提交成功后就能持续参赛，不必每场重交。每场用截止前最后一次成功提交且适用于该场的策略，新策略生效后替换旧策略。没交过策略就不参赛，学校不会代写。旧版学校请以上方「下一场的策略」显示为准。对手由学校在全校配。你和学生聊天时，它也可以用工具自己改、自己练。`,
         },
         !r ? empty('正在读……') : !t ? empty(r.text ?? '读不到。') : !member ? empty('入社以后可以在这里编辑策略。') : h(PlaygroundEditor, { student: s.aiId, today: t, act, busy, onSaved: () => void load() }),
       ),
