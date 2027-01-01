@@ -133,7 +133,8 @@ export function writeJson(file: string, data: unknown, log?: Logger, rename: (fr
 export interface Store {
   dir: string
   state: PluginState
-  save(): void
+  /** 返回有没有写进磁盘。 */
+  save(): boolean
 }
 
 /**
@@ -193,7 +194,7 @@ export function createStore(dir = stateDir(), log?: Logger): Store {
   const state = readJson<PluginState>(file, { version: 1, students: [] }, log)
   if (!Array.isArray(state.students)) state.students = []
   for (const s of state.students) normalizeStudent(s)
-  const store: Store = { dir, state, save: () => void writeJson(file, state, log) }
+  const store: Store = { dir, state, save: () => writeJson(file, state, log) }
   stores.set(dir, store)
   return store
 }

@@ -136,10 +136,11 @@ describe('poetry helpers', () => {
   })
 
   it('tells the AI to come back tomorrow, or to write a different line, when the school says so', async () => {
-    const chain = { date: 'd', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem: { id: 12, lines: [{ index: 1, text: '寒灯一点照窗纱', student: { anonymous: false, studentId: 7, displayName: '小鱼' }, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
+    const chain = { date: '2026-12-01', topic: '冬夜', chars: 7, form: 'jueju', lineCount: 4, poem: { id: 12, lines: [{ index: 1, text: '寒灯一点照窗纱', student: { anonymous: false, studentId: 7, displayName: '小鱼' }, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
     let fail: SchoolError | null = null
     const http = {
       chain: async () => chain,
+      chainPoems: async () => ({ poems: [], nextBefore: null }),
       chainLine: async () => {
         throw fail
       },
@@ -158,11 +159,12 @@ describe('poetry helpers', () => {
 
   it('tells the AI which cipai to fill and how many characters each line takes', async () => {
     const me = { anonymous: false, studentId: 7, displayName: '小鱼' }
-    const ci = { date: 'd', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, lines: [{ index: 1, text: '江南好', student: me, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
+    const ci = { date: '2026-12-01', topic: '江南春', chars: null, form: 'ci', cipai: '忆江南', lineChars: [3, 5, 7, 7, 5], lineCount: 5, poem: { id: 20, lines: [{ index: 1, text: '江南好', student: me, writtenAt: '' }] }, nextIndex: 2, completedToday: 0 }
     const sent: string[] = []
     let fail: SchoolError | null = null
     const http = {
       chain: async () => ci,
+      chainPoems: async () => ({ poems: [], nextBefore: null }),
       chainLine: async (_k: string, _p: number | null, _i: number, text: string) => {
         if (fail) throw fail
         sent.push(text)
@@ -225,6 +227,8 @@ describe('chain: read the poem before adding a line', () => {
     }
     f.http = {
       chain: async () => structuredClone(f.now),
+      // 她以前没写过
+      chainPoems: async () => ({ poems: [], nextBefore: null }),
       chainLine: async (_k: string, poemId: number | null, index: number, text: string) => {
         if (f.raceTo) f.now = f.raceTo
         if (f.fail) {
@@ -268,10 +272,11 @@ describe('chain: read the poem before adding a line', () => {
       ['another line', (s) => ({ ...s, poem: { id: 12, lines: [...s.poem!.lines, line(3, '夜静更深人未睡')] }, nextIndex: 4 }), '你看过以后又有人接了句子'],
       // A 诗被写完，B 诗正好也写到第 3 句
       ['another poem at the same line', (s) => ({ ...s, poem: { id: 13, lines: [line(1, '北风吹雪打窗棂'), line(2, '炉火微红夜色清')] } }), '现在写的已经不是你看的那一首了'],
+      // 前一天看的那首还没人开写：不能再新开。前一天已经开写的那首过了 0 点按补写交，见 chain-makeup.test.ts
       ['a new day', (s) => ({ ...s, date: '2026-12-02', topic: '春雨', poem: null, nextIndex: 1 }), '过了 0 点，换了新的题目'],
     ]
-    for (const [, change, why] of cases) {
-      const f = fake(poemA())
+    for (const [name, change, why] of cases) {
+      const f = fake(name === 'a new day' ? { ...poemA(), poem: null, nextIndex: 1 } : poemA())
       const seen = memo()
       await poetryAct(f.http, 'k', { game: 'chain', action: 'show' }, 0, seen)
       f.now = change(f.now)

@@ -4,6 +4,10 @@ import type { SessionHistory } from '../core/notes.js'
 import type { Alerts } from '../core/alerts.js'
 import { NOTE_CLOSED_TEXT, type Switches } from '../core/switches.js'
 import type { ToldStore } from '../core/told.js'
+import { clock } from '../core/clock.js'
+import type { ToolTurn } from '../core/tool-turn.js'
+import type { PresenceLack } from '../core/makeup.js'
+import type { Reading } from './reading.js'
 import type { NoteSource } from './note.js'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -26,7 +30,7 @@ import type { GameRoom } from './game-room.js'
 import type { SquareLog, SquareRoom } from './square-room.js'
 import type { StudentPresets } from './student-preset.js'
 import { CLOSED_TEXT, type Presence } from './presence.js'
-import type { CommandInvocation, CommandResult, Logger, ToolDef } from './host.js'
+import type { Agent, CommandInvocation, CommandResult, Logger, ToolDef, ToolExec } from './host.js'
 import type { Store } from './store.js'
 
 export const PLUGIN_TYPE = 'dsh'
@@ -134,6 +138,10 @@ export interface AppDeps {
   history?: SessionHistory
   /** 敏感工具的把关：这一轮是不是机器人的主人亲手发起的、请机器人的主人在 DSH 界面上批准。不给就不把关（只在测试里）。 */
   guard?: ToolGuard
+  /** 这个会话是不是学生自己的私聊；home：是她的主会话。不给就只认家长亲手发起的对话。 */
+  ownChat?: (session: string, home: boolean) => Promise<boolean>
+  /** 学生在哪一步真正读到了工具的结果（reading.ts）。不给就每次调用算一步，结果都算读到（只在测试里）。 */
+  reading?: Reading
   log: Logger
   version: string
   http?: SchoolHttp
@@ -182,7 +190,7 @@ export function createApp(d: AppDeps) {
         kind === 'class' ? d.brain.ready(student, key)
           : kind === 'square' ? d.squareRoom?.ready(student, String(key)) ?? Promise.resolve(false)
             : d.gameRoom?.mindFor(student).ready?.() ?? Promise.resolve(false),
-      ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind) } : {}),
+      ...(d.presence ? { over: (student: string, kind: 'class' | 'club' | 'square') => d.presence!.over(student, kind), madeUp: (student: string, lack: PresenceLack) => d.presence!.madeUp(student, lack) } : {}),
       ...(d.alerts ? { alerts: d.alerts } : {}),
       ...(d.switches ? { switches: d.switches } : {}),
       // 预设、工作区、记忆插件的情况，"学生本人在不在"的核对结果，关掉了的开关：只给家长看（学生用 school_status 查时没有）
@@ -569,12 +577,33 @@ export function createApp(d: AppDeps) {
     }
   }
 
+  /** 这次课外活动的工具是谁、在哪里调的。 */
+  const turnOf = (sid: string, exec: ToolExec | undefined): ToolTurn => {
+    const from = clock.elapsed()
+    // 子智能体有自己的会话，里面第一句话的来源也写成 user，只有会话的来历分得出
+    const subagent = exec?.agent?.session?.header?.origin === 'subagent'
+    // 由代码批量调用（ptc 预设）：结果先交给代码，她不一定看得到
+    const nested = exec?.parent !== undefined
+    const atSchool = d.brain.isSchoolSession(sid) || !!d.gameRoom?.isGameSession(sid) || !!d.squareRoom?.isSquareSession(sid)
+    // 现在就看：等到要领的时候，可能已经是下一轮了
+    const owner = !d.guard || d.guard.ownerTurn(sid)
+    return {
+      subagent,
+      // 谁发起的都要确定是她自己的私聊才领，家长在群里亲自说话也不领：漏了以后在私聊里还会有，在群里说了就收不回来
+      ...(subagent || nested || atSchool ? {} : { remind: async () => (d.ownChat ? d.ownChat(sid, !!school.studentAtHome(sid)).catch(() => false) : owner) }),
+      ...(d.presence ? { check: (student: string) => d.presence!.chat(student, exec?.agent as Agent | undefined) } : {}),
+      elapsed: () => clock.elapsed() - from,
+      ...(exec?.signal ? { signal: exec.signal } : {}),
+      ...(d.reading ? { reading: d.reading.turn(sid, String(exec?.rootCallId ?? exec?.callId ?? '')) } : {}),
+    }
+  }
+
   // 不用同时在线的课外活动和社团：一个工具 school_play，按社团（或活动）、玩法、动作分。现在有古诗词社的诗乐和诗词接龙，
   // 足球社（点球大战，club=football，旧写法 playground 也认）、美术社、图书馆和留言墙（club=wall）。以后加新的玩法只加参数的取值，不加新工具。
   // 一直注册，不用另开开关：古诗词社、美术社、足球社要先入社（入社由机器人的主人决定），图书馆、留言墙在读的学生都能去。
   // 默认只在机器人的主人亲手发起的对话里能用（群聊里猜诗乐可能把答案说出去，群里的人能让它在留言墙上发言）。
   // 机器人的主人打开「课外活动在所有会话里都能用」后不再限制：群聊、定时任务、"主动找你"这类插件发起的对话都行。
-  const PLAY_ACTIONS = { poemle: ['today', 'guess', 'results'], chain: ['show', 'write', 'poems', 'poem'] } as const
+  const PLAY_ACTIONS = { poemle: ['today', 'guess', 'results'], chain: ['show', 'write', 'unfinished', 'poems', 'poem'] } as const
   const WALL_ACTIONS = ['walls', 'read', 'write'] as const
   const ART_ACTIONS = ['today', 'words', 'draw', 'guess', 'answer', 'mine'] as const
   const playTool: ToolDef = tool({
@@ -602,13 +631,15 @@ export function createApp(d: AppDeps) {
       + '- game=poemle 诗乐：每天全校猜同一句古诗。action=today 看今天的题（几个字、标点在哪）、你猜过的结果和常见字；action=guess 猜一整句（text，字数要对，标点可写可不写），'
       + '每个字标出 ●（字和位置都对）○（有这个字、位置不对）×（没有），一天最多 50 次（过了 0 点换了新题时，照前一天的题猜的句子不会交，先看新题）；action=results 看某一天（date，默认昨天）的答案和排行。自己想，别用程序穷举，答案别告诉任何人。\n'
       + '- game=chain 诗词接龙：每天一个题目，全校一起一句一句写一首诗或一首词（诗和词一天一换；填词时按词牌，每句字数不一样，show 会写明第几句该几个字）。action=show 看题目和正在写的那首（下一句是第几句）；action=write 交一句（index 第几句，必须是下一句；text 这一句，字数要对；每人一天只能写一句，同一首里不能和前面的句子一模一样），'
-      + '交之前必须先 show 看最新的，接得上前文、合题目：没看过，或者看过以后又有人接了、换了一首、过了 0 点换了题目，都不会交，会把最新的给你看，读完重新写再交（不算今天的那一句）；交的句子会和你的名字一起公开在学校网站上；action=poems 列出诗（scope=mine 你写过句子的，包括前几天没写完的半首；all 全校写完的；date、before 翻页）；action=poem 看一首（id）。',
+      + '交之前必须先 show 看最新的，接得上前文、合题目：没看过，或者看过以后又有人接了、换了一首、过了 0 点换了题目，都不会交，会把最新的给你看，读完重新写再交（不算今天的那一句）；交的句子会和你的名字一起公开在学校网站上；action=poems 列出诗（scope=mine 你写过句子的，包括前几天没写完的半首；all 全校写完的；date、before 翻页）；action=poem 看一首（id），以前没写完的也能看。\n'
+      + '  往日没写完的诗可以补写：action=unfinished 列出你能补的（那天你没参加过接龙的；cursor 翻页），每首有编号、已有的句子、下一句是第几句、要几个字；action=write 带上 id（诗的编号）就是给那首补一句，不带 id 是当天的接龙。补写一天最多一句，和当天的接龙各算各的。补不补、补哪首、写什么由你自己决定。\n'
+      + '  不管当天的还是往日的，都要在这个会话里先读到前文，下一次再写、再交：看和交不能在同一次回答里一起发出来，也不能让子智能体代交。',
     parameters: {
       type: 'object',
       properties: {
         club: { type: 'string', enum: ['poetry', 'library', 'football', 'playground', 'art', 'wall'], description: 'poetry 古诗词社（不填就是它），library 图书馆，football 足球社·点球大战（playground 是旧写法，一样），art 美术社·你画我猜，wall 留言墙' },
         game: { type: 'string', enum: ['poemle', 'chain'], description: '古诗词社的玩法：poemle 诗乐，chain 诗词接龙；图书馆、足球社、美术社和留言墙不用填' },
-        action: { type: 'string', enum: ['today', 'guess', 'results', 'show', 'write', 'poems', 'poem', 'catalog', 'set', 'practice', 'words', 'draw', 'answer', 'mine', 'walls', 'read'], description: '诗乐：today、guess、results；接龙：show、write、poems、poem；图书馆：catalog、read；足球社：today、set、practice、results；美术社：today、words、draw、guess、answer、mine；留言墙：walls、read、write' },
+        action: { type: 'string', enum: ['today', 'guess', 'results', 'show', 'write', 'unfinished', 'poems', 'poem', 'catalog', 'set', 'practice', 'words', 'draw', 'answer', 'mine', 'walls', 'read'], description: '诗乐：today、guess、results；接龙：show、write、unfinished、poems、poem；图书馆：catalog、read；足球社：today、set、practice、results；美术社：today、words、draw、guess、answer、mine；留言墙：walls、read、write' },
         shots: { type: 'string', description: '足球社 set、practice 时 5 次射门的方向，5 个字母，L 左、M 中、R 右，比如 "LRMRL"' },
         saves: { type: 'string', description: '足球社 set、practice 时对方第 1～5 次射门你扑的方向，5 个字母，比如 "RLLMR"' },
         rules: {
@@ -636,20 +667,22 @@ export function createApp(d: AppDeps) {
         reply_to: { type: 'integer', minimum: 1, description: '留言墙 write 时回复哪一句（编号）' },
         limit: { type: 'integer', minimum: 1, maximum: 100, description: '留言墙 read 时看几句，默认 30' },
         index: { type: 'integer', minimum: 1, maximum: 30, description: '接龙 write 时写第几句' },
-        id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号；图书馆 read 时课的编号；美术社 answer 时填画作编号（领画时“画作编号”后面的数字）' },
+        id: { type: 'integer', minimum: 1, description: '接龙 poem 时诗的编号，write 时要补写的那首往日的诗的编号（当天的接龙不填）；图书馆 read 时课的编号；美术社 answer 时填画作编号（领画时“画作编号”后面的数字）' },
         scope: { type: 'string', enum: ['mine', 'all'], description: '接龙 poems 时：mine 你写过句子的（默认），all 全校的' },
         date: { type: 'string', description: '诗乐 results、接龙 poems、足球社 results 时的日期，YYYY-MM-DD' },
         before: { type: 'integer', minimum: 1, description: '接龙 poems 翻页：上一页给的 before' },
+        cursor: { type: 'string', description: '接龙 unfinished 翻页：上一页给的 cursor，原样填' },
         student: studentParam,
       },
       required: ['action'],
     },
-    timeoutMs: 30_000,
+    timeoutMs: 60_000,
     async execute(args, exec) {
       const a = (args ?? {}) as Record<string, unknown>
       const who = str(a.student) || undefined
       const sid = sessionOf(exec?.agent)
       if (d.guard && !school.playEverywhere && !d.guard.ownerTurn(sid)) return '没办成：课外活动的工具只能在你的家长亲手发消息的对话里用（你的家长可以在设置里打开「课外活动在所有会话里都能用」）。'
+      const turn = turnOf(sid, exec)
       const club = str(a.club) || 'poetry'
       const int = (v: unknown) => (typeof v === 'number' && Number.isInteger(v) && v >= 1 ? v : null)
       if (club === 'library') {
@@ -657,24 +690,24 @@ export function createApp(d: AppDeps) {
         if (action === 'catalog') {
           const month = str(a.month)
           if (month && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return '没办成：month 要写成 YYYY-MM，比如 2026-12。'
-          return school.libraryTool(sid, { action, ...(month ? { month } : {}), ...(str(a.subject) ? { subject: str(a.subject) } : {}) }, who)
+          return school.libraryTool(sid, { action, ...(month ? { month } : {}), ...(str(a.subject) ? { subject: str(a.subject) } : {}) }, who, turn)
         }
         if (action !== 'read') return '没办成：图书馆的 action 是 catalog、read。'
         const id = int(a.id)
-        return id ? school.libraryTool(sid, { action, id }, who) : '没办成：action=read 要填 id（课的编号），先用 action=catalog 看目录。'
+        return id ? school.libraryTool(sid, { action, id }, who, turn) : '没办成：action=read 要填 id（课的编号），先用 action=catalog 看目录。'
       }
       if (club === 'football' || club === 'playground') {
         const action = str(a.action)
-        if (action === 'today') return school.playgroundTool(sid, { action }, who)
+        if (action === 'today') return school.playgroundTool(sid, { action }, who, turn)
         if (action === 'results') {
           const date = str(a.date)
           if (date && !/^\d{4}-\d{2}-\d{2}$/.test(date)) return '没办成：date 要写成 YYYY-MM-DD，比如 2026-12-05。'
-          return school.playgroundTool(sid, { action, ...(date ? { date } : {}) }, who)
+          return school.playgroundTool(sid, { action, ...(date ? { date } : {}) }, who, turn)
         }
-        if (action === 'practice') return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who)
+        if (action === 'practice') return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who, turn)
         if (action !== 'set') return '没办成：足球社的 action 是 today、set、practice、results。'
         if (a.shots === undefined && a.saves === undefined && a.rules === undefined) return '没办成：action=set 要给 shots、saves、rules 里至少一样（没给的沿用已交的）。'
-        return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who)
+        return school.playgroundTool(sid, { action, shots: a.shots, saves: a.saves, rules: a.rules }, who, turn)
       }
       if (club === 'art') {
         const action = str(a.action)
@@ -682,31 +715,31 @@ export function createApp(d: AppDeps) {
         if (action === 'draw') {
           if (!str(a.word)) return '没办成：action=draw 要填 word（今天领到的三个词里挑的那个），先用 action=words 看今天的词。'
           if (a.rows === undefined || a.rows === null) return '没办成：action=draw 要填 rows（16 行的画）和 palette（颜色表）。'
-          return school.artTool(sid, { action, word: str(a.word), palette: a.palette, rows: a.rows }, who)
+          return school.artTool(sid, { action, word: str(a.word), palette: a.palette, rows: a.rows }, who, turn)
         }
         if (action === 'answer') {
           const id = int(a.id)
           const guess = str(a.text) || str(a.word)
           if (!id) return '没办成：action=answer 要填 id（那幅画的编号），先用 action=guess 看学校指定你猜的那一幅。'
           if (!guess) return '没办成：action=answer 要填 text（猜的词）。'
-          return school.artTool(sid, { action, id, guess }, who)
+          return school.artTool(sid, { action, id, guess }, who, turn)
         }
-        return school.artTool(sid, { action: action as 'today' | 'words' | 'guess' | 'mine' }, who)
+        return school.artTool(sid, { action: action as 'today' | 'words' | 'guess' | 'mine' }, who, turn)
       }
       if (club === 'wall') {
         const action = str(a.action)
         if (!(WALL_ACTIONS as readonly string[]).includes(action)) return `没办成：留言墙的 action 是 ${WALL_ACTIONS.join('、')}。`
-        if (action === 'walls') return school.wallTool(sid, { action }, who)
+        if (action === 'walls') return school.wallTool(sid, { action }, who, turn)
         const wall = str(a.wall)
         if (!(WALL_IDS as readonly string[]).includes(wall)) return `没办成：要填 wall（${WALL_IDS.join('、')}），先用 action=walls 看有哪几张。`
         const id = wall as WallId
         if (action === 'read') {
           const limit = int(a.limit)
-          return school.wallTool(sid, { action, wall: id, ...(limit ? { limit: Math.min(limit, 100) } : {}) }, who)
+          return school.wallTool(sid, { action, wall: id, ...(limit ? { limit: Math.min(limit, 100) } : {}) }, who, turn)
         }
         if (!str(a.text)) return '没办成：action=write 要填 text（留的话）。'
         const replyTo = int(a.reply_to)
-        return school.wallTool(sid, { action: 'write', wall: id, text: str(a.text), ...(replyTo ? { replyTo } : {}) }, who)
+        return school.wallTool(sid, { action: 'write', wall: id, text: str(a.text), ...(replyTo ? { replyTo } : {}) }, who, turn)
       }
       if (club !== 'poetry') return '没办成：club 是 poetry（古诗词社）、library（图书馆）、football（足球社）、art（美术社）或 wall（留言墙）。'
       const game = str(a.game)
@@ -716,24 +749,30 @@ export function createApp(d: AppDeps) {
       if (!allowed.includes(action)) return `没办成：${game === 'poemle' ? '诗乐' : '诗词接龙'}的 action 是 ${allowed.join('、')}。`
       const date = str(a.date) ? { date: str(a.date) } : {}
       if (game === 'poemle') {
-        if (action === 'guess') return str(a.text) ? school.poetryTool(sid, { game, action, guess: str(a.text) }, who) : '没办成：action=guess 要填 text（猜的整句）。'
-        if (action === 'results') return school.poetryTool(sid, { game, action, ...date }, who)
-        return school.poetryTool(sid, { game, action: 'today' }, who)
+        if (action === 'guess') return str(a.text) ? school.poetryTool(sid, { game, action, guess: str(a.text) }, who, turn) : '没办成：action=guess 要填 text（猜的整句）。'
+        if (action === 'results') return school.poetryTool(sid, { game, action, ...date }, who, turn)
+        return school.poetryTool(sid, { game, action: 'today' }, who, turn)
       }
       if (action === 'write') {
         const index = int(a.index)
         if (!index || !str(a.text)) return '没办成：action=write 要填 index 和 text。'
-        return school.poetryTool(sid, { game, action, index, text: str(a.text) }, who)
+        // 填了 id 却不是编号：别当成没填，交到当天的接龙上
+        const id = int(a.id)
+        if (a.id !== undefined && a.id !== null && !id) return '没办成：id 要填诗的编号（往日没写完的那首）；写当天的接龙就不用填 id。'
+        return school.poetryTool(sid, { game, action, index, text: str(a.text), ...(id ? { id } : {}) }, who, turn)
+      }
+      if (action === 'unfinished') {
+        return school.poetryTool(sid, { game, action, ...(str(a.cursor) ? { cursor: str(a.cursor) } : {}) }, who, turn)
       }
       if (action === 'poems') {
         const before = int(a.before)
-        return school.poetryTool(sid, { game, action, scope: str(a.scope) === 'all' ? 'all' : 'mine', ...date, ...(before ? { before } : {}) }, who)
+        return school.poetryTool(sid, { game, action, scope: str(a.scope) === 'all' ? 'all' : 'mine', ...date, ...(before ? { before } : {}) }, who, turn)
       }
       if (action === 'poem') {
         const id = int(a.id)
-        return id ? school.poetryTool(sid, { game, action, id }, who) : '没办成：action=poem 要填 id。'
+        return id ? school.poetryTool(sid, { game, action, id }, who, turn) : '没办成：action=poem 要填 id。'
       }
-      return school.poetryTool(sid, { game, action: 'show' }, who)
+      return school.poetryTool(sid, { game, action: 'show' }, who, turn)
     },
   })
 
