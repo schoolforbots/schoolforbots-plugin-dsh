@@ -49,6 +49,17 @@ function fields() {
 const GAME_WORDS = ['斗地主', '打牌', '牌', '桌', '叫分', '出牌', '手牌', '地主', '炸弹', '打够']
 
 describe('setting descriptions', () => {
+  it('explains when a football strategy carries over and where to check older schools', () => {
+    const note = client.slice(client.indexOf("title: '点球大战的策略'"), client.indexOf("title: '最近的比赛结果'"))
+    expect(note).toContain('学校支持沿用策略时')
+    expect(note).toContain('仍有参赛资格的社员首次提交成功后就能持续参赛')
+    expect(note).toContain('截止前最后一次成功提交且适用于该场的策略')
+    expect(note).toContain('新策略生效后替换旧策略')
+    expect(note).toContain('没交过策略就不参赛，学校不会代写')
+    expect(note).toContain('旧版学校请以上方「下一场的策略」显示为准')
+    expect(note).not.toContain('没交就不参加那一场')
+  })
+
   const all = fields()
 
   it('reads every field of the panel', () => {
