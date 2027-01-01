@@ -529,7 +529,7 @@ const ROUTES = {
   'GET /log': () => ['dsh.log', 'plugin.log'].flatMap((f) => (existsSync(`${DIR}/${f}`) ? readFileSync(`${DIR}/${f}`, 'utf8').split('\n').slice(-400) : [])),
   /** 打开 DSH 网页要的登录参数（每次重启都会变）。 */
   'GET /web': () => ({ path: new URL(dsh.url()).search }),
-  'GET /health': () => ({ ok: !!api, school: !!REAL, dsh: DSH_VERSION, ...installed(), packages: Object.keys(PACKAGES).filter((k) => existsSync(PACKAGES[k])), prime: existsSync('/e2e/prime.tgz') }),
+  'GET /health': () => ({ ok: !!api, school: !!REAL, dsh: DSH_VERSION, ptcRegistry: existsSync('/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-tool-registry-ptc'), ...installed(), packages: Object.keys(PACKAGES).filter((k) => existsSync(PACKAGES[k])), prime: existsSync('/e2e/prime.tgz') }),
 }
 
 createServer(async (req, res) => {

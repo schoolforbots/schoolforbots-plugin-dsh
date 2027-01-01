@@ -292,7 +292,14 @@ export const chainCases = [
       await k.chat('P', 'A', { preset: 'lab-a-ptc' })
       const code = (...lines) => ['run_code', { description: '接龙', code: lines.join('\n') }]
       const call = ([, args]) => `await tools.school_play(${JSON.stringify(args)})`
-      const [both, seen, wrote] = await k.does('P', [code(`await tools.school_play(${JSON.stringify(READ(24)[1])})`, `return ${call(WRITE(4, S1, 24))}`)], [code(`return ${call(READ(24))}`)], [code(`return ${call(WRITE(4, S1, 24))}`)])
+      // 旧版由函数返回结果，新版只把 inspect 的内容交给模型。第一段读到的前文故意不展示。
+      const registry = (await c.get('/health')).ptcRegistry
+      const show = (args) => registry ? `inspect(${call(args)})` : `return ${call(args)}`
+      const [both, seen, wrote] = await k.does('P',
+        [code(call(READ(24)), show(WRITE(4, S1, 24)))],
+        [code(show(READ(24)))],
+        [code(show(WRITE(4, S1, 24)))],
+      )
       c.ok(both.includes('没交'), '同一段代码里看完就交：不交', both)
       c.ok(seen.includes('《秋夜》') && wrote.includes('补写好了'), '看到前文以后，下一段代码交上了', [seen, wrote])
       c.ok((await k.calls(LINES)).length === 1, '学校只收到一次')

@@ -108,6 +108,8 @@
                 name: '@deepseek-ai/dsh-compaction-basic'
                 config:
                   retainTokens: 1
+                  # 新宿主还会把最近的消息摘进摘要。此预设专测压缩后原话完全消失的情况。
+                  quoteTokens: 0
               - id: command-compact
                 name: '@deepseek-ai/dsh-command-compact'
     - id: preset-lab-b

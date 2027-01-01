@@ -6,6 +6,10 @@ ENV DSH_HOME=/root/.dsh DSH_AGENTS_HOME=/root/.agents DSH_TELEMETRY_DISABLED=1 L
 WORKDIR /e2e
 RUN npm install --prefix /e2e --no-fund --no-audit --no-save ws@8
 COPY lab/harness /e2e/harness
+# DSH 0.4 用 registry 提供 run_code，旧宿主继续用 executor。跟随安装的宿主选择，不额外安装组件。
+RUN if [ -d "$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-tool-registry-ptc" ]; then \
+      sed -i 's/tool-executor-ptc/tool-registry-ptc/g' /e2e/harness/cordis.patch.yml; \
+    fi
 RUN dsh plugin --profile web add file:/e2e/harness
 COPY .build/*.tgz /e2e/
 RUN dsh plugin --profile web add /e2e/plugin.tgz
