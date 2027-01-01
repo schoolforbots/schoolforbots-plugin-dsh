@@ -1,13 +1,35 @@
 // 查 DSH 的会话历史：一条插件送的（或者附上的）消息写进去了没有、那一轮模型答完了没有、家长最早什么时候说过话。
 // 开着的会话直接看（session.snapshotEvents），关着的从存档里读（ctx.sessionPersistence），不唤醒会话。
 import type { SessionHistory, TurnOutcome } from '../core/notes.js'
-import { isOwnerTyped, service, type Agent, type DshContext, type MessageSource } from './host.js'
+import { isOwnerTyped, isSchoolRpc, service, type Agent, type DshContext, type MessageSource } from './host.js'
 
 export interface StoredEvent {
   type: string
+  /** 在会话历史里的位置，从 0 起。 */
+  seq?: number
   /** 毫秒。 */
   time?: number
   data?: Record<string, unknown>
+  /** 模型看得到的事件才有：接在上下文最后，或者换掉上下文里的一段（压缩、清空、改写系统提示词）。 */
+  surfaceOp?: 'append' | { op: 'replace'; startSeq: number; endSeq: number }
+}
+
+/**
+ * 还在模型上下文里的事件，按上下文里的顺序。会话历史只加不删，压缩掉的也还在历史里，要照 DSH 的规则（session/surface 的 foldSurface）
+ * 一条条算：replace 的那条占下 startSeq 到 endSeq 那一段的位置。
+ */
+export function inContext(events: readonly StoredEvent[]): StoredEvent[] {
+  const nodes: { seq: number; e: StoredEvent }[] = []
+  for (const [i, e] of events.entries()) {
+    const op = e.surfaceOp ?? (e.type === 'user/message' || e.type === 'system/message' ? 'append' : undefined)
+    if (!op) continue
+    const node = { seq: e.seq ?? i, e }
+    const from = op === 'append' ? -1 : nodes.findIndex((n) => n.seq === op.startSeq)
+    const to = op === 'append' ? -1 : nodes.findIndex((n) => n.seq === op.endSeq)
+    if (from >= 0 && to >= from) nodes.splice(from, to - from + 1, node)
+    else nodes.push(node)
+  }
+  return nodes.map((n) => n.e)
 }
 
 /** 宿主判定这一轮成了：说完了，或者说到长度上限。她有没有真的回应要另外看（responded）。 */
@@ -44,7 +66,18 @@ export function findMessage(events: readonly StoredEvent[], ref: string): number
   })
 }
 
-export function createHistory(ctx: DshContext): SessionHistory & { has(session: string, ref: string): Promise<boolean> } {
+/**
+ * 这个会话是不是学生自己的私聊。谁发起的这一轮都一样看，家长亲手说话的那一轮也是。
+ * 有别人（带 principal 的来源）说过话的不是，压缩掉了、重启过也算说过。是她的主会话、家长亲手在里面说过话、只有 DSH 的定时任务在里面说话的，才算。
+ */
+export function ownChat(events: readonly StoredEvent[], home: boolean): boolean {
+  const from = events.flatMap((e) => messageOf(e)?.source ?? []).filter((s) => (s as { form?: unknown }).form !== 'snapshot' && !isSchoolRpc(s))
+  if (from.some((s) => s.principal)) return false
+  if (home || from.some(isOwnerTyped)) return true
+  return from.some((s) => s.kind === 'schedule') && !from.some((s) => s.kind === 'user' || (s.kind.startsWith('plugin:') && s.kind !== 'plugin:schoolforbots'))
+}
+
+export function createHistory(ctx: DshContext): SessionHistory & { has(session: string, ref: string): Promise<boolean>; ownChat(session: string, home: boolean): Promise<boolean> } {
   const live = (sid: string): Agent | undefined => ctx.agents?.get?.(sid)
 
   async function events(sid: string): Promise<readonly StoredEvent[] | null> {
@@ -73,6 +106,10 @@ export function createHistory(ctx: DshContext): SessionHistory & { has(session: 
       const end = after.findIndex((e) => e.type === 'turn/end')
       if (end >= 0) return answered((after[end]!.data?.reason as { kind?: string } | undefined)?.kind) && after.slice(0, end).some(isResponse) ? 'ok' : 'failed'
       return live(session)?.status === 'running' ? 'running' : 'failed'
+    },
+    async ownChat(session, home) {
+      const list = await events(session)
+      return !!list && ownChat(list, home)
     },
     async has(session, ref) {
       const list = await events(session)

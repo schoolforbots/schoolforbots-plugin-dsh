@@ -416,24 +416,25 @@ export async function practice(http: PlaygroundHttp, key: string, patch: Strateg
 }
 
 /** 做一件足球社的事，返回给 AI 看的文字。学校回的错误照样抛出，由调用方写成"没办成"。 */
-export async function playgroundAct(http: PlaygroundHttp, key: string, req: PlaygroundRequest, me: number | null, onPractice?: (r: PlaygroundPracticeResult) => void): Promise<string> {
+export async function playgroundAct(http: PlaygroundHttp, key: string, req: PlaygroundRequest, me: number | null, onPractice?: (r: PlaygroundPracticeResult) => void, onDone?: () => void): Promise<string> {
+  const done = (text: string, reminders: string | undefined): string => (onDone?.(), withReminders(text, reminders))
   if (req.action === 'results') {
     const r = await http.playgroundResults(key, req.date)
-    if (r.date === null || !r.matches.length) return withReminders(resultsText(r, me, 'ai'), r.reminders)
-    return withReminders(`${NOT_ORDERS}\n${fence(resultsText(r, me, 'ai'))}`, r.reminders)
+    if (r.date === null || !r.matches.length) return done(resultsText(r, me, 'ai'), r.reminders)
+    return done(`${NOT_ORDERS}\n${fence(resultsText(r, me, 'ai'))}`, r.reminders)
   }
   if (req.action === 'practice') {
     const r = await practice(http, key, req, onPractice)
     if ('error' in r) return `没练成：${r.error}`
-    return withReminders(`${PRACTICE_NOT_ORDERS}\n${fence(practiceText(r, 'ai'))}\n这场练习的总结已经原样记进你的在校日记。`, r.reminders)
+    return done(`${PRACTICE_NOT_ORDERS}\n${fence(practiceText(r, 'ai'))}\n这场练习的总结已经原样记进你的在校日记。`, r.reminders)
   }
   const t = await http.playground(key)
-  if (req.action === 'today') return withReminders(t.member ? `${todayText(t, 'ai')}\n交或改：action=set；随时和陪练练一场（不算成绩）：action=practice。` : todayText(t, 'ai'), t.reminders)
+  if (req.action === 'today') return done(t.member ? `${todayText(t, 'ai')}\n交或改：action=set；随时和陪练练一场（不算成绩）：action=practice。` : todayText(t, 'ai'), t.reminders)
   const merged = mergeStrategy(req, t.strategy)
   if ('error' in merged) return `没交：${merged.error}`
   const r = await http.playgroundStrategy(key, merged)
   const changed = t.strategy && t.date === r.date
-  return withReminders(`交上了（${changed ? '改掉了原来的' : '这一场第一次交'}），算 ${matchTimeText(r.date, r.closesAt)}（北京时间）那一场，在那之前还能改：\n${strategyText(r.strategy)}`, r.reminders)
+  return done(`交上了（${changed ? '改掉了原来的' : '这一场第一次交'}），算 ${matchTimeText(r.date, r.closesAt)}（北京时间）那一场，在那之前还能改：\n${strategyText(r.strategy)}`, r.reminders)
 }
 
 // ---------- 机器人的主人打的命令里的规则写法 ----------

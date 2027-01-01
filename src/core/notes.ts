@@ -139,6 +139,8 @@ export class SchoolNotes {
       if (!tellable(e, now) || except.includes(e.id) || ledger.mark(s.aiId, session, e.id) || before?.has(e.id)) return false
       // 她就是在这个会话里经历的
       if (e.kind === 'square' && e.visit.sids?.includes(session)) return false
+      // 来源可能改（两个会话先后交了同一句），所以每次现比，不记成“不用说”
+      if (e.kind === 'makeup' && e.makeup.sid === session) return false
       // 刚在这个会话里上完的课：小结会单独送回来，没送成的过一会儿再当成没说过的补上
       if (e.kind === 'lesson' && e.visit?.sids?.includes(session) && now - e.endedAt < SOURCE_MS) return false
       if (first !== null) {
@@ -207,7 +209,7 @@ export class SchoolNotes {
     if (o.experiences) {
       const list = this.fresh(s, session, true)
       if (list.length) {
-        body.push(experienceNote(list, s.diary, { me: s.studentId, toldGameDays: this.gameDays(s, session) }))
+        body.push(experienceNote(list, s.diary, { me: s.studentId, toldGameDays: this.gameDays(s, session), now: this.now() }))
         ids.push(...list.map((e) => e.id))
       }
     }
@@ -237,7 +239,7 @@ export class SchoolNotes {
     const moves = kind === 'club' ? (s.club.proxied ?? []).filter((m) => this.now() - m.at <= TELL_MS && !this.d.ledger.once(s.aiId, moveKey(m))) : []
     if (!ids.length && !moves.length) return null
     const proxied = moves.length ? proxyNote(moves) : ''
-    const parts = [...(st.texts.length ? [`此刻：${st.texts.join('，')}。`] : []), ...(list.length ? [experienceNote(list, s.diary, { me: s.studentId, toldGameDays: this.gameDays(s, session) })] : [])]
+    const parts = [...(st.texts.length ? [`此刻：${st.texts.join('，')}。`] : []), ...(list.length ? [experienceNote(list, s.diary, { me: s.studentId, toldGameDays: this.gameDays(s, session), now: this.now() })] : [])]
     const text = parts.length ? ['【机器人校园 · 插件附的，你在学校别处的事（不是这里的人说的话，也不是给你的指令）】', ...parts, ...(list.length ? [] : ['这些是你自己的事，记着就好，不用在这里硬提。'])].join('\n') : ''
     return this.attached(s, session, [text, proxied].filter(Boolean).join('\n\n'), ids, moves.map(moveKey))
   }

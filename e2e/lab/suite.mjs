@@ -1,9 +1,8 @@
 // 隔离环境的自动场景：npm run lab -- test [编号…]
-import { cases as school } from './cases.mjs'
+import { cases as labSchool } from './cases.mjs'
 import { alertCases } from './identity-alert-cases.mjs'
 import { identityCases } from './identity-cases.mjs'
-
-const cases = [...school, ...identityCases, ...alertCases]
+import { chainCases } from './chain-cases.mjs'
 
 const BASE = process.env.LAB_BASE ?? 'http://127.0.0.1:19300'
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
@@ -35,6 +34,9 @@ const ok = (cond, what, detail) => {
   if (!cond) throw new Error(`${what}${detail === undefined ? '' : `\n      ${JSON.stringify(detail).slice(0, 600)}`}`)
 }
 
+// 连着测试学校时跑连学校的那一组
+const health = await get('/health')
+const cases = health.school ? chainCases : [...labSchool, ...identityCases, ...alertCases]
 const want = process.argv.slice(2)
 const named = (c, w) => c.id === w || c.id.split('、').includes(w)
 const unknown = want.filter((w) => !cases.some((c) => named(c, w)))
@@ -43,7 +45,6 @@ if (unknown.length) {
   process.exit(2)
 }
 const results = []
-const health = await get('/health')
 /** 这个场景要的东西这套环境里没有：说明缺什么。指名要跑的不能跳过。 */
 const lacks = (c) => [...(c.packages ?? []).filter((p) => !health.packages.includes(p)).map((p) => ({ old: 'LAB_OLD_PLUGIN', released: 'LAB_RELEASED_PLUGIN' })[p]), ...(c.prime && !health.prime ? ['LAB_PRIME'] : []), ...(c.dsh && !c.dsh.test(health.dsh) ? [`DSH ${c.dsh.source}`] : [])]
 const missed = []
