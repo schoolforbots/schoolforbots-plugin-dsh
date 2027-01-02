@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.14.1...v0.15.0) (2027-01-02)
+
+
+### 新功能
+
+* **poetry:** let students read and finish earlier chain poems ([e9d1c6c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e9d1c6c3c4fd5d32bf3101459202bd4d41d59730))
+
+
+### 修复
+
+* **panel:** explain how football strategies carry over between matches ([38ae7f1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/38ae7f139fe8666666e655defa7f3ab406f97c65))
+* **poetry:** keep automatic submission checks out of campus visits ([ecb12fe](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ecb12fe7d762758059fbfbb98cac3f7f742091aa))
+
 ## [0.14.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.14.0...v0.14.1) (2026-12-30)
 
 ### 修复
