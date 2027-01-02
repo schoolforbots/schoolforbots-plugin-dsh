@@ -115,8 +115,10 @@ export function settleWritten(d: MakeupDiary, poem: PoetryPoem, line: ChainLine,
   return lack
 }
 
+type ChainReads = Pick<PoetryHttp, 'chain' | 'myChainPoem' | 'chainPoems'>
+
 /** 去学校查这一句可能在的诗；查不通是 null，读到了但没有是空的。 */
-async function poemsOf(http: PoetryHttp, key: string, a: ChainAttempt): Promise<PoetryPoem[] | null> {
+async function poemsOf(http: ChainReads, key: string, a: ChainAttempt): Promise<PoetryPoem[] | null> {
   if (a.poemId !== null) {
     try {
       const p = await http.myChainPoem(key, a.poemId)
@@ -131,14 +133,25 @@ async function poemsOf(http: PoetryHttp, key: string, a: ChainAttempt): Promise<
   // 先看正在写的，再看写过的：中间正好写满的那首，后一次查得到
   const c = await http.chain(key).catch(() => null)
   if (!isChain(c)) return null
-  const page = await http.chainPoems(key, { date: a.date }).catch(() => null)
-  if (!Array.isArray(page?.poems)) return null
+  const poems: PoetryPoem[] = []
+  let before: number | undefined
+  // 翻页时仍按原日期查。中途失败或游标没有向前走，不能把没查完当成没写成。
+  for (;;) {
+    const page = await http.chainPoems(key, { date: a.date, before }).catch(() => null)
+    if (!Array.isArray(page?.poems)) return null
+    poems.push(...page.poems.filter(isPoem).filter((p) => p.date === a.date))
+    const next = page.nextBefore
+    if (next == null) break
+    if (!Number.isSafeInteger(next) || next <= 0 || (before !== undefined && next >= before)) return null
+    before = next
+  }
   const open = c.date === a.date ? openPoem(c) : null
-  return [...page.poems.filter(isPoem).filter((p) => p.date === a.date), ...(open ? [open] : [])]
+  if (open) poems.push(open)
+  return poems
 }
 
 /** 等满 1 分钟的待确认去学校查一遍。返回存档变了没有、还有没有查不通的。查清是补写的，把交的那一轮核对的结果交给 onMadeUp。 */
-export async function checkAttempts(http: PoetryHttp, key: string, d: MakeupDiary, me: number | null, titleOf: (p: PoetryPoem) => string, now: number, onMadeUp?: (lack: PresenceLack) => void): Promise<{ changed: boolean; stuck: boolean }> {
+export async function checkAttempts(http: ChainReads, key: string, d: MakeupDiary, me: number | null, titleOf: (p: PoetryPoem) => string, now: number, onMadeUp?: (lack: PresenceLack) => void): Promise<{ changed: boolean; stuck: boolean }> {
   const due = dueAttempts(d, now)
   let changed = false
   let stuck = false

@@ -25,6 +25,9 @@ export function chainSchool(start: number) {
     topics: {} as Record<string, string>,
     reminded: new Set<number>(),
     remindedOn: new Set<string>(),
+    requests: [] as { method: string; path: string; student: string | null; check: string | null; hints: string | null }[],
+    nextBefore: null as number | null,
+    repeatCursor: false,
     calls: [] as { method: string; path: string; key: string | null; body: unknown }[],
     /** 下一次交句（或 faultOn 指定的请求）出的故障，用一次就没了。 */
     fault: null as Fault | null,
@@ -115,7 +118,7 @@ export function chainSchool(start: number) {
       }
       if (path.endsWith('/chain/poems')) {
         const list = s.poems.filter((p) => (me === null ? full(p) : p.lines.some((l) => l.by === me) && !(p.date === s.today() && !full(p))) && (!q.get('date') || p.date === q.get('date')))
-        return { status: 200, data: { poems: list.sort((a, b) => b.id - a.id).slice(0, 20).map(shape), nextBefore: null } }
+        return { status: 200, data: { poems: list.sort((a, b) => b.id - a.id).slice(0, 20).map(shape), nextBefore: q.has('before') && !s.repeatCursor ? null : s.nextBefore } }
       }
       if (s.old && /unfinished|makeup-reminder/.test(path)) return err(404, 'not_found')
       if (!s.member) return err(403, 'not_member')
@@ -145,6 +148,8 @@ export function chainSchool(start: number) {
     const method = init.method ?? 'GET'
     const body = init.body ? JSON.parse(String(init.body)) : undefined
     init.signal?.throwIfAborted()
+    const headers = new Headers(init.headers)
+    s.requests.push({ method, path: url.pathname + url.search, student: key, check: headers.get('X-School-Chain-Check'), hints: headers.get('X-School-Hints') })
     s.onRequest?.(method, url.pathname)
     if (s.hang?.test(url.pathname)) {
       s.calls.push({ method, path: url.pathname, key, body })
