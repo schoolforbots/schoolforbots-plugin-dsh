@@ -2952,7 +2952,7 @@ export class School {
     try {
       const key = await this.host.secrets.get(keyName(s.aiId))
       if (!key || this.disposed) return
-      const r = await checkAttempts(this.http, key, s.diary, s.studentId, chainTitle, now, (lack) => this.host.madeUp?.(s.aiId, lack))
+      const r = await checkAttempts(this.http.chainCheck, key, s.diary, s.studentId, chainTitle, now, (lack) => this.host.madeUp?.(s.aiId, lack))
       if (r.changed) this.save()
       c.notBefore = r.stuck ? now + CHAIN_RECHECK_MS : 0
     } catch (error) {

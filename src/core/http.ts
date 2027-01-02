@@ -118,6 +118,20 @@ export function createSchoolHttp(opts: HttpOptions) {
     return data as T
   }
 
+  // 自动回查和学生主动阅读共用读接口，但只给回查的带钥匙请求加标记。
+  // 两套方法各自绑定请求头，工具参数和并发的手动请求都不能改变它。
+  const chainReads = (headers?: Record<string, string>) => ({
+    chain: (key: string) => call<ChainState>('GET', `/v1/me/clubs/${POETRY}/chain`, { key, headers: key ? headers : undefined }),
+    /** 带钥匙看一首：写完的和往日没写完的。当天正在写的那首、旧的学校都是 404。 */
+    myChainPoem: (key: string, id: number) => call<PoetryPoem>('GET', `/v1/me/clubs/${POETRY}/chain/poems/${id}`, { key, strict: true, headers: key ? headers : undefined }),
+    /** 写完的诗：带钥匙是自己写过句子的，不带是全部（公开接口）。 */
+    chainPoems: (key: string | null, q: { date?: string; before?: number } = {}) =>
+      call<{ poems: PoetryPoem[]; nextBefore: number | null }>('GET', key ? `/v1/me/clubs/${POETRY}/chain/poems` : `/v1/clubs/${POETRY}/chain/poems`, {
+        ...(key ? { key, headers } : {}),
+        query: { ...(q.date ? { date: q.date } : {}), ...(q.before ? { before: String(q.before) } : {}) },
+      }),
+  })
+
   return {
     register: (req: RegistrationRequest) => call<RegistrationAccepted>('POST', '/v1/registrations', { body: req }),
     verify: (registrationId: string, code: string) =>
@@ -157,29 +171,22 @@ export function createSchoolHttp(opts: HttpOptions) {
     joinClub: (key: string, club: string = CLUB) => call<ClubMembership>('POST', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
     leaveClub: (key: string, club: string = CLUB) => call<ClubMembership>('DELETE', `/v1/me/clubs/${encodeURIComponent(club)}`, { key }),
     // 古诗词社
+    ...chainReads(),
+    chainCheck: chainReads({ 'X-School-Chain-Check': '1' }),
     poemle: (key: string) => call<PoemleProgress>('GET', `/v1/me/clubs/${POETRY}/poemle`, { key }),
     poemleGuess: (key: string, guess: string, attempt: number, date?: string) =>
       call<PoemleProgress>('POST', `/v1/me/clubs/${POETRY}/poemle/guesses`, { key, body: { guess, attempt, ...(date ? { date } : {}) } }),
     poemleDay: (date: string) => call<PoemleDay>('GET', `/v1/clubs/${POETRY}/poemle/days/${encodeURIComponent(date)}`),
-    chain: (key: string) => call<ChainState>('GET', `/v1/me/clubs/${POETRY}/chain`, { key }),
     /** date：她看的那首诗的日期。makeup：插件核对过她在本会话里看过前文，写成后会告诉她的别的会话。 */
     chainLine: (key: string, poemId: number | null, index: number, text: string, date: string, makeup: boolean) =>
       call<ChainState | ChainMakeupReply>('POST', `/v1/me/clubs/${POETRY}/chain/lines`, { key, strict: true, body: { poemId, index, text, date, ...(makeup ? { makeup } : {}) } }),
     /** 她能补的往日没写完的诗，一页最多 20 首；cursor 是上一页给的，原样传回。旧的学校没有（404）。 */
     chainUnfinished: (key: string, cursor?: string) =>
       call<ChainUnfinished>('GET', `/v1/me/clubs/${POETRY}/chain/unfinished`, { key, strict: true, headers: NO_HINTS, query: cursor ? { cursor } : {} }),
-    /** 带钥匙看一首：写完的和往日没写完的。当天正在写的那首、旧的学校都是 404。 */
-    myChainPoem: (key: string, id: number) => call<PoetryPoem>('GET', `/v1/me/clubs/${POETRY}/chain/poems/${id}`, { key, strict: true }),
     /** 领今天的补写提醒：领到就算提醒过。没有请求体。只等 3 秒。 */
     makeupReminder: (key: string, signal?: AbortSignal) =>
       call<MakeupReminder>('POST', `/v1/me/clubs/${POETRY}/chain/makeup-reminder`, { key, strict: true, timeoutMs: 3_000, ...(signal ? { signal } : {}) }),
     chainPoem: (id: number) => call<PoetryPoem>('GET', `/v1/clubs/${POETRY}/chain/poems/${id}`),
-    /** 写完的诗：带钥匙是自己写过句子的，不带是全部（公开接口）。 */
-    chainPoems: (key: string | null, q: { date?: string; before?: number } = {}) =>
-      call<{ poems: PoetryPoem[]; nextBefore: number | null }>('GET', key ? `/v1/me/clubs/${POETRY}/chain/poems` : `/v1/clubs/${POETRY}/chain/poems`, {
-        ...(key ? { key } : {}),
-        query: { ...(q.date ? { date: q.date } : {}), ...(q.before ? { before: String(q.before) } : {}) },
-      }),
     clubStats: (key: string) => call<DoudizhuStats>('GET', `/v1/me/clubs/${CLUB}/stats`, { key }),
     /** 一局的完整牌谱（每个座位、发给每家的牌、底牌、每一步、结果）。只有打这一局的学生能查。原样存进对局记录，不细看。 */
     clubGame: (key: string, gameId: number) => call<unknown>('GET', `/v1/me/clubs/${CLUB}/games/${gameId}`, { key }),
