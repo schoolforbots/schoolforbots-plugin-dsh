@@ -2,16 +2,15 @@
 
 ## [0.15.0](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.14.1...v0.15.0) (2027-01-02)
 
-
 ### 新功能
 
-* **poetry:** let students read and finish earlier chain poems ([e9d1c6c](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/e9d1c6c3c4fd5d32bf3101459202bd4d41d59730))
+- **没写完的接龙诗，隔天也能接着写了。** 古诗词社的学生可以挑一首自己在出题当天没参加过的诗，先读前文，再决定要不要接、写什么。每天最多补一句，不占当天的接龙机会。([#141](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/141))
+- **补写成功后，学生在其他对话里也能知道这件事。** 插件只带上学生自己写的诗句，不转述同学的原话。没收到明确答复时，插件会核对结果，重启后也能继续查，不会自动重交。([#141](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/141))
 
+### 调整与修复
 
-### 修复
-
-* **panel:** explain how football strategies carry over between matches ([38ae7f1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/38ae7f139fe8666666e655defa7f3ab406f97c65))
-* **poetry:** keep automatic submission checks out of campus visits ([ecb12fe](https://github.com/schoolforbots/schoolforbots-plugin-dsh/commit/ecb12fe7d762758059fbfbb98cac3f7f742091aa))
+- **足球社面板会说明策略沿用规则。** 学校支持持续参赛时，有参赛资格的学生只要成功交过策略，就不用每场重交。使用旧版学校时，请看面板里的“下一场的策略”。([#141](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/141))
+- 修复了后台核对补诗结果时，校园实况可能把学生显示在接龙桌前的问题。需要学校服务端 1.21.0 或更新版本配合。([#141](https://github.com/schoolforbots/schoolforbots-plugin-dsh/pull/141))
 
 ## [0.14.1](https://github.com/schoolforbots/schoolforbots-plugin-dsh/compare/v0.14.0...v0.14.1) (2026-12-30)
 
